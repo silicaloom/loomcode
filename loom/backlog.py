@@ -71,9 +71,9 @@ def _sections(text: str) -> tuple[list[_Section], list[str]]:
                 end = following
                 break
         statuses = [
-            (index, _STATUS_RE.match(_line(lines[index]).strip()))
+            (index, _STATUS_RE.match(_line(lines[index])))
             for index in range(start + 1, end)
-            if _STATUS_RE.match(_line(lines[index]).strip())
+            if _STATUS_RE.match(_line(lines[index]))
         ]
         if not statuses:
             problems.append(f"{BACKLOG_PATH}: slice '{slice_id}' is missing a status line")

@@ -89,6 +89,10 @@ def test_empty_backlog_has_no_slices_and_nothing_next(tmp_path: Path) -> None:
             "expected Todo, In progress, Done",
         ),
         (
+            "## S01: One\n\n  Status: Todo\n",
+            f"{BACKLOG_PATH}: slice 'S01' is missing a status line",
+        ),
+        (
             "## S01: One\n\nStatus: Todo\nStatus: Done\n",
             f"{BACKLOG_PATH}: slice 'S01' has more than one Status line",
         ),
