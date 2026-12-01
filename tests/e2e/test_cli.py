@@ -97,6 +97,63 @@ def write_backlog(root: Path, slices: str) -> None:
     )
 
 
+def write_trace_documents(root: Path) -> None:
+    (root / "docs/requirements.md").write_text(
+        "# Requirements\n\nStatus: Approved\n\n## Functional Requirements\n\n"
+        "1. **Alpha (R1).** Alpha behavior.\n"
+        "2. **Beta (R2).** Beta behavior.\n",
+        encoding="utf-8",
+    )
+    write_backlog(
+        root,
+        "## S01: One\n\nStatus: Done\n\nAcceptance criteria:\n- Alpha works. (R1)\n\n"
+        "## S02: Two\n\nStatus: In progress\n\nAcceptance criteria:\n- Beta works. (R2)\n",
+    )
+    tests = root / "tests"
+    tests.mkdir(exist_ok=True)
+    (tests / "test_alpha.py").write_text(
+        'def test_alpha() -> None:\n    """Alpha is observable (R1)."""\n',
+        encoding="utf-8",
+    )
+    (tests / "test_beta.py").write_text(
+        'def test_beta() -> None:\n    """Beta is observable (R2)."""\n',
+        encoding="utf-8",
+    )
+
+
+def test_trace_prints_the_requirement_to_tests_report(tmp_path: Path) -> None:
+    make_project(tmp_path)
+    write_trace_documents(tmp_path)
+
+    result = core("trace", cwd=tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    assert "R1: Alpha" in result.stdout
+    assert "R2: Beta" in result.stdout
+    assert "tests/test_alpha.py::test_alpha" in result.stdout
+    assert "tests/test_beta.py::test_beta" in result.stdout
+
+
+def test_trace_fails_naming_an_unproved_criterion(tmp_path: Path) -> None:
+    make_project(tmp_path)
+    write_trace_documents(tmp_path)
+    (tmp_path / "tests" / "test_beta.py").unlink()
+
+    result = core("trace", cwd=tmp_path)
+
+    assert result.returncode == 1
+    assert "docs/backlog.md: S02" in result.stderr
+    assert "no proving test for R2" in result.stderr
+
+
+def test_trace_passes_on_this_repository() -> None:
+    result = core("trace", cwd=ROOT)
+
+    assert result.returncode == 0, result.stderr
+    assert "R1:" in result.stdout
+    assert "tests/" in result.stdout
+
+
 def test_next_and_set_status_keep_the_backlog_as_the_progress_record(
     tmp_path: Path,
 ) -> None:
@@ -209,6 +266,7 @@ def test_core_commands_run_with_network_blocked(tmp_path: Path) -> None:
     """Core checks must stay offline: block sockets, then exercise every command."""
 
     make_project(tmp_path)
+    write_trace_documents(tmp_path)
     marker = tmp_path / "network-blocked.marker"
     blocker = tmp_path / "sitecustomize.py"
     blocker.write_text(
@@ -238,7 +296,13 @@ def test_core_commands_run_with_network_blocked(tmp_path: Path) -> None:
             env=env,
         )
 
-    for args in (("config",), ("status",), ("next",), ("gate", "docs/requirements.md")):
+    for args in (
+        ("config",),
+        ("status",),
+        ("next",),
+        ("gate", "docs/requirements.md"),
+        ("trace",),
+    ):
         result = blocked_core(*args)
         assert result.returncode == 0, result.stderr
 

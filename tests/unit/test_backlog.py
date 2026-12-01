@@ -66,7 +66,26 @@ def test_slices_reads_status_and_notes_from_each_section(tmp_path: Path) -> None
     assert backlog[0].notes == (
         "- Next (S02): keep one slice in progress.\n- Mention S05 only in passing."
     )
+    assert backlog[0].criteria == ("It works. (R1)",)
     assert backlog[1].notes is None
+    assert backlog[1].criteria == ()
+
+
+def test_slices_reads_wrapped_acceptance_criteria(tmp_path: Path) -> None:
+    project = make_project(
+        tmp_path,
+        body=(
+            "## S01: One\n\nStatus: Todo\n\nAcceptance criteria:\n"
+            "- It fails before the code exists, naming the\n"
+            "  criterion it cannot prove. (R2)\n"
+            "- It passes once the code exists. (R1)\n\nNotes:\n- Next.\n"
+        ),
+    )
+
+    assert slices(project)[0].criteria == (
+        "It fails before the code exists, naming the criterion it cannot prove. (R2)",
+        "It passes once the code exists. (R1)",
+    )
 
 
 def test_empty_backlog_has_no_slices_and_nothing_next(tmp_path: Path) -> None:
