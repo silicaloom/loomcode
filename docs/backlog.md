@@ -160,8 +160,9 @@ Notes:
   using the backlog module's public slice data instead of duplicating the
   section parser.
 - Independent read-only review (fresh pi session, pass 1) returned
-  `VERDICT: approved` with no blocking findings on commit `433c509`; the
-  output is cached at `.git/loom/review-S04.md`. Minor notes are deferred:
+  `VERDICT: approved` with no blocking findings on commit `433c509` (rebased
+  onto `main` as tree-identical `8ce5514`); the output is cached at
+  `.git/loom/review-S04.md`. Minor notes are deferred:
   a corrupt ledger currently blocks a `turn_end` instead of reporting only,
   `active_step` must pin the finished slice once S05 can mark it `Done` before
   settle, JSON `usage-record` normalization is lenient compared with
