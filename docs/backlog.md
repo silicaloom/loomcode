@@ -12,7 +12,7 @@ changing `loom/`.
 
 ## S01: Walking skeleton — package, stdlib core, checks, and `/loom:status`
 
-Status: Todo
+Status: In progress
 
 Acceptance criteria:
 - `make check` runs format check, lint, unit tests, the 85% coverage floor
