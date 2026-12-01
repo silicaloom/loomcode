@@ -20,6 +20,21 @@ or malformed output return structured results rather than throwing, so the
 adapter never crashes a session; hook output must be a well-formed protocol
 decision with no unknown fields.
 
+## Self-hosting
+
+This repository declares its own package in `.pi/settings.json`:
+
+```json
+{
+  "packages": ["../adapters/pi"]
+}
+```
+
+Local package paths resolve from the settings file's directory (`.pi/`), so
+`../adapters/pi` loads the adapter from this working tree. Pi installs nothing
+and copies nothing; commands and hooks follow the checked-out source, and the
+project must be trusted before the declaration takes effect.
+
 ## Event mapping
 
 | pi event | protocol event |

@@ -115,6 +115,31 @@ def test_hook_blocks_a_malformed_event_without_crashing(tmp_path: Path) -> None:
     assert "invalid JSON" in body["reason"]
 
 
+def test_hook_is_inert_outside_a_loom_project_for_every_event(tmp_path: Path) -> None:
+    """No `.loom` marker means `allow`, before any protocol rule (R16)."""
+
+    events = (
+        {"protocol": 1, "kind": "human_prompt", "text": "approve", "source": "interactive"},
+        {
+            "protocol": 1,
+            "kind": "tool_call",
+            "tool": "bash",
+            "input": {"command": "echo 'Status: Approved' > docs/backlog.md"},
+        },
+        {
+            "protocol": 1,
+            "kind": "tool_call",
+            "tool": "write",
+            "input": {"path": "docs/backlog.md", "content": "Status: Approved\n"},
+        },
+        {"protocol": 2, "kind": "session_start"},
+    )
+    for event in events:
+        result = core("hook", cwd=tmp_path, stdin=json.dumps({**event, "cwd": str(tmp_path)}))
+        assert result.returncode == 0, result.stderr
+        assert json.loads(result.stdout) == {"decision": "allow"}
+
+
 def test_check_docs_version_and_healthy_project() -> None:
     version = subprocess.run(
         [sys.executable, str(CHECK_DOCS), "--version"],

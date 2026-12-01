@@ -27,3 +27,12 @@ make check
 make e2e
 ```
 
+## Self-hosting
+
+This repository runs its own workflow. `.loom` holds the project settings and
+`.pi/settings.json` loads the adapter from the working tree (`../adapters/pi`,
+relative to `.pi/`) once pi trusts the project, so `/loom:status` and the
+`input`/`tool_call` hooks are active here without reinstalling the package. Hooks
+in any directory without a `.loom` marker return `allow` immediately, keeping
+the package inert in repositories that have not adopted `loom`.
+

@@ -89,7 +89,7 @@ Notes:
 
 ## S03: Self-hosting in this repository
 
-Status: Todo
+Status: Done
 
 Acceptance criteria:
 - `.pi/settings.json` loads this package from the working tree so its
@@ -99,6 +99,30 @@ Acceptance criteria:
   marker, keeping the package inert outside adopted repositories. (R16)
 - A test over tracked files fails if any legacy third-party workflow product
   name appears in the repository. (R13)
+
+Notes:
+- Completed on branch `slice/S03`; `.pi/settings.json` declares
+  `../adapters/pi`, which pi resolves relative to `.pi/`, so the checked-out
+  package is loaded without copying or installing it. `README.md` and
+  `docs/design/pi-adapter.md` document the declaration.
+- `tests/unit/test_repository.py` proves the settings resolve to the working
+  tree package, keeps README self-hosting documented, and scans every tracked
+  file for legacy third-party workflow product names. The guard assembles its
+  names from fragments so its own source cannot match.
+- `tests/e2e/test_cli.py` proves the real hook returns `allow` outside any
+  `.loom` project for approval prompts, gated writes, bash status writes, and
+  an unknown protocol version, so no workflow rule runs before inertness is
+  established.
+- Next (S04): implement `loom/usage.py`, per-turn records under
+  `.git/loom/usage.jsonl`, the final-turn report, and `loom.py usage` /
+  `usage-record`; reuse the decoded `turn_end` event and `Decision.report`
+  seam instead of re-parsing native usage.
+- Independent read-only review (fresh pi session, pass 1) returned
+  `VERDICT: approved` with no blocking findings on commit `1afd9b4`; the
+  output is cached at `.git/loom/review-S03.md`. Minor notes are deferred: the
+  name guard scans contents (not tracked paths or binary assets), the settings
+  test proves the documented relative-path convention, and the inertness test
+  does not yet include `turn_end`.
 
 ## S04: Per-step token usage reporting
 
