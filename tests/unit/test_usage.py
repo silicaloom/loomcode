@@ -15,6 +15,7 @@ from loom.usage import (
     active_step,
     append,
     format_table,
+    pin_step,
     steps,
 )
 
@@ -170,6 +171,33 @@ def test_active_step_falls_back_to_the_first_todo_slice(tmp_path: Path) -> None:
 def test_active_step_is_the_stage_before_build(tmp_path: Path) -> None:
     assert active_step(make_project(tmp_path, requirements="Draft")) == "spec"
     assert active_step(make_project(tmp_path, architecture="Draft")) == "design"
+
+
+def test_active_step_keeps_the_finished_slice_pinned_until_the_next_starts(tmp_path: Path) -> None:
+    project = make_project(
+        tmp_path,
+        slices=(
+            "## S01: First\n\nStatus: Done\n\nNotes:\n- done.\n\n"
+            "## S02: Second\n\nStatus: Todo\n"
+        ),
+    )
+    assert active_step(project) == "S02"
+    pin_step(project, "S01")
+    assert active_step(project) == "S01"
+
+
+def test_active_step_prefers_an_in_progress_slice_over_a_stale_pin(tmp_path: Path) -> None:
+    project = make_project(tmp_path)
+    pin_step(project, "S01")
+    assert active_step(project) == "S02"
+
+
+def test_active_step_ignores_a_pin_that_is_not_a_done_slice(tmp_path: Path) -> None:
+    project = make_project(tmp_path)
+    pin_step(project, "S02")
+    assert active_step(project) == "S02"
+    pin_step(project, "S99")
+    assert active_step(project) == "S02"
 
 
 def test_active_step_is_build_when_no_slice_is_left(tmp_path: Path) -> None:

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from loom.backlog import problems as backlog_problems
 from loom.project import Project
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -76,7 +77,8 @@ def test_the_vendored_checker_is_byte_identical_to_the_template() -> None:
 @pytest.mark.parametrize("case", CASES)
 def test_core_and_vendored_checker_report_identically(tmp_path: Path, case: str) -> None:
     make_project(tmp_path, case)
-    assert Project(tmp_path).document_problems() == check_docs.check(tmp_path)
+    core_problems = Project(tmp_path).document_problems() + backlog_problems(tmp_path)
+    assert core_problems == check_docs.check(tmp_path)
 
 
 @pytest.mark.parametrize("case", CASES)

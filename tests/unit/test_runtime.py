@@ -42,7 +42,10 @@ def test_help_is_printed_for_no_arguments(capsys) -> None:
 
 def test_help_command(capsys) -> None:
     assert main(["help"]) == 0
-    assert "gate <document>" in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "gate <document>" in output
+    assert "next" in output
+    assert "set-status" in output
 
 
 def test_config_prints_every_setting_with_its_default(tmp_path: Path, monkeypatch, capsys) -> None:
@@ -122,6 +125,7 @@ def test_status_reports_stage_and_every_gate(tmp_path: Path, monkeypatch, capsys
         "gate docs/requirements.md: Approved",
         "gate docs/architecture.md: Draft",
         "gate docs/backlog.md: Approved",
+        "next: none planned",
     ]
 
 
@@ -304,6 +308,122 @@ def write_backlog(root: Path, slices: str) -> None:
     (root / "docs/backlog.md").write_text(
         f"# Backlog\n\nStatus: Approved\n\n{slices}", encoding="utf-8"
     )
+
+
+def test_status_reports_the_next_slice(tmp_path: Path, monkeypatch, capsys) -> None:
+    make_project(tmp_path)
+    write_backlog(
+        tmp_path,
+        "## S01: One\n\nStatus: Done\n\nNotes:\n- Next (S02): go.\n\n"
+        "## S02: Two\n\nStatus: Todo\n",
+    )
+    monkeypatch.chdir(tmp_path)
+    assert main(["status"]) == 0
+    assert "next: S02: Two" in capsys.readouterr().out
+
+
+def test_next_prints_the_slice_and_completed_slice_notes(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    make_project(tmp_path)
+    write_backlog(
+        tmp_path,
+        "## S01: One\n\nStatus: Done\n\nNotes:\n- Next (S02): first.\n\n"
+        "## S02: Two\n\nStatus: Done\n\nNotes:\n- Next (S05): revisit notes.\n\n"
+        "## S03: Three\n\nStatus: Done\n\nNotes:\n- Next (S04): third.\n\n"
+        "## S04: Four\n\nStatus: Done\n\nNotes:\n- Next (S05): start the backlog module.\n\n"
+        "## S05: Five\n\nStatus: Todo\n",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    assert main(["next"]) == 0
+    output = capsys.readouterr().out
+    assert "S05: Five" in output
+    assert "Notes from S04 (most recently completed):" in output
+    assert "Next (S05): start the backlog module." in output
+    assert "Notes from S02:" in output
+    assert "Next (S05): revisit notes." in output
+    assert "Next (S04): third." not in output
+
+
+def test_next_reports_nothing_planned_for_an_empty_backlog(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    make_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    assert main(["next"]) == 0
+    assert capsys.readouterr().out == "No slices planned.\n"
+
+
+def test_next_fails_loudly_naming_a_slice_without_a_status(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    make_project(tmp_path)
+    write_backlog(tmp_path, "## S01: One\n\nNo status.\n")
+    monkeypatch.chdir(tmp_path)
+    assert main(["next"]) == 1
+    assert "slice 'S01' is missing a status line" in capsys.readouterr().err
+
+
+def test_set_status_marks_a_slice_done_and_keeps_it_active(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    make_project(tmp_path)
+    write_backlog(
+        tmp_path,
+        "## S01: One\n\nStatus: In progress\n\nNotes:\n- Next (S02): go.\n\n"
+        "## S02: Two\n\nStatus: Todo\n",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    assert main(["set-status", "S01", "Done"]) == 0
+    assert capsys.readouterr().out == "S01: Done\n"
+    assert "Status: Done" in (tmp_path / "docs/backlog.md").read_text(encoding="utf-8")
+
+    assert (
+        main(
+            [
+                "usage-record",
+                "--role",
+                "reviewer",
+                "input=10",
+                "output=2",
+            ]
+        )
+        == 0
+    )
+    assert usage_ledger(tmp_path) == [
+        {"step": "S01", "role": "reviewer", "input": 10, "output": 2}
+    ]
+
+
+def test_set_status_refuses_done_without_notes(tmp_path: Path, monkeypatch, capsys) -> None:
+    make_project(tmp_path)
+    write_backlog(tmp_path, "## S01: One\n\nStatus: In progress\n")
+    monkeypatch.chdir(tmp_path)
+
+    assert main(["set-status", "S01", "Done"]) == 1
+    error = capsys.readouterr().err
+    assert "S01" in error
+    assert "Notes: subsection" in error
+    assert "Status: In progress" in (tmp_path / "docs/backlog.md").read_text(encoding="utf-8")
+
+
+def test_set_status_refuses_a_second_in_progress_slice(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    make_project(tmp_path)
+    write_backlog(
+        tmp_path,
+        "## S01: One\n\nStatus: In progress\n\nNotes:\n- guidance.\n\n"
+        "## S02: Two\n\nStatus: Todo\n",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    assert main(["set-status", "S02", "In progress"]) == 1
+    error = capsys.readouterr().err
+    assert "S01" in error
+    assert "S02" in error
 
 
 def usage_ledger(root: Path) -> list[dict]:
