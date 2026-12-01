@@ -117,6 +117,12 @@ Notes:
   `.git/loom/usage.jsonl`, the final-turn report, and `loom.py usage` /
   `usage-record`; reuse the decoded `turn_end` event and `Decision.report`
   seam instead of re-parsing native usage.
+- Independent read-only review (fresh pi session, pass 1) returned
+  `VERDICT: approved` with no blocking findings on commit `1afd9b4`; the
+  output is cached at `.git/loom/review-S03.md`. Minor notes are deferred: the
+  name guard scans contents (not tracked paths or binary assets), the settings
+  test proves the documented relative-path convention, and the inertness test
+  does not yet include `turn_end`.
 
 ## S04: Per-step token usage reporting
 
