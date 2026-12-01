@@ -32,6 +32,11 @@ def make_project(root: Path, setup: dict[str, str]) -> None:
             f"# Document\n\nStatus: {setup[key]}\n\nPortion of the document.\n",
             encoding="utf-8",
         )
+    usage = setup.get("usage")
+    if usage:
+        ledger = root / ".git" / "loom" / "usage.jsonl"
+        ledger.parent.mkdir(parents=True, exist_ok=True)
+        ledger.write_text("".join(f"{json.dumps(record)}\n" for record in usage), encoding="utf-8")
 
 
 @pytest.mark.parametrize("fixture_path", FIXTURE_FILES, ids=lambda path: path.name)

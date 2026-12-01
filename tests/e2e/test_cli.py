@@ -244,3 +244,78 @@ def test_the_core_runs_with_no_adapter_installed(tmp_path: Path) -> None:
     )
     assert hook.returncode == 0, hook.stderr
     assert json.loads(hook.stdout) == {"decision": "allow"}
+
+
+def test_hook_records_turn_end_usage_and_reports_the_final_step(
+    tmp_path: Path,
+) -> None:
+    make_project(tmp_path)
+    first = {
+        "protocol": 1,
+        "kind": "turn_end",
+        "cwd": str(tmp_path),
+        "final": False,
+        "usage": {
+            "input": 12480,
+            "output": 3902,
+            "cacheRead": 96320,
+            "cacheWrite": 4118,
+            "reasoning": 1204,
+            "cost": 0.0214,
+        },
+    }
+    result = core("hook", cwd=tmp_path, stdin=json.dumps(first))
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {"decision": "allow"}
+    ledger = tmp_path / ".git" / "loom" / "usage.jsonl"
+    assert ledger.is_file()
+    assert json.loads(ledger.read_text(encoding="utf-8").splitlines()[0]) == {
+        "step": "build",
+        "role": "builder",
+        "input": 12480,
+        "output": 3902,
+        "cache_read": 96320,
+        "cache_write": 4118,
+        "reasoning": 1204,
+        "cost": 0.0214,
+    }
+
+    final = {"protocol": 1, "kind": "turn_end", "cwd": str(tmp_path), "final": True}
+    result = core("hook", cwd=tmp_path, stdin=json.dumps(final))
+    assert result.returncode == 0, result.stderr
+    body = json.loads(result.stdout)
+    assert body["decision"] == "allow"
+    assert "build builder 12480   3902" in body["report"]
+    assert "n/a" not in body["report"]
+    assert len(ledger.read_text(encoding="utf-8").splitlines()) == 1
+
+
+def test_cli_usage_record_and_usage_report_persisted_totals(tmp_path: Path) -> None:
+    make_project(tmp_path)
+    recorded = core(
+        "usage-record",
+        "--role",
+        "reviewer",
+        "--step",
+        "build",
+        "input=10",
+        "output=2",
+        "cacheRead=30",
+        "reasoning=4",
+        "cost=0.5",
+        cwd=tmp_path,
+    )
+    assert recorded.returncode == 0, recorded.stderr
+
+    usage = core("usage", cwd=tmp_path)
+    assert usage.returncode == 0, usage.stderr
+    assert "step role" in usage.stdout
+    assert "build reviewer" in usage.stdout
+    assert "n/a" in usage.stdout
+
+
+def test_usage_record_without_fields_fails_cleanly(tmp_path: Path) -> None:
+    make_project(tmp_path)
+    result = core("usage-record", cwd=tmp_path)
+    assert result.returncode == 2
+    assert "usage-record requires usage fields" in result.stderr

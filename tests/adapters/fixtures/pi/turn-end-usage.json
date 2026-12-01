@@ -1,0 +1,45 @@
+{
+  "event": "turn_end",
+  "native": {
+    "turnIndex": 2,
+    "message": {
+      "role": "assistant",
+      "content": [{ "type": "text", "text": "Implemented the slice." }],
+      "usage": {
+        "input": 12480,
+        "output": 3902,
+        "cacheRead": 96320,
+        "cacheWrite": 4118,
+        "reasoning": 1204,
+        "totalTokens": 114024,
+        "cost": {
+          "input": 0.0031,
+          "output": 0.0042,
+          "cacheRead": 0.0121,
+          "cacheWrite": 0.002,
+          "total": 0.0214
+        }
+      }
+    },
+    "toolResults": [],
+    "outcome": "completed"
+  },
+  "cwd": "/project",
+  "setup": { "requirements": "Approved", "architecture": "Approved", "backlog": "Approved" },
+  "protocol": {
+    "protocol": 1,
+    "kind": "turn_end",
+    "cwd": "/project",
+    "final": false,
+    "usage": {
+      "input": 12480,
+      "output": 3902,
+      "cacheRead": 96320,
+      "cacheWrite": 4118,
+      "reasoning": 1204,
+      "cost": 0.0214
+    }
+  },
+  "decision": { "decision": "allow" },
+  "expected": null
+}

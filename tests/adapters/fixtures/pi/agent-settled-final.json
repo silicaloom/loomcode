@@ -1,0 +1,36 @@
+{
+  "event": "agent_settled",
+  "native": { "aborted": false },
+  "cwd": "/project",
+  "setup": {
+    "requirements": "Approved",
+    "architecture": "Approved",
+    "backlog": "Approved",
+    "usage": [
+      {
+        "step": "build",
+        "role": "builder",
+        "input": 12480,
+        "output": 3902,
+        "cache_read": 96320,
+        "cache_write": 4118,
+        "reasoning": 1204,
+        "cost": 0.0214
+      }
+    ]
+  },
+  "protocol": {
+    "protocol": 1,
+    "kind": "turn_end",
+    "cwd": "/project",
+    "final": true
+  },
+  "decision": {
+    "decision": "allow",
+    "report": "step  role    input output cache_read cache_write reasoning   cost\nbuild builder 12480   3902      96320        4118      1204 0.0214"
+  },
+  "expected": null,
+  "notifications": [
+    "step  role    input output cache_read cache_write reasoning   cost\nbuild builder 12480   3902      96320        4118      1204 0.0214"
+  ]
+}

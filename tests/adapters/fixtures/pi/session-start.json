@@ -1,0 +1,13 @@
+{
+  "event": "session_start",
+  "native": { "sessionId": "session-1" },
+  "cwd": "/project",
+  "setup": { "requirements": "Approved", "architecture": "Approved", "backlog": "Approved" },
+  "protocol": {
+    "protocol": 1,
+    "kind": "session_start",
+    "cwd": "/project"
+  },
+  "decision": { "decision": "allow" },
+  "expected": null
+}
