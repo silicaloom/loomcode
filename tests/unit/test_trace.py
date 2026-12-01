@@ -5,9 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from loom.trace import TraceError, build, problems, report
 
 from loom.project import Project
+from loom.trace import TraceError, build, problems, report
 
 SETTINGS = "language: English\nci: yes\nstop-after-slice: yes\n"
 
@@ -93,6 +93,7 @@ def make_project(
 
 
 def test_build_reads_requirements_criteria_and_test_markers(tmp_path: Path) -> None:
+    """Test build reads requirements criteria and test markers (R4)."""
     trace = build(make_project(tmp_path))
 
     assert [item.id for item in trace.requirements] == ["R1", "R2", "R3", "R4"]
@@ -107,6 +108,7 @@ def test_build_reads_requirements_criteria_and_test_markers(tmp_path: Path) -> N
 
 
 def test_report_lists_every_requirement_and_its_tests(tmp_path: Path) -> None:
+    """Test report lists every requirement and its tests (R4)."""
     trace = build(make_project(tmp_path))
     output = report(trace)
 
@@ -120,6 +122,7 @@ def test_report_lists_every_requirement_and_its_tests(tmp_path: Path) -> None:
 
 
 def test_problems_name_a_requirement_no_slice_serves(tmp_path: Path) -> None:
+    """Test problems name a requirement no slice serves (R4)."""
     trace = build(
         make_project(
             tmp_path,
@@ -138,6 +141,7 @@ def test_problems_name_a_requirement_no_slice_serves(tmp_path: Path) -> None:
 
 
 def test_problems_name_a_criterion_without_a_requirement_marker(tmp_path: Path) -> None:
+    """Test problems name a criterion without a requirement marker (R4)."""
     trace = build(
         make_project(
             tmp_path,
@@ -146,11 +150,13 @@ def test_problems_name_a_criterion_without_a_requirement_marker(tmp_path: Path) 
     )
 
     assert problems(trace) == [
-        "docs/backlog.md: S02: acceptance criterion has no (R<n>) marker: 'Beta works.'"
+        "R2: no backlog slice serves it",
+        "docs/backlog.md: S02: acceptance criterion has no (R<n>) marker: 'Beta works.'",
     ]
 
 
 def test_problems_name_a_started_criterion_without_a_proving_test(tmp_path: Path) -> None:
+    """Test problems name a started criterion without a proving test (R4)."""
     trace = build(make_project(tmp_path, tests={"test_alpha.py": TESTS["test_alpha.py"]}))
 
     assert problems(trace) == [
@@ -159,6 +165,7 @@ def test_problems_name_a_started_criterion_without_a_proving_test(tmp_path: Path
 
 
 def test_a_todo_criterion_may_wait_for_the_test_its_slice_builds(tmp_path: Path) -> None:
+    """Test a todo criterion may wait for the test its slice builds (R4)."""
     trace = build(make_project(tmp_path))
 
     assert [item.status for item in trace.criteria if item.slice_id in ("S03", "S04")] == [
@@ -168,7 +175,24 @@ def test_a_todo_criterion_may_wait_for_the_test_its_slice_builds(tmp_path: Path)
     assert problems(trace) == []
 
 
+def test_problems_name_a_criterion_referencing_an_unknown_requirement(tmp_path: Path) -> None:
+    """Test problems name a criterion referencing an unknown requirement (R4)."""
+    trace = build(
+        make_project(
+            tmp_path,
+            backlog=BACKLOG.replace("- Beta works. (R2)", "- Beta works. (R9)"),
+        )
+    )
+
+    assert problems(trace) == [
+        "R2: no backlog slice serves it",
+        "docs/backlog.md: S02: acceptance criterion references unknown requirement 'R9': "
+        "'Beta works. (R9)'",
+    ]
+
+
 def test_problems_name_a_test_referencing_an_unknown_requirement(tmp_path: Path) -> None:
+    """Test problems name a test referencing an unknown requirement (R4)."""
     trace = build(
         make_project(
             tmp_path,
@@ -182,6 +206,7 @@ def test_problems_name_a_test_referencing_an_unknown_requirement(tmp_path: Path)
 
 
 def test_a_module_docstring_does_not_prove_an_unmarked_test(tmp_path: Path) -> None:
+    """Test a module docstring does not prove an unmarked test (R4)."""
     trace = build(
         make_project(
             tmp_path,
@@ -197,6 +222,7 @@ def test_a_module_docstring_does_not_prove_an_unmarked_test(tmp_path: Path) -> N
 
 
 def test_problems_name_a_numbered_requirement_without_a_marker(tmp_path: Path) -> None:
+    """Test problems name a numbered requirement without a marker (R4)."""
     trace = build(
         make_project(tmp_path, requirements=REQUIREMENTS + "\n5. **Delta.** No marker.\n")
     )
@@ -205,6 +231,7 @@ def test_problems_name_a_numbered_requirement_without_a_marker(tmp_path: Path) -
 
 
 def test_problems_name_a_duplicate_requirement(tmp_path: Path) -> None:
+    """Test problems name a duplicate requirement (R4)."""
     trace = build(
         make_project(
             tmp_path,
@@ -216,6 +243,7 @@ def test_problems_name_a_duplicate_requirement(tmp_path: Path) -> None:
 
 
 def test_build_fails_when_the_requirements_document_is_missing(tmp_path: Path) -> None:
+    """Test build fails when the requirements document is missing (R4)."""
     project = make_project(tmp_path)
     (tmp_path / "docs" / "requirements.md").unlink()
 

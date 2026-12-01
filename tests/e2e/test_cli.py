@@ -84,6 +84,7 @@ def test_gate_passes_only_for_approved_documents(tmp_path: Path) -> None:
 
 
 def test_status_reports_stage_and_gates(tmp_path: Path) -> None:
+    """Test status reports stage and gates (R1)."""
     make_project(tmp_path, status="Draft")
     result = core("status", cwd=tmp_path)
     assert result.returncode == 0
@@ -122,6 +123,7 @@ def write_trace_documents(root: Path) -> None:
 
 
 def test_trace_prints_the_requirement_to_tests_report(tmp_path: Path) -> None:
+    """Test trace prints the requirement to tests report (R4)."""
     make_project(tmp_path)
     write_trace_documents(tmp_path)
 
@@ -135,6 +137,7 @@ def test_trace_prints_the_requirement_to_tests_report(tmp_path: Path) -> None:
 
 
 def test_trace_fails_naming_an_unproved_criterion(tmp_path: Path) -> None:
+    """Test trace fails naming an unproved criterion (R4)."""
     make_project(tmp_path)
     write_trace_documents(tmp_path)
     (tmp_path / "tests" / "test_beta.py").unlink()
@@ -147,6 +150,7 @@ def test_trace_fails_naming_an_unproved_criterion(tmp_path: Path) -> None:
 
 
 def test_trace_passes_on_this_repository() -> None:
+    """Test trace passes on this repository (R4, R15)."""
     result = core("trace", cwd=ROOT)
 
     assert result.returncode == 0, result.stderr
@@ -244,6 +248,7 @@ def test_hook_is_inert_outside_a_loom_project_for_every_event(tmp_path: Path) ->
 
 
 def test_check_docs_version_and_healthy_project() -> None:
+    """Test check docs version and healthy project (R18)."""
     version = subprocess.run(
         [sys.executable, str(CHECK_DOCS), "--version"],
         capture_output=True,
@@ -263,7 +268,7 @@ def test_check_docs_version_and_healthy_project() -> None:
 
 
 def test_core_commands_run_with_network_blocked(tmp_path: Path) -> None:
-    """Core checks must stay offline: block sockets, then exercise every command."""
+    """Core checks must stay offline: block sockets, then exercise every command (R15)."""
 
     make_project(tmp_path)
     write_trace_documents(tmp_path)
@@ -325,7 +330,7 @@ def test_core_commands_run_with_network_blocked(tmp_path: Path) -> None:
 
 
 def test_the_core_runs_with_no_adapter_installed(tmp_path: Path) -> None:
-    """Copy only the core into a fresh project; adapters must be irrelevant."""
+    """Copy only the core into a fresh project; adapters must be irrelevant (R17)."""
 
     make_project(tmp_path)
     shutil.copytree(ROOT / "loom", tmp_path / "loom")
@@ -359,6 +364,7 @@ def test_the_core_runs_with_no_adapter_installed(tmp_path: Path) -> None:
 def test_hook_records_turn_end_usage_and_reports_the_final_step(
     tmp_path: Path,
 ) -> None:
+    """Test hook records turn end usage and reports the final step (R12)."""
     make_project(tmp_path)
     first = {
         "protocol": 1,
@@ -413,6 +419,7 @@ def test_hook_records_turn_end_usage_and_reports_the_final_step(
 
 
 def test_cli_usage_record_and_usage_report_persisted_totals(tmp_path: Path) -> None:
+    """Test cli usage record and usage report persisted totals (R12)."""
     make_project(tmp_path)
     recorded = core(
         "usage-record",

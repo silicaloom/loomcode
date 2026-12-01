@@ -71,11 +71,13 @@ CASES = [
 
 
 def test_the_vendored_checker_is_byte_identical_to_the_template() -> None:
+    """Test the vendored checker is byte identical to the template (R18)."""
     assert VENDORED.read_bytes() == TEMPLATE.read_bytes()
 
 
 @pytest.mark.parametrize("case", CASES)
 def test_core_and_vendored_checker_report_identically(tmp_path: Path, case: str) -> None:
+    """Test core and vendored checker report identically (R18)."""
     make_project(tmp_path, case)
     project = Project(tmp_path)
     core_problems = project.document_problems() + backlog_problems(project)

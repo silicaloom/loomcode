@@ -47,7 +47,7 @@ ALLOWED_INTERNAL_IMPORTS: dict[str, set[str]] = {
     "rules": {"protocol"},
     "project": set(),
     "backlog": {"project"},
-    "trace": {"project"},
+    "trace": {"project", "backlog"},
     "usage": {"project", "backlog"},
     "verify": {"project", "backlog", "trace"},
     "review": {"project", "backlog", "trace"},
@@ -183,6 +183,7 @@ def make_check_dependencies(makefile: str) -> set[str]:
 
 
 def test_every_loom_module_is_classified() -> None:
+    """Test every loom module is classified (R19)."""
     for name, _path in loom_modules():
         assert name in ALLOWED_INTERNAL_IMPORTS, f"{name} has no declared dependency direction"
 
@@ -198,6 +199,7 @@ def test_loom_never_references_adapters() -> None:
 
 
 def test_loom_respects_the_declared_dependency_direction() -> None:
+    """Test loom respects the declared dependency direction (R19)."""
     assert dependency_violations(module_sources()) == []
 
 
@@ -255,6 +257,7 @@ def test_network_guard_detects_network_modules() -> None:
 
 
 def test_core_runtime_uses_the_standard_library_only() -> None:
+    """Test core runtime uses the standard library only (R17)."""
     offenders = {
         name: sorted(external_imports(source))
         for name, source in runtime_sources()
@@ -264,6 +267,7 @@ def test_core_runtime_uses_the_standard_library_only() -> None:
 
 
 def test_core_runtime_imports_no_network_modules() -> None:
+    """Test core runtime imports no network modules (R15)."""
     offenders = {
         name: sorted(imported_modules(source) & NETWORK_MODULES)
         for name, source in runtime_sources()
@@ -343,6 +347,7 @@ def test_lint_rules_are_never_lowered_for_the_real_config() -> None:
 
 
 def test_ci_runs_both_required_entry_points() -> None:
+    """Test ci runs both required entry points (R6)."""
     workflow = WORKFLOW.read_text(encoding="utf-8")
     for job in ("check", "e2e"):
         assert re.search(rf"^  {job}:\n", workflow, re.MULTILINE), f"missing job {job}"
@@ -356,6 +361,7 @@ def test_ci_runs_both_required_entry_points() -> None:
 
 
 def test_make_check_runs_every_required_surface() -> None:
+    """Test make check runs every required surface (R6, R4)."""
     makefile = MAKEFILE.read_text(encoding="utf-8")
     assert make_check_dependencies(makefile) >= REQUIRED_CHECK_TARGETS, (
         "make check does not depend on every required target"

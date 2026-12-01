@@ -60,8 +60,9 @@ Enforced by a structure test (R19):
 
 - `loom/protocol.py` depends only on the Python standard library.
 - `loom/rules.py` depends only on `loom/protocol.py` and a read-only view.
-- `loom/project.py`, `loom/backlog.py`, `loom/trace.py` depend on the
-  standard library (and `project` where needed), never on `runtime`,
+- `loom/project.py` and `loom/backlog.py` depend on the standard library
+  (and `project` where needed), never on `runtime`, `verify`, or `review`.
+  `loom/trace.py` depends on `project` and `backlog`, never on `runtime`,
   `verify`, or `review`.
 - `loom/usage.py` depends on `project`, `backlog`, and the standard library,
   never on `runtime`, `verify`, or `review`.

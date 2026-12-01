@@ -86,6 +86,7 @@ def test_commands_outside_a_project_fail_cleanly(tmp_path: Path, monkeypatch, ca
 
 
 def test_gate_passes_for_an_approved_document(tmp_path: Path, monkeypatch, capsys) -> None:
+    """Test gate passes for an approved document (R2)."""
     make_project(tmp_path)
     monkeypatch.chdir(tmp_path)
     assert main(["gate", "docs/requirements.md"]) == 0
@@ -117,6 +118,7 @@ def test_gate_requires_a_path(tmp_path: Path, monkeypatch, capsys) -> None:
 
 
 def test_status_reports_stage_and_every_gate(tmp_path: Path, monkeypatch, capsys) -> None:
+    """Test status reports stage and every gate (R1)."""
     make_project(tmp_path, architecture="Draft")
     monkeypatch.chdir(tmp_path)
     assert main(["status"]) == 0
@@ -231,6 +233,7 @@ def test_main_reads_process_arguments(tmp_path: Path, monkeypatch, capsys) -> No
 def test_hook_approves_every_draft_gated_document_on_an_interactive_approval(
     tmp_path: Path, monkeypatch, capsys
 ) -> None:
+    """Test hook approves every draft gated document on an interactive approval (R2)."""
     make_project(tmp_path, requirements="Draft", architecture="Approved", backlog="Draft")
     monkeypatch.chdir(tmp_path)
     event = {
@@ -270,6 +273,7 @@ def test_hook_ignores_an_approval_from_a_non_interactive_source(
 def test_hook_blocks_an_edit_that_would_approve_a_draft_document(
     tmp_path: Path, monkeypatch, capsys
 ) -> None:
+    """Test hook blocks an edit that would approve a draft document (R2)."""
     make_project(tmp_path, requirements="Draft")
     monkeypatch.chdir(tmp_path)
     event = {
@@ -311,6 +315,7 @@ def write_backlog(root: Path, slices: str) -> None:
 
 
 def test_status_reports_the_next_slice(tmp_path: Path, monkeypatch, capsys) -> None:
+    """Test status reports the next slice (R1)."""
     make_project(tmp_path)
     write_backlog(
         tmp_path,
@@ -324,6 +329,7 @@ def test_status_reports_the_next_slice(tmp_path: Path, monkeypatch, capsys) -> N
 def test_next_prints_the_slice_and_completed_slice_notes(
     tmp_path: Path, monkeypatch, capsys
 ) -> None:
+    """Test next prints the slice and completed slice notes (R18)."""
     make_project(tmp_path)
     write_backlog(
         tmp_path,
@@ -367,6 +373,7 @@ def test_next_fails_loudly_naming_a_slice_without_a_status(
 def test_set_status_marks_a_slice_done_and_keeps_it_active(
     tmp_path: Path, monkeypatch, capsys
 ) -> None:
+    """Test set status marks a slice done and keeps it active (R18)."""
     make_project(tmp_path)
     write_backlog(
         tmp_path,
@@ -441,6 +448,7 @@ FULL_USAGE = {
 def test_hook_records_each_turn_end_against_the_active_slice(
     tmp_path: Path, monkeypatch, capsys
 ) -> None:
+    """Test hook records each turn end against the active slice (R12)."""
     make_project(tmp_path)
     write_backlog(tmp_path, "## S01: One\n\nStatus: Done\n\n## S02: Two\n\nStatus: In progress\n")
     monkeypatch.chdir(tmp_path)
@@ -547,6 +555,7 @@ def test_hook_reports_a_missing_ledger_as_having_no_usage(
 def test_usage_prints_project_wide_totals_per_step_and_role(
     tmp_path: Path, monkeypatch, capsys
 ) -> None:
+    """Test usage prints project wide totals per step and role (R12)."""
     make_project(tmp_path)
     monkeypatch.chdir(tmp_path)
     ledger = tmp_path / ".git" / "loom" / "usage.jsonl"
@@ -579,6 +588,7 @@ def test_usage_reports_no_usage_yet(tmp_path: Path, monkeypatch, capsys) -> None
 def test_usage_record_logs_a_reviewer_session_against_the_active_slice(
     tmp_path: Path, monkeypatch, capsys
 ) -> None:
+    """Test usage record logs a reviewer session against the active slice (R12)."""
     make_project(tmp_path)
     write_backlog(tmp_path, "## S02: Two\n\nStatus: In progress\n")
     monkeypatch.chdir(tmp_path)

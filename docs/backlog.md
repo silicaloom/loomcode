@@ -225,7 +225,7 @@ Notes:
 
 ## S06: Requirement-to-test traceability
 
-Status: Todo
+Status: In progress
 
 Acceptance criteria:
 - `python3 scripts/loom.py trace` extracts all `R<n>` requirements (both

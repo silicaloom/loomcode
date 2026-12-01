@@ -13,6 +13,9 @@ from loom.backlog import BacklogError, next_slice, notes_naming, set_status, sli
 from loom.project import DEFAULTS, DocumentError, LoomError, Project
 from loom.protocol import Decision, Event, ProtocolError, decode_event, encode
 from loom.rules import decide
+from loom.trace import build as build_trace
+from loom.trace import problems as trace_problems
+from loom.trace import report as trace_report
 from loom.usage import (
     FIELD_ALIASES,
     UsageError,
@@ -32,6 +35,7 @@ commands:
   status           print the current stage, gate statuses, and next slice
   next             print the next slice and notes from completed slices
   set-status       set a slice to Todo, In progress, or Done
+  trace            print the requirement-to-tests report, failing on gaps
   usage            print project-wide token totals per step and role
   usage-record     record one spawned session's usage against the active step
   hook             read one protocol:1 event on stdin, print one decision
@@ -129,6 +133,15 @@ def _set_status(project: Project, args: list[str]) -> int:
 
 def _usage(project: Project) -> int:
     print(format_table(steps(project)))
+    return 0
+
+
+def _trace(project: Project) -> int:
+    trace = build_trace(project)
+    problems = trace_problems(trace)
+    if problems:
+        return _fail("\n".join(problems))
+    print(trace_report(trace))
     return 0
 
 
@@ -340,6 +353,8 @@ def main(argv: list[str] | None = None) -> int:
             return _next(project)
         if command == "set-status":
             return _set_status(project, rest)
+        if command == "trace":
+            return _trace(project)
         if command == "usage":
             return _usage(project)
         if command == "usage-record":

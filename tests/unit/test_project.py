@@ -115,6 +115,7 @@ def test_status_reads_the_document_status(tmp_path: Path) -> None:
 
 
 def test_status_reads_only_the_preamble_for_the_backlog(tmp_path: Path) -> None:
+    """Test status reads only the preamble for the backlog (R18)."""
     project = make_project(tmp_path)
     make_backlog(tmp_path, "## S01: First\n\nStatus: Todo\n", status="Draft")
     assert project.status("docs/backlog.md") == "Draft"
@@ -220,6 +221,7 @@ def test_document_problems_leaves_slice_status_to_the_backlog_module(tmp_path: P
 
 
 def test_approve_transitions_only_pending_draft_documents(tmp_path: Path) -> None:
+    """Test approve transitions only pending draft documents (R2)."""
     project = make_project(tmp_path, requirements="Draft", architecture="Approved", backlog="Draft")
     assert project.approve() == ["docs/requirements.md", "docs/backlog.md"]
     assert project.status("docs/requirements.md") == "Approved"

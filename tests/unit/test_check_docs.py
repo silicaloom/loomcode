@@ -41,6 +41,7 @@ def make_project(
 
 
 def test_check_accepts_a_healthy_project(tmp_path: Path) -> None:
+    """Test check accepts a healthy project (R18)."""
     make_project(tmp_path)
     (tmp_path / "docs/backlog.md").write_text(
         "# Backlog\n\nStatus: Approved\n\n## S01: One\n\nStatus: Done\n\n"
@@ -125,6 +126,7 @@ def test_check_reports_slice_problems(tmp_path: Path, slices: str, problem: str)
 
 
 def test_main_version(capsys) -> None:
+    """Test main version (R18)."""
     assert check_docs.main(["--version"]) == 0
     assert capsys.readouterr().out == "check-docs.py 1\n"
 

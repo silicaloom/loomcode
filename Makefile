@@ -3,12 +3,12 @@ RUFF ?= $(shell if [ -x .venv/bin/ruff ]; then echo .venv/bin/ruff; else echo ru
 NODE ?= node
 COVERAGE_FLOOR ?= 85
 
-.PHONY: check e2e format lint unit adapter docs
+.PHONY: check e2e format lint unit adapter docs trace
 
 .DEFAULT_GOAL := check
 
 # Everything CI runs, all offline with zero model calls (R6, R15).
-check: format lint unit adapter docs
+check: format lint unit adapter docs trace
 
 format:
 	$(RUFF) format --check loom tests scripts templates/check-docs.py
@@ -28,6 +28,9 @@ adapter:
 
 docs:
 	$(PYTHON) scripts/check-docs.py .
+
+trace:
+	$(PYTHON) scripts/loom.py trace
 
 e2e:
 	$(PYTHON) -m pytest tests/e2e -q
