@@ -159,6 +159,16 @@ Notes:
   `loom/backlog.py`, then add `next` and `set-status`. Keep `active_step`
   using the backlog module's public slice data instead of duplicating the
   section parser.
+- Independent read-only review (fresh pi session, pass 1) returned
+  `VERDICT: approved` with no blocking findings on commit `433c509`; the
+  output is cached at `.git/loom/review-S04.md`. Minor notes are deferred:
+  a corrupt ledger currently blocks a `turn_end` instead of reporting only,
+  `active_step` must pin the finished slice once S05 can mark it `Done` before
+  settle, JSON `usage-record` normalization is lenient compared with
+  `field=value`, the adapter accepts fractional numbers the core rejects,
+  inertness e2e/`--stdin` coverage can grow, and the review diff used
+  `main..HEAD`, so it also carried S03 because `main` does not yet include
+  `slice/S03`.
 
 ## S05: Backlog as the progress record
 
