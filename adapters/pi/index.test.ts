@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 
 import type { CommandContext, PiApi } from "./index.ts";
@@ -77,4 +80,31 @@ test("/loom:status surfaces a core failure instead of crashing", async () => {
 
   assert.equal(notifications[0].text, "not a loom project");
   assert.equal(notifications[0].level, "error");
+});
+
+test("/loom:status drives the registered handler through the real core", async () => {
+  const root = mkdtempSync(join(tmpdir(), "loom-handler-"));
+  try {
+    writeFileSync(join(root, ".loom"), "language: English\nci: yes\nstop-after-slice: yes\n");
+    for (const path of ["docs/requirements.md", "docs/architecture.md", "docs/backlog.md"]) {
+      const document = join(root, path);
+      mkdirSync(dirname(document), { recursive: true });
+      writeFileSync(document, "# Document\n\nStatus: Approved\n");
+    }
+
+    const { pi, commands } = fakeApi();
+    const notifications: { text: string; level?: string }[] = [];
+    loom(pi);
+    await commands.get("loom:status")!.handler("", {
+      cwd: root,
+      ui: { notify: (text, level) => notifications.push({ text, level }) },
+    });
+
+    assert.equal(notifications.length, 1);
+    assert.match(notifications[0].text, /^stage: build/m);
+    assert.match(notifications[0].text, /gate docs\/requirements.md: Approved/);
+    assert.equal(notifications[0].level, "info");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

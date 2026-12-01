@@ -96,9 +96,8 @@ def _run_hook(stdin: TextIO, fallback_cwd: str) -> int:
     return 0
 
 
-def main(argv: list[str] | None = None, stdin: TextIO | None = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
-    stdin = sys.stdin if stdin is None else stdin
 
     if not args or args[0] in ("help", "--help", "-h"):
         print(USAGE, end="")
@@ -106,7 +105,7 @@ def main(argv: list[str] | None = None, stdin: TextIO | None = None) -> int:
 
     command, rest = args[0], args[1:]
     if command == "hook":
-        return _run_hook(stdin, os.getcwd())
+        return _run_hook(sys.stdin, os.getcwd())
 
     project = _current_project()
     if project is None:

@@ -7,14 +7,18 @@ workflow rules of its own (R13, R16).
 
 ## Exports
 
-`adapters/pi/index.ts` exports a default `loom(pi: PiApi): void` function
-using only structural types so tests can run under `node --test` with a fake
-`PiApi` and no pi runtime installed.
+`adapters/pi/index.ts` exports a default `loom(pi: PiApi, deps?: { runCore }):
+void` function using only structural types so tests can run under `node --test`
+with a fake `PiApi` and no pi runtime installed. The optional `deps` parameter
+only injects the core runner for tests; production always uses the real core.
 
-`adapters/pi/core.ts` exposes `runCore(args, { cwd, exec, timeoutMs })`,
+`adapters/pi/core.ts` exposes `runCore(args, { cwd, exec, timeoutMs, input })`,
 resolving `scripts/loom.py` relative to the package root and passing the
-target project's `cwd`. Non-zero exits or malformed output return structured
-results rather than throwing, so the adapter never crashes a session.
+target project's `cwd`. `input` feeds the hook event to the core's stdin, and
+the default `exec` launches `python3` (or `$PYTHON`). Non-zero exits, timeouts,
+or malformed output return structured results rather than throwing, so the
+adapter never crashes a session; hook output must be a well-formed protocol
+decision with no unknown fields.
 
 ## Event mapping
 

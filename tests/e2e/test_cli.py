@@ -42,6 +42,33 @@ def test_config_prints_settings_and_defaults() -> None:
     ]
 
 
+def test_config_names_bad_setting_lines(tmp_path: Path) -> None:
+    for settings, expected in (
+        ("colour: blue\n", ".loom: line 1: unknown setting 'colour'"),
+        ("language: \n", ".loom: line 1: empty value for 'language'"),
+        (": English\n", ".loom: line 1: empty key"),
+        ("ci: yes\nci: no\n", ".loom: line 2: duplicate setting 'ci'"),
+    ):
+        make_project(tmp_path, settings=settings)
+        result = core("config", cwd=tmp_path)
+        assert result.returncode == 1
+        assert result.stderr.strip() == expected
+
+
+def test_gate_names_malformed_status_documents(tmp_path: Path) -> None:
+    make_project(tmp_path)
+    cases = (
+        ("# Document\n\nStatus: done\n", "invalid status 'done'"),
+        ("Status: Draft\nStatus: Approved\n", "more than one Status line"),
+    )
+    for body, expected in cases:
+        (tmp_path / "docs/requirements.md").write_text(body, encoding="utf-8")
+        result = core("gate", "docs/requirements.md", cwd=tmp_path)
+        assert result.returncode == 1
+        assert "docs/requirements.md" in result.stderr
+        assert expected in result.stderr
+
+
 def test_gate_passes_only_for_approved_documents(tmp_path: Path) -> None:
     make_project(tmp_path, status="Draft")
     draft = core("gate", "docs/requirements.md", cwd=tmp_path)

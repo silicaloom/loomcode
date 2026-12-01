@@ -14,12 +14,12 @@ MAKEFILE = ROOT / "Makefile"
 PYPROJECT = ROOT / "pyproject.toml"
 WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 
-# Match standalone harness names and identifiers that begin with one
-# (`PiApi`, `piAdapter`, `claudeCode`) without matching innocent words such
-# as `pipeline`.
+# Match standalone harness names, identifiers that begin with one
+# (`PiApi`, `piAdapter`, `claudeCode`), and capitalized embedded forms
+# (`loadPi`, `useClaude`) without matching innocent words such as `pipeline`.
 HARNESS_NAMES = re.compile(
-    r"\b(?:pi|Pi|PI|claude|Claude|CLAUDE|opencode|OpenCode|OPENCODE|codex|Codex|CODEX)"
-    r"(?=[A-Z0-9_]|\b)"
+    r"(?:Pi|PI|Claude|CLAUDE|OpenCode|OPENCODE|Codex|CODEX)|"
+    r"\b(?:pi|claude|opencode|codex)(?=[A-Z0-9_]|\b)"
 )
 ADAPTER_REFERENCE = re.compile(r"\badapters?\b", re.IGNORECASE)
 
@@ -46,7 +46,7 @@ ALLOWED_INTERNAL_IMPORTS: dict[str, set[str]] = {
     "rules": {"protocol"},
     "project": set(),
     "backlog": {"project"},
-    "trace": {"project", "backlog"},
+    "trace": {"project"},
     "usage": {"project"},
     "verify": {"project", "backlog", "trace"},
     "review": {"project", "backlog", "trace"},
@@ -195,7 +195,16 @@ def test_dependency_guard_detects_relative_import_violations() -> None:
 
 
 def test_harness_guard_detects_names_and_compounds() -> None:
-    for source in ("pi", "PiApi", "piAdapter", "claudeCode", "OpenCode", "codexHelper"):
+    for source in (
+        "pi",
+        "PiApi",
+        "piAdapter",
+        "claudeCode",
+        "OpenCode",
+        "codexHelper",
+        "loadPi",
+        "useClaude",
+    ):
         assert HARNESS_NAMES.search(source), source
 
 
@@ -238,7 +247,7 @@ def lint_configuration(text: str | None = None) -> tuple[set[str], dict[str, obj
     lint = ruff["lint"]
     selected = set(lint["select"])
     weakenings: dict[str, object] = {}
-    for key in ("ignore", "extend-ignore", "per-file-ignores", "fixable", "unfixable"):
+    for key in ("ignore", "extend-ignore", "per-file-ignores"):
         if lint.get(key):
             weakenings[f"lint.{key}"] = lint[key]
     for key in ("exclude", "extend-exclude"):

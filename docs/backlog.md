@@ -38,8 +38,8 @@ Acceptance criteria:
   floor is lowered; the core runs with no adapter installed. (R19)
 
 Notes:
-- Completed on branch `slice/S01`; the independent review approved commit
-  `93eb739` and is cached at `.git/loom/review-S01.md`.
+- Completed on branch `slice/S01`; the independent review is cached at
+  `.git/loom/review-S01.md` keyed by the approved final commit.
 - Next (S02): extend `loom/rules.py` with the approval and write-protection
   rules instead of re-decoding events in `runtime.py`. The pi adapter
   currently registers only `/loom:status`; add `input`/`tool_call` mapping

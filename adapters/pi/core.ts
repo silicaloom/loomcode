@@ -39,6 +39,12 @@ export interface CoreResult {
 export const DEFAULT_TIMEOUT_MS = 10_000;
 
 const DECISIONS = new Set(["allow", "block", "transform", "inject"]);
+const DECISION_FIELDS: Record<string, Set<string>> = {
+  allow: new Set(["decision", "report"]),
+  block: new Set(["decision", "reason", "report"]),
+  transform: new Set(["decision", "text", "report"]),
+  inject: new Set(["decision", "text", "report"]),
+};
 
 /** Whether a parsed hook payload is one well-formed protocol decision. */
 export function isDecision(value: unknown): boolean {
@@ -49,12 +55,22 @@ export function isDecision(value: unknown): boolean {
   if (typeof body.decision !== "string" || !DECISIONS.has(body.decision)) {
     return false;
   }
+  const allowed = DECISION_FIELDS[body.decision];
+  if (Object.keys(body).some((key) => !allowed.has(key))) {
+    return false;
+  }
   if (body.decision === "block" && typeof body.reason !== "string") {
     return false;
   }
   if (
     (body.decision === "transform" || body.decision === "inject") &&
     typeof body.text !== "string"
+  ) {
+    return false;
+  }
+  if (
+    (body.decision === "block" && body.reason === "") ||
+    ((body.decision === "transform" || body.decision === "inject") && body.text === "")
   ) {
     return false;
   }
@@ -68,13 +84,19 @@ export function packageRoot(): string {
 
 const defaultExec: CoreExec = (file, args, options) =>
   new Promise((settle) => {
-    const child = execFile(file, args, { cwd: options.cwd, timeout: options.timeoutMs }, (error, stdout, stderr) => {
-      let code = 0;
-      if (error) {
-        code = typeof error.code === "number" ? error.code : 1;
-      }
-      settle({ stdout: String(stdout ?? ""), stderr: String(stderr ?? ""), code });
-    });
+    const child = execFile(
+      file,
+      args,
+      { cwd: options.cwd, timeout: options.timeoutMs },
+      (error, stdout, stderr) => {
+        let code = 0;
+        if (error) {
+          code = typeof error.code === "number" ? error.code : 1;
+        }
+        settle({ stdout: String(stdout ?? ""), stderr: String(stderr ?? ""), code });
+      },
+    );
+    child.stdin?.on("error", () => {});
     child.stdin?.end(options.input ?? "");
   });
 

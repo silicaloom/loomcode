@@ -84,14 +84,19 @@ test("runCore rejects malformed hook output", async () => {
 
 test("runCore rejects parseable hook output that is not a valid decision", async () => {
   for (const stdout of [
+    "",
+    "not json",
     "null",
     "42",
     "[]",
     "{}",
     '{"decision":"nope"}',
     '{"decision":"block"}',
+    '{"decision":"block","reason":""}',
     '{"decision":"transform"}',
+    '{"decision":"transform","text":""}',
     '{"decision":"allow","report":1}',
+    '{"decision":"allow","junk":1}',
   ]) {
     const result = await runCore(["hook"], {
       cwd: "/tmp",

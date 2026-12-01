@@ -9,6 +9,11 @@ from loom.runtime import USAGE, main
 SETTINGS = "language: English\nci: yes\nstop-after-slice: yes\n"
 
 
+def run_hook(monkeypatch, payload: str) -> int:
+    monkeypatch.setattr("sys.stdin", io.StringIO(payload))
+    return main(["hook"])
+
+
 def make_project(
     root: Path,
     *,
@@ -130,7 +135,7 @@ def test_status_reports_a_missing_gate_without_failing(tmp_path: Path, monkeypat
 def test_hook_allows_outside_a_project(tmp_path: Path, monkeypatch, capsys) -> None:
     monkeypatch.chdir(tmp_path)
     event = {"protocol": 1, "kind": "session_start", "cwd": str(tmp_path)}
-    assert main(["hook"], stdin=io.StringIO(json.dumps(event))) == 0
+    assert run_hook(monkeypatch, json.dumps(event)) == 0
     assert json.loads(capsys.readouterr().out) == {"decision": "allow"}
 
 
@@ -139,7 +144,7 @@ def test_hook_allows_outside_a_project_even_for_a_bad_version(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     event = {"protocol": 2, "kind": "session_start", "cwd": str(tmp_path)}
-    assert main(["hook"], stdin=io.StringIO(json.dumps(event))) == 0
+    assert run_hook(monkeypatch, json.dumps(event)) == 0
     assert json.loads(capsys.readouterr().out) == {"decision": "allow"}
 
 
@@ -147,12 +152,12 @@ def test_hook_allows_inside_a_project(tmp_path: Path, monkeypatch, capsys) -> No
     make_project(tmp_path)
     monkeypatch.chdir(tmp_path)
     event = {"protocol": 1, "kind": "session_start", "cwd": str(tmp_path)}
-    assert main(["hook"], stdin=io.StringIO(json.dumps(event))) == 0
+    assert run_hook(monkeypatch, json.dumps(event)) == 0
     assert json.loads(capsys.readouterr().out) == {"decision": "allow"}
 
 
-def test_hook_blocks_invalid_json(capsys) -> None:
-    assert main(["hook"], stdin=io.StringIO("nope")) == 0
+def test_hook_blocks_invalid_json(monkeypatch, capsys) -> None:
+    assert run_hook(monkeypatch, "nope") == 0
     body = json.loads(capsys.readouterr().out)
     assert body["decision"] == "block"
     assert "invalid JSON" in body["reason"]
@@ -163,12 +168,12 @@ def test_hook_allows_malformed_events_outside_a_project(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     for payload in ("nope", "[]"):
-        assert main(["hook"], stdin=io.StringIO(payload)) == 0
+        assert run_hook(monkeypatch, payload) == 0
         assert json.loads(capsys.readouterr().out) == {"decision": "allow"}
 
 
-def test_hook_blocks_a_non_object_event(capsys) -> None:
-    assert main(["hook"], stdin=io.StringIO("[]")) == 0
+def test_hook_blocks_a_non_object_event(monkeypatch, capsys) -> None:
+    assert run_hook(monkeypatch, "[]") == 0
     body = json.loads(capsys.readouterr().out)
     assert body["decision"] == "block"
     assert "expected a JSON object" in body["reason"]
@@ -178,7 +183,7 @@ def test_hook_blocks_a_bad_version_inside_a_project(tmp_path: Path, monkeypatch,
     make_project(tmp_path)
     monkeypatch.chdir(tmp_path)
     event = {"protocol": 2, "kind": "session_start", "cwd": str(tmp_path)}
-    assert main(["hook"], stdin=io.StringIO(json.dumps(event))) == 0
+    assert run_hook(monkeypatch, json.dumps(event)) == 0
     body = json.loads(capsys.readouterr().out)
     assert body["decision"] == "block"
     assert "unsupported protocol 2" in body["reason"]
@@ -188,7 +193,7 @@ def test_hook_blocks_a_missing_field_inside_a_project(tmp_path: Path, monkeypatc
     make_project(tmp_path)
     monkeypatch.chdir(tmp_path)
     event = {"protocol": 1, "kind": "human_prompt", "cwd": str(tmp_path), "text": "hi"}
-    assert main(["hook"], stdin=io.StringIO(json.dumps(event))) == 0
+    assert run_hook(monkeypatch, json.dumps(event)) == 0
     body = json.loads(capsys.readouterr().out)
     assert body["decision"] == "block"
     assert "source must be a non-empty string" in body["reason"]
@@ -196,7 +201,7 @@ def test_hook_blocks_a_missing_field_inside_a_project(tmp_path: Path, monkeypatc
 
 def test_hook_uses_process_cwd_when_the_event_omits_it(tmp_path: Path, monkeypatch, capsys) -> None:
     monkeypatch.chdir(tmp_path)
-    assert main(["hook"], stdin=io.StringIO('{"protocol": 1, "kind": "session_start"}')) == 0
+    assert run_hook(monkeypatch, '{"protocol": 1, "kind": "session_start"}') == 0
     assert json.loads(capsys.readouterr().out) == {"decision": "allow"}
 
 
