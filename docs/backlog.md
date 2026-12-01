@@ -1,0 +1,227 @@
+# Backlog
+
+Status: Approved
+
+Vertical slices for `loom`, built in order. Each slice is testable end to
+end. Requirements live in [requirements.md](requirements.md); the
+architecture lives in [architecture.md](architecture.md).
+
+v1 ships the pi adapter only. Additional harnesses (Claude Code, opencode,
+codex) arrive later as one directory under `adapters/<harness>/` without
+changing `loom/`.
+
+## S01: Walking skeleton — package, stdlib core, checks, and `/loom:status`
+
+Status: Todo
+
+Acceptance criteria:
+- `make check` runs format check, lint, unit tests, the 85% coverage floor
+  over `loom/` and `templates/check-docs.py`, adapter tests, and
+  `scripts/check-docs.py`; `make e2e` runs end-to-end tests; both pass
+  offline locally and in CI as required checks `check` and `e2e`. (R6)
+- All checks and tests complete offline with zero model calls and zero
+  network access, using only Python 3 standard library for core runtime. (R15)
+- `python3 scripts/loom.py config` prints every `.loom` setting with its
+  default and fails naming the line on unknown keys, empty values, or
+  disallowed values, with zero third-party runtime dependencies. (R17)
+- `python3 scripts/loom.py gate docs/requirements.md` exits 0 only when the
+  document is `Approved`, otherwise naming the document and why it is not. (R2)
+- `python3 scripts/loom.py hook` reads one `protocol: 1` event on stdin and
+  prints one decision on stdout; outside a project with `.loom` it returns
+  `allow`. (R16)
+- The pi package loads and registers `/loom:status`, which prints the
+  project's stage and gates computed by the core. (R1)
+- `scripts/check-docs.py` is vendored with `--version` and verifies the
+  plain-text project document contract identically to the core. (R18)
+- A structure test fails when any module under `loom/` names a harness,
+  violates the declared dependency direction, or when a lint rule or coverage
+  floor is lowered; the core runs with no adapter installed. (R19)
+
+## S02: Human approval gate, end to end
+
+Status: Todo
+
+Acceptance criteria:
+- An interactive `human_prompt` whose standalone text is `approve` or
+  `approved` (case-insensitive, with optional surrounding whitespace or
+  trailing punctuation) transitions every pending `Draft` gated document to
+  `Approved` and returns `transform` listing them. (R2)
+- Non-standalone messages (questions, negations, general instructions) and
+  prompts from any non-`interactive` source change nothing and return
+  `allow`. (R2)
+- An `edit` or `write` whose result would leave a gated document `Approved`
+  is blocked with a reason stating only the human approves; editing body
+  text that quotes the status line or setting a document back to `Draft` is
+  allowed. (R2)
+- A `bash` command attempting to write the approved status text is blocked
+  with a reason pointing to the edit tool. (R2)
+- The pi adapter translates its native `input` and `tool_call` events into
+  the protocol and surfaces decisions back, proven by recorded native
+  payload fixtures, adding no workflow rules of its own. (R13)
+- Protocol decoding rejects unknown versions or missing required fields with
+  a clear `block` decision, keeping the adapter seam harness-neutral. (R16)
+
+## S03: Self-hosting in this repository
+
+Status: Todo
+
+Acceptance criteria:
+- `.pi/settings.json` loads this package from the working tree so its
+  commands and hooks are active in this repository, documented in
+  `README.md`. (R13)
+- Hooks return `allow` immediately in any directory without a `.loom`
+  marker, keeping the package inert outside adopted repositories. (R16)
+- A test over tracked files fails if any legacy third-party workflow product
+  name appears in the repository. (R13)
+
+## S04: Per-step token usage reporting
+
+Status: Todo
+
+Acceptance criteria:
+- Each `turn_end` appends a record under `.git/loom/usage.jsonl` keeping
+  `input`, `output`, `cache_read`, `cache_write`, `reasoning`, and `cost`
+  apart and tagging the active step. (R12)
+- On a step's final `turn_end`, the decision's `report` holds the formatted
+  step usage table, which the pi adapter displays to the human without
+  injecting it into the agent's context, proven by recorded fixtures. (R12)
+- Unreported token or cost fields render as `n/a` (never `0` or estimated),
+  and `reasoning` is displayed separately without being added to `output`. (R12)
+- `python3 scripts/loom.py usage` prints project-wide totals per step and per
+  role, and `usage-record` records usage from spawned review sessions against
+  the active slice step. (R12)
+
+## S05: Backlog as the progress record
+
+Status: Todo
+
+Acceptance criteria:
+- `python3 scripts/loom.py next` prints the first slice that is not `Done`,
+  followed by any notes from earlier slices that reference it. (R18)
+- `python3 scripts/loom.py set-status` refuses to mark a second slice
+  `In progress` and names the slice currently in progress. (R18)
+- A slice missing a valid status line fails loudly naming the slice; an empty
+  backlog reports nothing planned rather than an error. (R18)
+- `python3 scripts/loom.py status` reports the current stage, gate statuses,
+  and next slice computed from the repository's plain-text documents. (R1)
+
+## S06: Requirement-to-test traceability
+
+Status: Todo
+
+Acceptance criteria:
+- `python3 scripts/loom.py trace` extracts all `R<n>` requirements (both
+  functional and non-functional) and fails naming any requirement not served
+  by a backlog slice. (R4)
+- `loom trace` fails naming any acceptance criterion lacking an `(R<n>)`
+  marker or lacking a proving test, and fails naming any test referencing a
+  non-existent requirement. (R4)
+- `loom trace` passes and prints the requirement-to-tests report when every
+  requirement is served and proved, running offline with no model calls. (R15)
+- `make check` runs `loom trace`. (R4)
+
+## S07: Six stage commands and prompts
+
+Status: Todo
+
+Acceptance criteria:
+- The pi adapter registers `/loom:spec`, `/loom:design`, `/loom:slice`,
+  `/loom:build`, `/loom:fix`, and `/loom:release`, injecting each stage
+  prompt with the package root substituted and user free text appended, and
+  refuses while the agent is busy. (R1)
+- A stage invoked while its prerequisite gate is closed names the required
+  prior stage or gate and stops. (R1)
+- The `spec` prompt enforces clarifying questions with concrete options and
+  recommended defaults first, and strictly separates user-visible functional
+  and non-functional requirements from design. (R3)
+- The `build` prompt enforces strict adherence to the slice's acceptance
+  criteria, refusing unrequested scope. (R7)
+- The `build` prompt directs warm-session red-before-green TDD, batched
+  check-fix cycles (running `make check` once per batch), and one
+  independent review after `loom verify`, avoiding unnecessary serial
+  subagent handoffs. (R14)
+- Stage prompts carry frontmatter, stay within line budgets, reference only
+  existing package files, and are not auto-discovered as ambient skills. (R13)
+
+## S08: Branch protection and completion guard
+
+Status: Todo
+
+Acceptance criteria:
+- Direct commits to `main`, pushes to `main`, and any force push are blocked,
+  while commits and pushes on feature branches are allowed. (R9)
+- Branch detection accounts for `cd`, `git -C`, `git switch -c`, and
+  `git checkout` earlier in the same shell command. (R9)
+- A `turn_end` while a slice is `In progress` and the working tree changed
+  runs `make check` and blocks with the tail of the failure output on
+  failure; after three consecutive failed fixes it stops blocking and asks
+  the human to take over. (R9)
+- A `turn_end` with an unchanged working tree skips running `make check`. (R6)
+- Each turn receives the `[Loom]` stage status block via the pi adapter. (R13)
+
+## S09: Deterministic red-before-green and anti-weakening verification
+
+Status: Todo
+
+Acceptance criteria:
+- `python3 scripts/loom.py verify Snn` proves per criterion that a test
+  exists, failed at the slice's red test commit in a temporary worktree, and
+  passes at `HEAD`. (R5)
+- A test that already passes at the test commit fails `loom verify`, naming
+  the criterion it failed to prove red-first. (R5)
+- `loom verify` fails if any test was deleted, skipped, or loosened, or if
+  lint rules or the coverage floor were lowered between the test commit and
+  `HEAD`. (R6)
+- `loom verify` completes deterministically offline with zero model calls and
+  zero network access, proven by an end-to-end test. (R15)
+- Verification runs purely deterministically before any model-based review,
+  avoiding model cost on mechanical checks. (R14)
+
+## S10: One independent read-only review per slice
+
+Status: Todo
+
+Acceptance criteria:
+- `python3 scripts/loom.py review Snn` assembles a path-only prompt naming
+  at most the four declared review files (diff, slice section, architecture,
+  touched module design) without copying file contents, and reports input
+  size. (R8)
+- The review output is cached at `.git/loom/review-Snn.md` keyed by commit
+  SHA; a resumed slice reuses the cached review while the commit is
+  unchanged and re-runs only when the commit moves. (R14)
+- If the reviewer needs a file outside its declared paths, it stops and
+  names the missing file instead of reviewing from truncated context;
+  findings are never capped or truncated. (R14)
+- The pi adapter executes the reviewer in a fresh read-only context, records
+  its token usage against the slice step, and never blocks native subagent
+  or child-session tool calls. (R16)
+- Delivery refuses to open a pull request while the review file is missing
+  or while blocking findings remain unaddressed; the PR description accounts
+  for every blocking finding. (R8)
+- Independent review token usage is included in the slice's step totals and
+  `loom usage` output. (R12)
+
+## S11: Defect triage and accepted release delivery
+
+Status: Todo
+
+Acceptance criteria:
+- The `fix` stage classifies reported issues as defects, requirement changes,
+  or non-issues, asking the human only when requirements are unclear;
+  confirmed defects become prioritized fix slices placed before the first
+  `Todo` slice with `Fixes: #n`. (R10)
+- Issue requests outside approved requirements are directed to `spec` and
+  not added to the backlog. (R7)
+- `python3 scripts/loom.py archive vX.Y.Z` refuses while any slice is not
+  `Done`, and moves completed slices to `docs/backlog/vX.Y.Z.md` while
+  preserving `docs/backlog.md`'s header and status. (R18)
+- `release` updates `CHANGELOG.md`, tags and releases (advancing to the next
+  patch version on failed deploy rather than moving tags), and generates
+  `docs/delivery/vX.Y.Z.md` mapping every requirement to its result, proving
+  tests, known limits, and release token totals. (R11)
+- No agent can approve the delivery report; the human's approval closes the
+  release and transitions `loom status` to between-releases pointing to
+  `/loom:spec`. (R2)
+- An end-to-end test takes a fresh project from `spec` to an accepted
+  `v0.1.0` delivery with every gate approved by the human, every requirement
+  proved by a passing test, and per-step token usage reported. (R13)
