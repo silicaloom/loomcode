@@ -39,9 +39,11 @@ function fakeApi(): {
   pi: PiApi;
   commands: Map<string, Registered>;
   handlers: Map<string, InputHandler>;
+  sent: string[];
 } {
   const commands = new Map<string, Registered>();
   const handlers = new Map<string, InputHandler>();
+  const sent: string[] = [];
   const pi: PiApi = {
     on: (event, handler) => {
       handlers.set(event, handler);
@@ -49,8 +51,11 @@ function fakeApi(): {
     registerCommand: (name, options) => {
       commands.set(name, options);
     },
+    sendUserMessage: (text) => {
+      sent.push(text);
+    },
   };
-  return { pi, commands, handlers };
+  return { pi, commands, handlers, sent };
 }
 
 function project(root: string): void {
@@ -62,12 +67,23 @@ function project(root: string): void {
   }
 }
 
-test("the pi package registers /loom:status plus its native event hooks", () => {
+test("the pi package registers /loom:status, six stage commands, and its event hooks", () => {
   const { pi, commands, handlers } = fakeApi();
   loom(pi);
 
-  assert.deepEqual([...commands.keys()], ["loom:status"]);
+  assert.deepEqual([...commands.keys()], [
+    "loom:status",
+    "loom:spec",
+    "loom:design",
+    "loom:slice",
+    "loom:build",
+    "loom:fix",
+    "loom:release",
+  ]);
   assert.match(commands.get("loom:status")!.description, /stage and gate/);
+  for (const stage of ["spec", "design", "slice", "build", "fix", "release"]) {
+    assert.ok(commands.get(`loom:${stage}`)!.description.length > 0, stage);
+  }
   assert.deepEqual([...handlers.keys()], [
     "input",
     "tool_call",
@@ -94,6 +110,7 @@ test("/loom:status prints the core's stage and gates to the human", async () => 
   loom(pi, { runCore });
   await commands.get("loom:status")!.handler("", {
     cwd: "/tmp/project",
+    isIdle: () => true,
     ui: { notify: (text, level) => notifications.push({ text, level }) },
   });
 
@@ -117,6 +134,7 @@ test("/loom:status surfaces a core failure instead of crashing", async () => {
   });
   await commands.get("loom:status")!.handler("", {
     cwd: "/tmp",
+    isIdle: () => true,
     ui: { notify: (text, level) => notifications.push({ text, level }) },
   });
 
@@ -235,6 +253,7 @@ test("/loom:status drives the registered handler through the real core", async (
     loom(pi);
     await commands.get("loom:status")!.handler("", {
       cwd: root,
+      isIdle: () => true,
       ui: { notify: (text, level) => notifications.push({ text, level }) },
     });
 
@@ -242,6 +261,110 @@ test("/loom:status drives the registered handler through the real core", async (
     assert.match(notifications[0].text, /^stage: build/m);
     assert.match(notifications[0].text, /gate docs\/requirements.md: Approved/);
     assert.equal(notifications[0].level, "info");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+const STAGES = ["spec", "design", "slice", "build", "fix", "release"] as const;
+
+test("every stage command runs the core and injects the returned prompt", async () => {
+  const { pi, commands, sent } = fakeApi();
+  const calls: string[][] = [];
+  loom(pi, {
+    runCore: async (args) => {
+      calls.push(args);
+      return { ok: true, code: 0, stdout: `rendered ${args[1]}`, stderr: "" };
+    },
+  });
+
+  for (const stage of STAGES) {
+    await commands.get(`loom:${stage}`)!.handler(`free text for ${stage}`, {
+      cwd: "/tmp/project",
+      isIdle: () => true,
+      ui: { notify: () => {} },
+    });
+  }
+
+  assert.deepEqual(
+    calls,
+    STAGES.map((stage) => ["stage", stage, `free text for ${stage}`]),
+  );
+  assert.deepEqual(
+    sent,
+    STAGES.map((stage) => `rendered ${stage}`),
+  );
+});
+
+test("a stage command refuses while the agent is busy", async () => {
+  const { pi, commands, sent } = fakeApi();
+  const notifications: { text: string; level?: string }[] = [];
+  let calls = 0;
+  loom(pi, {
+    runCore: async () => {
+      calls += 1;
+      return { ok: true, code: 0, stdout: "prompt", stderr: "" };
+    },
+  });
+
+  await commands.get("loom:spec")!.handler("focus", {
+    cwd: "/tmp/project",
+    isIdle: () => false,
+    ui: { notify: (text, level) => notifications.push({ text, level }) },
+  });
+
+  assert.equal(calls, 0);
+  assert.equal(sent.length, 0);
+  assert.equal(notifications.length, 1);
+  assert.match(notifications[0].text, /busy/);
+  assert.equal(notifications[0].level, "error");
+});
+
+test("a closed prerequisite gate is shown to the human and injects nothing", async () => {
+  const { pi, commands, sent } = fakeApi();
+  const notifications: { text: string; level?: string }[] = [];
+  const message =
+    "the build stage requires docs/architecture.md: Status is Draft; " +
+    "run the design stage and approve docs/architecture.md first";
+  loom(pi, {
+    runCore: async () => ({
+      ok: false,
+      code: 1,
+      stdout: "",
+      stderr: message,
+      error: message,
+    }),
+  });
+
+  await commands.get("loom:build")!.handler("", {
+    cwd: "/tmp/project",
+    isIdle: () => true,
+    ui: { notify: (text, level) => notifications.push({ text, level }) },
+  });
+
+  assert.equal(sent.length, 0);
+  assert.equal(notifications.length, 1);
+  assert.equal(notifications[0].text, message);
+  assert.equal(notifications[0].level, "error");
+});
+
+test("/loom:spec injects the real stage prompt with package root and free text", async () => {
+  const root = mkdtempSync(join(tmpdir(), "loom-stage-"));
+  try {
+    project(root);
+    const { pi, commands, sent } = fakeApi();
+    loom(pi);
+    await commands.get("loom:spec")!.handler("Focus on the login flow.", {
+      cwd: root,
+      isIdle: () => true,
+      ui: { notify: () => {} },
+    });
+
+    assert.equal(sent.length, 1);
+    assert.match(sent[0], /# Spec stage/);
+    assert.ok(sent[0].includes(packageRoot()));
+    assert.ok(!sent[0].includes("{{PACKAGE_ROOT}}"));
+    assert.ok(sent[0].trimEnd().endsWith("Focus on the login flow."));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

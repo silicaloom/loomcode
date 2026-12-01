@@ -272,7 +272,7 @@ Notes:
 
 ## S07: Six stage commands and prompts
 
-Status: Todo
+Status: In progress
 
 Acceptance criteria:
 - The pi adapter registers `/loom:spec`, `/loom:design`, `/loom:slice`,
