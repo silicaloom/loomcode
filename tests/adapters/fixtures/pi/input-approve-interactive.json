@@ -1,0 +1,21 @@
+{
+  "event": "input",
+  "native": { "text": "Approve!", "source": "interactive", "images": [] },
+  "cwd": "/project",
+  "setup": { "requirements": "Draft", "architecture": "Draft", "backlog": "Draft" },
+  "protocol": {
+    "protocol": 1,
+    "kind": "human_prompt",
+    "cwd": "/project",
+    "text": "Approve!",
+    "source": "interactive"
+  },
+  "decision": {
+    "decision": "transform",
+    "text": "Approved: docs/requirements.md, docs/architecture.md, docs/backlog.md"
+  },
+  "expected": {
+    "action": "transform",
+    "text": "Approved: docs/requirements.md, docs/architecture.md, docs/backlog.md"
+  }
+}

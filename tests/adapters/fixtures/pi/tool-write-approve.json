@@ -1,0 +1,25 @@
+{
+  "event": "tool_call",
+  "native": {
+    "toolName": "write",
+    "toolCallId": "call-write-1",
+    "input": { "path": "docs/requirements.md", "content": "# Document\n\nStatus: Approved\n" }
+  },
+  "cwd": "/project",
+  "setup": { "requirements": "Draft", "architecture": "Approved", "backlog": "Approved" },
+  "protocol": {
+    "protocol": 1,
+    "kind": "tool_call",
+    "cwd": "/project",
+    "tool": "write",
+    "input": { "path": "docs/requirements.md", "content": "# Document\n\nStatus: Approved\n" }
+  },
+  "decision": {
+    "decision": "block",
+    "reason": "docs/requirements.md: only the human approves gated documents; edit body text or set the status back to Draft instead"
+  },
+  "expected": {
+    "block": true,
+    "reason": "docs/requirements.md: only the human approves gated documents; edit body text or set the status back to Draft instead"
+  }
+}

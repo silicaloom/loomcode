@@ -24,16 +24,27 @@ decision with no unknown fields.
 
 | pi event | protocol event |
 |---|---|
-| `input` (`source: "interactive"` or other) | `human_prompt` with `source` preserved |
-| `tool_call` | `tool_call` with tool normalized to `edit`, `write`, or `bash` |
+| `input` (`source: "interactive"`) | `human_prompt` with `source: "interactive"` |
+| `input` (`source: "rpc"`) | `human_prompt` with `source: "rpc"` |
+| `input` (`source: "extension"` or unknown) | `human_prompt` with `source: "agent"` |
+| `tool_call` (`toolName: edit`/`write`/`bash`) | `tool_call` with `tool` normalized to `edit`, `write`, or `bash` and the native `input` preserved |
+| `tool_call` for any other tool | no protocol event; adapter stays inert |
 | `turn_end` | `turn_end` (`final: false`, `usage` extracted when present) |
 | `agent_settled` | `turn_end` (`final: true`) |
 | `session_start` | `session_start` |
 
+Recorded native payloads live in `tests/adapters/fixtures/pi/`; each fixture
+pairs a native pi event with the protocol event it becomes, the core decision
+it earns, and the native result the adapter returns. `index.test.ts` proves
+the translation and surfacing, and `tests/e2e/test_adapter_fixtures.py` proves
+the real hook command returns the recorded decision.
+
 Decisions map back as:
-- `block` -> `{ block: true, reason }`
-- `transform` -> prompt text replacement
-- `inject` -> system/context injection
+- `block` -> `{ block: true, reason }` on `tool_call`; on `input` the prompt is
+  handled without reaching the agent and the reason is shown to the human
+- `transform` -> `{ action: "transform", text }` prompt replacement
+- `inject` -> `{ action: "transform", text }` for prompts (later injected as
+  system/context text where the harness supports it)
 - `report` -> `ctx.ui.notify(text, "info")` (human screen only, never agent context)
 
 ## Independent reviewer execution

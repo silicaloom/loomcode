@@ -1,0 +1,25 @@
+{
+  "event": "tool_call",
+  "native": {
+    "toolName": "bash",
+    "toolCallId": "call-bash-1",
+    "input": { "command": "echo \"Status: Approved\" > docs/backlog.md", "timeout": 30 }
+  },
+  "cwd": "/project",
+  "setup": { "requirements": "Approved", "architecture": "Approved", "backlog": "Approved" },
+  "protocol": {
+    "protocol": 1,
+    "kind": "tool_call",
+    "cwd": "/project",
+    "tool": "bash",
+    "input": { "command": "echo \"Status: Approved\" > docs/backlog.md", "timeout": 30 }
+  },
+  "decision": {
+    "decision": "block",
+    "reason": "only the human approves gated documents; use the edit tool to change body text, never the Status line"
+  },
+  "expected": {
+    "block": true,
+    "reason": "only the human approves gated documents; use the edit tool to change body text, never the Status line"
+  }
+}

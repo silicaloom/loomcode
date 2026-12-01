@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 MARKER = ".loom"
 
@@ -74,7 +76,7 @@ def _parse_settings(text: str) -> tuple[list[tuple[str, str]], list[str]]:
     return entries, problems
 
 
-def _document_status(text: str, path: str) -> tuple[str | None, list[str]]:
+def _preamble_status_values(text: str) -> list[str]:
     statuses: list[str] = []
     for raw in text.splitlines():
         if raw.startswith("## "):
@@ -82,6 +84,11 @@ def _document_status(text: str, path: str) -> tuple[str | None, list[str]]:
         match = _STATUS_RE.match(raw)
         if match:
             statuses.append(match.group(1).strip())
+    return statuses
+
+
+def _document_status(text: str, path: str) -> tuple[str | None, list[str]]:
+    statuses = _preamble_status_values(text)
     if not statuses:
         return None, [f"{path}: missing 'Status: Draft' or 'Status: Approved'"]
     if len(statuses) > 1:
@@ -90,6 +97,38 @@ def _document_status(text: str, path: str) -> tuple[str | None, list[str]]:
     if value not in DOC_STATUSES:
         return None, [f"{path}: invalid status '{value}': expected Draft or Approved"]
     return value, []
+
+
+def _set_status(text: str, status: str) -> str:
+    """Rewrite the first preamble status line, preserving line endings."""
+
+    lines = text.splitlines(keepends=True)
+    for index, raw in enumerate(lines):
+        if raw.startswith("## "):
+            break
+        if _STATUS_RE.match(raw):
+            newline = raw[len(raw.rstrip("\r\n")) :]
+            lines[index] = f"Status: {status}{newline}"
+            break
+    return "".join(lines)
+
+
+def _edited_text(text: str, edits: Any) -> str | None:
+    """Apply native edit blocks to `text`, or return None when they cannot apply."""
+
+    if not isinstance(edits, list):
+        return None
+    for edit in edits:
+        if not isinstance(edit, Mapping):
+            return None
+        old_text = edit.get("oldText")
+        new_text = edit.get("newText")
+        if not isinstance(old_text, str) or not isinstance(new_text, str) or not old_text:
+            return None
+        if old_text not in text:
+            return None
+        text = text.replace(old_text, new_text, 1)
+    return text
 
 
 def _slice_problems(text: str, path: str) -> list[str]:
@@ -178,6 +217,61 @@ class Project:
             return self.status(path)
         except LoomError:
             return None
+
+    def approve(self) -> list[str]:
+        """Approve every gated document still waiting as Draft, naming those changed."""
+
+        approved: list[str] = []
+        for path in self.gated():
+            if self.status_or_none(path) != "Draft":
+                continue
+            document = self.file(path)
+            if not document.is_file():
+                continue
+            document.write_text(
+                _set_status(document.read_text(encoding="utf-8"), "Approved"),
+                encoding="utf-8",
+            )
+            approved.append(path)
+        return approved
+
+    def attempted_status(
+        self, tool: str, tool_input: Mapping[str, Any]
+    ) -> tuple[str, str | None] | None:
+        """The gated path a write would touch and the Approved status it would leave.
+
+        Returns None when the tool call targets no gated document or when the
+        native input cannot be applied, so the caller only blocks a write that
+        would actually mark a gated document Approved.
+        """
+
+        path = self._gated_path(tool_input.get("path"))
+        if path is None:
+            return None
+        document = self.file(path)
+        current = document.read_text(encoding="utf-8") if document.is_file() else ""
+        if tool == "write":
+            content = tool_input.get("content")
+            if not isinstance(content, str):
+                return None
+            after = content
+        elif tool == "edit":
+            after = _edited_text(current, tool_input.get("edits"))
+            if after is None:
+                return None
+        else:
+            return None
+        status = "Approved" if "Approved" in _preamble_status_values(after) else None
+        return path, status
+
+    def _gated_path(self, raw: object) -> str | None:
+        if not isinstance(raw, str) or not raw:
+            return None
+        try:
+            relative = self.file(raw).relative_to(self.root).as_posix()
+        except (LoomError, ValueError):
+            return None
+        return relative if relative in GATED_DOCUMENTS else None
 
     def stage(self) -> str:
         if self.status_or_none("docs/requirements.md") != "Approved":
