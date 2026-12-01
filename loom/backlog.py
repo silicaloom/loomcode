@@ -12,6 +12,8 @@ SLICE_STATUSES = ("Todo", "In progress", "Done")
 
 _SLICE_RE = re.compile(r"^## (S\d+):(.*)$")
 _STATUS_RE = re.compile(r"^Status:\s*(.*)$")
+_CRITERIA_RE = re.compile(r"^Acceptance criteria:\s*(.*)$")
+_BULLET_RE = re.compile(r"^-\s+(.*)$")
 _NOTES_RE = re.compile(r"^Notes:\s*(.*)$")
 _STATUS_ALIASES = {
     "todo": "Todo",
@@ -32,6 +34,7 @@ class Slice:
     title: str
     status: str
     notes: str | None
+    criteria: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -40,6 +43,7 @@ class _Section:
     title: str
     status: str
     notes: str | None
+    criteria: tuple[str, ...]
     status_index: int
 
 
@@ -91,7 +95,8 @@ def _sections(text: str) -> tuple[list[_Section], list[str]]:
             )
             continue
         notes = _notes(lines, start + 1, end)
-        sections.append(_Section(slice_id, title, status, notes, status_index))
+        criteria = _criteria(lines, start + 1, end)
+        sections.append(_Section(slice_id, title, status, notes, criteria, status_index))
     return sections, problems
 
 
@@ -104,6 +109,35 @@ def _notes(lines: list[str], start: int, end: int) -> str | None:
         content.extend(_line(raw).rstrip() for raw in lines[index + 1 : end])
         return "\n".join(content).strip()
     return None
+
+
+def _criteria(lines: list[str], start: int, end: int) -> tuple[str, ...]:
+    criteria: list[str] = []
+    collecting = False
+    current: str | None = None
+    for index in range(start, end):
+        line = _line(lines[index])
+        match = _CRITERIA_RE.match(line)
+        if match:
+            collecting = True
+            tail = match.group(1).strip()
+            current = tail or None
+            continue
+        if not collecting:
+            continue
+        stripped = line.strip()
+        if stripped.startswith("## ") or _NOTES_RE.match(stripped):
+            break
+        bullet = _BULLET_RE.match(line)
+        if bullet:
+            if current is not None:
+                criteria.append(" ".join(current.split()))
+            current = bullet.group(1).strip()
+        elif stripped and current is not None:
+            current = f"{current} {stripped}"
+    if current is not None:
+        criteria.append(" ".join(current.split()))
+    return tuple(criteria)
 
 
 def _read(project: Project) -> str:
@@ -124,7 +158,7 @@ def slices(project: Project) -> list[Slice]:
     """Read every slice section, failing loudly on an unusable status line."""
 
     return [
-        Slice(section.id, section.title, section.status, section.notes)
+        Slice(section.id, section.title, section.status, section.notes, section.criteria)
         for section in _slices(project)
     ]
 
@@ -197,4 +231,4 @@ def set_status(project: Project, slice_id: str, status: str) -> Slice:
     newline = raw[len(raw.rstrip("\r\n")) :]
     lines[target.status_index] = f"Status: {status}{newline}"
     project.file(BACKLOG_PATH).write_text("".join(lines), encoding="utf-8")
-    return Slice(target.id, target.title, status, target.notes)
+    return Slice(target.id, target.title, status, target.notes, target.criteria)

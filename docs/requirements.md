@@ -155,6 +155,20 @@ User-visible quality attributes and operational constraints.
     with justified rules, and tests verify behavior through public interfaces
     across both main paths and key failure cases.
 
+## Delivery Requirements
+
+20. **Automated pre-merge delivery (R20).** After a slice's independent review
+    (R8) is approved and every required CI check passes, the agent opens a pull
+    request, waits for the required checks to pass, squash-merges the pull
+    request into `main`, deletes the slice branch, and updates the local `main`
+    checkout. No separate human review of each slice is required; the
+    independent review in R8 is the per-slice review gate. Delivery never
+    force-pushes, bypasses required checks, or merges with unresolved blocking
+    findings. If a required check fails, conflicts arise, or the review is not
+    approved, delivery stops and reports the failure to the human instead of
+    merging. This automation does not remove the human-only approval gates for
+    requirements, design/backlog, and delivery (R2, R11).
+
 ## Out of Scope
 
 - A hosted service, web UI, or dashboard.
@@ -192,3 +206,9 @@ Recorded human decisions from the `spec` stage:
 - **Code quality bar**: Architectural conformance, automated dependency
   direction enforcement, static quality checks (format/lint/type), and
   public-interface testing are explicit non-functional requirements (R19).
+- **Per-slice delivery automation**: after the independent review is approved
+  and required CI checks pass, the agent opens a PR, watches the required
+  checks, squash-merges, deletes the slice branch, and updates local `main`.
+  A failing check, conflict, or unapproved review stops delivery and reports
+  the failure. No separate human review of each slice is required; the
+  human-only gates for requirements, design/backlog, and delivery remain.

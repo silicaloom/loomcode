@@ -53,6 +53,20 @@ python3 scripts/loom.py next
 python3 scripts/loom.py set-status S05 Done
 ```
 
+## Requirement traceability
+
+Every requirement is numbered, every acceptance criterion ends with the
+`(R<n>)` marker it serves, and every test docstring carries the same marker.
+`loom trace` fails naming a requirement no slice serves, a criterion without a
+marker or without a proving test once its slice is `Done` or `In progress`,
+and a test that names a requirement the documents do not state. It prints the
+requirement-to-tests report when everything is consistent, and `make check`
+runs it offline with zero model calls:
+
+```sh
+python3 scripts/loom.py trace
+```
+
 ## Self-hosting
 
 This repository runs its own workflow. `.loom` holds the project settings and

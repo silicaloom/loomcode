@@ -57,6 +57,7 @@ def make_project(root: Path, body: str = SLICES) -> Project:
 
 
 def test_slices_reads_status_and_notes_from_each_section(tmp_path: Path) -> None:
+    """Test slices reads status and notes from each section (R18)."""
     project = make_project(tmp_path)
     backlog = slices(project)
 
@@ -66,7 +67,27 @@ def test_slices_reads_status_and_notes_from_each_section(tmp_path: Path) -> None
     assert backlog[0].notes == (
         "- Next (S02): keep one slice in progress.\n- Mention S05 only in passing."
     )
+    assert backlog[0].criteria == ("It works. (R1)",)
     assert backlog[1].notes is None
+    assert backlog[1].criteria == ()
+
+
+def test_slices_reads_wrapped_acceptance_criteria(tmp_path: Path) -> None:
+    """Test slices reads wrapped acceptance criteria (R18)."""
+    project = make_project(
+        tmp_path,
+        body=(
+            "## S01: One\n\nStatus: Todo\n\nAcceptance criteria:\n"
+            "- It fails before the code exists, naming the\n"
+            "  criterion it cannot prove. (R2)\n"
+            "- It passes once the code exists. (R1)\n\nNotes:\n- Next.\n"
+        ),
+    )
+
+    assert slices(project)[0].criteria == (
+        "It fails before the code exists, naming the criterion it cannot prove. (R2)",
+        "It passes once the code exists. (R1)",
+    )
 
 
 def test_empty_backlog_has_no_slices_and_nothing_next(tmp_path: Path) -> None:
@@ -105,6 +126,7 @@ def test_empty_backlog_has_no_slices_and_nothing_next(tmp_path: Path) -> None:
 def test_slices_fails_loudly_naming_a_slice_with_an_unusable_status(
     tmp_path: Path, body: str, message: str
 ) -> None:
+    """Test slices fails loudly naming a slice with an unusable status (R18)."""
     project = make_project(tmp_path, body=body)
     with pytest.raises(BacklogError, match=message):
         slices(project)
@@ -112,6 +134,7 @@ def test_slices_fails_loudly_naming_a_slice_with_an_unusable_status(
 
 
 def test_next_slice_is_the_first_slice_not_done(tmp_path: Path) -> None:
+    """Test next slice is the first slice not done (R18)."""
     project = make_project(tmp_path)
     assert next_slice(project) is not None
     assert next_slice(project).id == "S02"

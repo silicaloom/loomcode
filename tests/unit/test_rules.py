@@ -63,6 +63,7 @@ def test_decide_returns_a_serializable_allow_decision() -> None:
 
 @pytest.mark.parametrize("text", ["approve", " Approved ", "APPROVED.", "approve!", "approved?"])
 def test_a_standalone_interactive_approval_transforms_and_approves(text: str) -> None:
+    """Test a standalone interactive approval transforms and approves (R2)."""
     view = FakeView(approved=["docs/requirements.md", "docs/backlog.md"])
     decision = decide(prompt(text), view)
     assert decision.decision == "transform"
@@ -116,6 +117,7 @@ def test_a_non_approval_interactive_prompt_passes_through() -> None:
 
 
 def test_an_edit_marking_a_draft_document_approved_is_blocked() -> None:
+    """Test an edit marking a draft document approved is blocked (R2)."""
     view = FakeView(
         statuses={"docs/requirements.md": "Draft"},
         attempts={"docs/requirements.md": ("docs/requirements.md", "Approved")},

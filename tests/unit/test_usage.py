@@ -67,6 +67,7 @@ COMPLETE = {
 
 
 def test_append_keeps_every_token_class_apart_and_tags_the_active_slice(tmp_path: Path) -> None:
+    """Test append keeps every token class apart and tags the active slice (R12)."""
     project = make_project(tmp_path)
     entry = append(
         project,
@@ -206,6 +207,7 @@ def test_active_step_is_build_when_no_slice_is_left(tmp_path: Path) -> None:
 
 
 def test_steps_totals_each_step_and_role_without_estimating(tmp_path: Path) -> None:
+    """Test steps totals each step and role without estimating (R12)."""
     project = make_project(tmp_path)
     append(
         project,
@@ -268,6 +270,7 @@ def test_steps_rejects_a_corrupt_ledger_line_naming_it(tmp_path: Path) -> None:
 
 
 def test_format_table_shows_each_reported_metric_and_n_a_for_unreported(tmp_path: Path) -> None:
+    """Test format table shows each reported metric and n a for unreported (R12)."""
     project = make_project(tmp_path)
     append(
         project,

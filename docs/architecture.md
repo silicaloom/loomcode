@@ -33,6 +33,7 @@ imports, names, detects, or guesses a harness.
 | First adapter | TypeScript pi package (`adapters/pi/`) | Loaded natively by pi with no extra runtime packages (R13, ADR 0002) |
 | Harness seam | Versioned JSON protocol (`protocol: 1`) | Thin adapters; workflow rules live and are tested once (R16, ADR 0002) |
 | Build & review model | Warm-session red-before-green TDD + deterministic verification + 1 fresh read-only reviewer | Eliminates multi-subagent cold-start latency while preserving independent pre-merge review (R5, R8, R14, ADR 0003) |
+| Delivery | `loom deliver` after an approved review and green required checks | One automated path to `main` without a separate human review per slice (R8, R20) |
 | Dev tooling | `pytest`, `ruff`, `node --test`, via `Makefile` | Fast offline checks; zero runtime dependencies (R15) |
 | CI | GitHub Actions, required jobs `check` and `e2e` | Same entry points locally and in CI (R6, R15) |
 
@@ -51,7 +52,8 @@ behind it (R19). Tests exercise modules through their public interfaces.
 | `loom/rules.py` | `decide(event, view) -> Decision` | Approval matching, gated-document write protection, `main`/force-push protection, stop-guard logic. Pure: no I/O, no harness, no clock |
 | `loom/verify.py` | `verify_slice(project, slice_id)` | Temporary git worktree replay of test commit (must fail), `HEAD` run (must pass), anti-weakening test/config diff check |
 | `loom/review.py` | `build_prompt(project, slice_id)`, `saved_review(project, slice_id, commit)`, `save_review(...)` | Four-path read-only review set assembly, path-only prompts, commit-keyed caching under `.git/loom/review-Snn.md`, input-size reporting |
-| `loom/runtime.py` | `main(argv)` — `config`, `gate`, `next`, `set-status`, `archive`, `status`, `trace`, `usage`, `usage-record`, `hook`, `verify`, `review` | CLI dispatch, filesystem and git I/O, state under `.git/loom/` |
+| `loom/deliver.py` | `deliver_slice(project, slice_id)` | Approved-review gate, PR creation/reuse, required-check watch, squash merge, branch cleanup, local `main` fast-forward, failure reporting |
+| `loom/runtime.py` | `main(argv)` — `config`, `gate`, `next`, `set-status`, `archive`, `status`, `trace`, `usage`, `usage-record`, `hook`, `verify`, `review`, `deliver` | CLI dispatch, filesystem and git I/O, state under `.git/loom/` |
 | `templates/check-docs.py` | `check(root)`, `main(argv)` | Standalone vendored document check (`--version`) runnable with no plugin installed (ADR 0004) |
 
 ### Dependency direction
@@ -60,13 +62,16 @@ Enforced by a structure test (R19):
 
 - `loom/protocol.py` depends only on the Python standard library.
 - `loom/rules.py` depends only on `loom/protocol.py` and a read-only view.
-- `loom/project.py`, `loom/backlog.py`, `loom/trace.py` depend on the
-  standard library (and `project` where needed), never on `runtime`,
+- `loom/project.py` and `loom/backlog.py` depend on the standard library
+  (and `project` where needed), never on `runtime`, `verify`, or `review`.
+  `loom/trace.py` depends on `project` and `backlog`, never on `runtime`,
   `verify`, or `review`.
 - `loom/usage.py` depends on `project`, `backlog`, and the standard library,
   never on `runtime`, `verify`, or `review`.
 - `loom/verify.py` and `loom/review.py` depend on `project`, `backlog`, and
   `trace`, never on `runtime`.
+- `loom/deliver.py` depends on `project`, `backlog`, and `review`, never on
+  `runtime` or any harness adapter.
 - `loom/runtime.py` wires all modules together.
 - Nothing under `loom/` imports or mentions any harness name.
 
@@ -98,6 +103,17 @@ serial handoff chain with two roles and deterministic tooling:
    - Returns `VERDICT` (`approved` or `changes_requested`) with blocking and
      minor findings. Cached under `.git/loom/review-Snn.md` keyed by commit
      SHA so a resumed slice never re-reviews an unchanged commit (R14).
+4. **Delivery (`loom deliver Snn` — after an approved review and green CI):**
+   - Refuses unless the cached review for `HEAD` is approved, `make check`
+     and `make e2e` pass, the working tree is clean, and the current branch is
+     a feature branch.
+   - Pushes the slice branch, opens or reuses a PR whose description accounts
+     for every blocking finding, waits for the required CI checks, squash-merges
+     into `main`, deletes the slice branch, and fast-forwards local `main`.
+   - A failed check, conflict, or unapproved review leaves the PR unmerged and
+     reports the failure. It never force-pushes or bypasses required checks;
+     the human-only gates for requirements, design/backlog, and delivery remain
+     (R9, R20).
 
 ## Protocol
 

@@ -131,12 +131,14 @@ def test_decode_turn_end_usage() -> None:
     ],
 )
 def test_decode_rejects_invalid_events(payload: object, message: str) -> None:
+    """Test decode rejects invalid events (R16)."""
     with pytest.raises(ProtocolError) as raised:
         decode_event(payload)  # type: ignore[arg-type]
     assert message in str(raised.value)
 
 
 def test_protocol_version_is_one() -> None:
+    """Test protocol version is one (R16)."""
     assert PROTOCOL_VERSION == 1
 
 
