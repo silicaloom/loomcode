@@ -1,6 +1,6 @@
 # Architecture
 
-Status: Draft
+Status: Approved
 
 How `loom` is built. What it must do is in
 [requirements.md](requirements.md). Decisions that are costly to reverse
