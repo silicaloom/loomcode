@@ -24,7 +24,7 @@ unit:
 adapter:
 	@test -f adapters/pi/index.test.ts || { echo "missing adapters/pi/index.test.ts"; exit 1; }
 	@test -f adapters/pi/core.test.ts || { echo "missing adapters/pi/core.test.ts"; exit 1; }
-	$(NODE) --test adapters/pi
+	$(NODE) --test adapters/pi/*.test.ts
 
 docs:
 	$(PYTHON) scripts/check-docs.py .

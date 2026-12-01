@@ -331,7 +331,7 @@ def test_make_check_runs_every_required_surface() -> None:
         "adapter": [
             "test -f adapters/pi/index.test.ts",
             "test -f adapters/pi/core.test.ts",
-            "$(NODE) --test adapters/pi",
+            "$(NODE) --test adapters/pi/*.test.ts",
         ],
         "docs": ["scripts/check-docs.py"],
         "e2e": ["tests/e2e"],
