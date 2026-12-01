@@ -225,7 +225,7 @@ Notes:
 
 ## S06: Requirement-to-test traceability
 
-Status: In progress
+Status: Done
 
 Acceptance criteria:
 - `python3 scripts/loom.py trace` extracts all `R<n>` requirements (both
@@ -237,6 +237,38 @@ Acceptance criteria:
 - `loom trace` passes and prints the requirement-to-tests report when every
   requirement is served and proved, running offline with no model calls. (R15)
 - `make check` runs `loom trace`. (R4)
+
+Notes:
+- Completed on branch `slice/S06`; the red test commit is `e721f8f` and the
+  reviewed implementation commit is `c7bf15f`. `loom/trace.py` exposes
+  `build(project)`, `problems(trace)`, and `report(trace)`; `loom/backlog.py`
+  now carries each slice's acceptance criteria on `Slice.criteria`, so trace
+  reuses `backlog.slices` instead of re-parsing sections. `make check` runs
+  the `trace` target after the document checks.
+- Markers are the contract: numbered requirements carry `R<n>`, every
+  acceptance criterion ends with the `(R<n>)` it serves, and every proving
+  test function carries the marker in its own docstring. A module docstring
+  documents the requirement set but does not mark every test in the module.
+  `Todo` criteria carry markers now but wait for the slice that builds them
+  for proving tests; `Done` and `In progress` criteria must already be
+  proved, which keeps `make check` green as the backlog grows without letting
+  a started or completed slice pass unproved.
+- Next (S07): add the six stage commands and their prompts. The `build` prompt
+  should rely on `loom trace` and the marker contract instead of duplicating
+  traceability rules in prompt text.
+- Independent read-only review (fresh pi session, pass 1) returned
+  `VERDICT: approved` with no blocking findings on commit `c7bf15f`; the
+  output is cached at `.git/loom/review-S06.md`. Minor findings are deferred
+  per the convergence rules: trace proves at requirement granularity rather
+  than per criterion (per-criterion proof arrives with `loom verify` in S09);
+  no test pins `Done` as proof-requiring; requirement forms outside
+  `N. **...**` are silently dropped and the repository report check only
+  asserts R1 appears; parenthetical requirement mentions in criterion prose
+  count as markers; CLI coverage for a marker-less criterion and an unknown
+  test requirement is unit-only; `backlog._criteria` does not stop at `###`
+  sub-headings or fenced blocks; and `trace` imports `BACKLOG_PATH` and
+  exports data types beyond the documented `build`/`problems`/`report`
+  interface.
 
 ## S07: Six stage commands and prompts
 
