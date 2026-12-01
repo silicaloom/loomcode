@@ -307,6 +307,7 @@ def test_core_commands_run_with_network_blocked(tmp_path: Path) -> None:
         ("next",),
         ("gate", "docs/requirements.md"),
         ("trace",),
+        ("stage", "spec"),
     ):
         result = blocked_core(*args)
         assert result.returncode == 0, result.stderr
@@ -448,3 +449,49 @@ def test_usage_record_without_fields_fails_cleanly(tmp_path: Path) -> None:
     result = core("usage-record", cwd=tmp_path)
     assert result.returncode == 2
     assert "usage-record requires usage fields" in result.stderr
+
+
+def test_stage_prints_the_rendered_prompt_with_free_text(tmp_path: Path) -> None:
+    """Test stage prints the rendered prompt with user free text appended (R1)."""
+    make_project(tmp_path)
+    result = core("stage", "spec", "Focus on the login flow.", cwd=tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    assert "# Spec stage" in result.stdout
+    assert str(ROOT) in result.stdout
+    assert "{{PACKAGE_ROOT}}" not in result.stdout
+    assert result.stdout.rstrip().endswith("Focus on the login flow.")
+
+
+def test_stage_names_the_closed_prerequisite_gate_and_stops(tmp_path: Path) -> None:
+    """Test a stage names the closed prerequisite gate and stops (R1)."""
+    make_project(tmp_path, status="Draft")
+
+    result = core("stage", "design", cwd=tmp_path)
+
+    assert result.returncode == 1
+    assert "design stage" in result.stderr
+    assert "spec stage" in result.stderr
+    assert "docs/requirements.md" in result.stderr
+
+
+def test_stage_names_the_design_gate_for_build(tmp_path: Path) -> None:
+    """Test a build stage names the design gate when architecture is closed (R1)."""
+    make_project(tmp_path)
+    (tmp_path / "docs/architecture.md").write_text(
+        "# Architecture\n\nStatus: Draft\n", encoding="utf-8"
+    )
+
+    result = core("stage", "build", cwd=tmp_path)
+
+    assert result.returncode == 1
+    assert "design stage" in result.stderr
+    assert "docs/architecture.md" in result.stderr
+
+
+def test_stage_rejects_an_unknown_name(tmp_path: Path) -> None:
+    make_project(tmp_path)
+    result = core("stage", "nope", cwd=tmp_path)
+
+    assert result.returncode == 2
+    assert "unknown stage 'nope'" in result.stderr

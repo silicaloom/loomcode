@@ -150,3 +150,37 @@ test("runCore executes the real core against a project through defaultExec", asy
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test("runCore renders a stage prompt and reports a closed prerequisite gate", async () => {
+  const root = mkdtempSync(join(tmpdir(), "loom-stage-core-"));
+  try {
+    writeFileSync(join(root, ".loom"), "language: English\nci: yes\nstop-after-slice: yes\n");
+    for (const path of ["docs/requirements.md", "docs/architecture.md", "docs/backlog.md"]) {
+      const document = join(root, path);
+      mkdirSync(dirname(document), { recursive: true });
+      writeFileSync(document, "# Document\n\nStatus: Approved\n");
+    }
+
+    const rendered = await runCore(["stage", "spec", "Focus on users"], {
+      cwd: root,
+      timeoutMs: 5000,
+    });
+    assert.equal(rendered.ok, true, rendered.error);
+    assert.match(rendered.stdout, /# Spec stage/);
+    assert.ok(rendered.stdout.includes(packageRoot()));
+    assert.ok(!rendered.stdout.includes("{{PACKAGE_ROOT}}"));
+    assert.ok(rendered.stdout.endsWith("Focus on users"));
+
+    writeFileSync(
+      join(root, "docs", "architecture.md"),
+      "# Architecture\n\nStatus: Draft\n",
+    );
+    const closed = await runCore(["stage", "build"], { cwd: root, timeoutMs: 5000 });
+    assert.equal(closed.ok, false);
+    assert.match(closed.error ?? "", /design stage/);
+    assert.match(closed.error ?? "", /docs\/architecture\.md/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

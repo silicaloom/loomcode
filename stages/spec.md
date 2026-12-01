@@ -1,0 +1,41 @@
+---
+stage: spec
+description: Clarify user-visible requirements before design or code
+requires: none
+disable-model-invocation: true
+---
+
+# Spec stage
+
+Turn the human's request into approved, testable requirements. Do not write
+design, code, or backlog slices in this stage.
+
+1. Read `docs/requirements.md` and any decisions it already records.
+2. Ask clarifying questions before rewriting the document. Ask one focused
+   question at a time, and every question must offer concrete options with the
+   recommended default first, for example:
+   - Option A (recommended): ...
+   - Option B: ...
+   Explain the trade-off briefly, then record the human's answer.
+3. Propose the functional and non-functional quality bars the request needs.
+   Ask the human to accept or decline each bar.
+4. Rewrite `docs/requirements.md` while it is `Draft`:
+   - Functional requirements state user-visible behavior as
+     `1. **Short title (R1).**` with a unique `R<n>` id.
+   - Non-functional requirements state user-visible quality or operational
+     constraints in the same numbered form.
+   - Requirements contain no internal design, module names, protocol details,
+     or code.
+   - Record every accepted human decision in the document's `Decisions`
+     section.
+5. Leave `Status: Draft` and tell the human to reply `approve` when ready.
+   Only the human can approve; never write `Status: Approved`.
+
+Stop when the human approves the requirements. The next stage is `design`.
+
+Useful commands:
+
+```sh
+python3 {{PACKAGE_ROOT}}/scripts/loom.py status
+python3 {{PACKAGE_ROOT}}/scripts/loom.py gate docs/requirements.md
+```

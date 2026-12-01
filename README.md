@@ -67,6 +67,29 @@ runs it offline with zero model calls:
 python3 scripts/loom.py trace
 ```
 
+## Workflow stages
+
+The six human-triggered stages are pi commands that inject the matching prompt
+from `stages/`. The core checks each stage's prerequisite gates first and
+stops, naming the closed gate and the prior stage, when an earlier stage is
+not approved. Free text after the command is appended to the prompt:
+
+```text
+/loom:spec                 clarify and approve user-visible requirements
+/loom:design               architecture and the vertical-slice backlog
+/loom:slice                confirm one slice and mark it In progress
+/loom:build                red-before-green TDD and one independent review
+/loom:fix                  triage issues into prioritized fix slices
+/loom:release              changelog, archive, tag, and delivery report
+```
+
+The same rendering is available without the adapter, which keeps the stage
+contract testable offline:
+
+```sh
+python3 scripts/loom.py stage spec "focus on the login flow"
+```
+
 ## Self-hosting
 
 This repository runs its own workflow. `.loom` holds the project settings and
