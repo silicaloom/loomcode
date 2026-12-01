@@ -1,0 +1,72 @@
+# Protocol
+
+The single seam between a harness adapter and the core. An adapter translates
+one native harness event into one protocol event and invokes
+`scripts/loom.py hook`; the core evaluates the project's files and prints one
+protocol decision; the adapter surfaces that decision natively. The core
+never learns which harness called it.
+
+Version: `1`. `loom/protocol.py` defines `PROTOCOL_VERSION = 1` and rejects
+any event whose `protocol` differs, so mismatched adapters fail loudly.
+
+## Events
+
+One JSON object on stdin.
+
+| `kind` | Fields | Sent when |
+|---|---|---|
+| `session_start` | `cwd` | The harness starts or resumes a session |
+| `human_prompt` | `text`, `source` (`interactive`, `agent`, `rpc`), `cwd` | A prompt is submitted |
+| `tool_call` | `tool` (`edit`, `write`, `bash`), `input` (native tool input), `cwd` | Before a tool executes |
+| `turn_end` | `cwd`, `final` (boolean), `usage` (optional object) | An agent turn finishes |
+
+`tool` is normalized to `edit`, `write`, or `bash`. `usage` keeps token
+classes separate:
+
+```json
+{"protocol": 1, "kind": "turn_end", "cwd": "/project", "final": true,
+ "usage": {"input": 12480, "output": 3902,
+           "cacheRead": 96320, "cacheWrite": 4118,
+           "reasoning": 1204, "cost": 0.0214}}
+```
+
+Any absent usage field is omitted rather than sent as `0`, and renders as
+`n/a`. `reasoning` is displayed separately and never added to `output`.
+
+## Decisions
+
+One JSON object on stdout. Process exit code is always `0`; adapters that use
+exit codes translate the decision themselves.
+
+| `decision` | Fields | Adapter behavior |
+|---|---|---|
+| `allow` | optional `report` | Allow the event |
+| `block` | `reason`, optional `report` | Stop the tool call or turn end, showing `reason` to the agent |
+| `transform` | `text`, optional `report` | Replace the human's prompt with `text` before the agent sees it |
+| `inject` | `text`, optional `report` | Inject `text` into agent context |
+
+`report` is human-only output (e.g., usage tables or approval confirmations)
+that never enters the agent's context.
+
+Core errors return `block` with a diagnostic `reason` instead of crashing the
+session. When no `.loom` marker exists in `cwd` or its ancestors, `hook`
+immediately returns `allow`.
+
+## Rules behind the decisions
+
+| Event | Rule | Decision |
+|---|---|---|
+| `human_prompt` (`source: "interactive"`) with standalone `approve` / `approved` (case-insensitive, optional surrounding whitespace or trailing punctuation) | Transition every pending `Draft` gated doc to `Approved` | `transform` listing approved docs (or noting none were waiting) |
+| `human_prompt` (non-standalone or non-`interactive` source) | No change | `allow` |
+| `tool_call` `edit`/`write` that would leave a gated doc `Approved` when it is not currently `Approved` | Only the human approves | `block` |
+| `tool_call` `bash` whose command contains the approved status text | Only the human approves | `block` |
+| `tool_call` `bash` committing on `main`, pushing to `main`, or force-pushing | Protect `main` | `block` |
+| `turn_end` with slice `In progress`, dirty tree, and failing `make check` | Completion guard | `block` with tail of check output (after 3 consecutive failures: `inject` human handoff + `allow`) |
+| `turn_end` with `final: true` | Record usage, close step, format table | `allow` with `report` |
+| `session_start` / non-final `turn_end` | Record usage, inject stage block if needed | `allow` or `inject` |
+
+## Recorded native payloads
+
+`tests/adapters/fixtures/<harness>/<event>.json` stores recorded native
+payloads alongside expected protocol events and decisions, enabling offline
+adapter testing with zero harness runtime or model calls.
