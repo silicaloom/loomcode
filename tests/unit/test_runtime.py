@@ -298,3 +298,240 @@ def test_hook_blocks_bash_writing_the_approved_status(tmp_path: Path, monkeypatc
     body = json.loads(capsys.readouterr().out)
     assert body["decision"] == "block"
     assert "edit tool" in body["reason"]
+
+
+def write_backlog(root: Path, slices: str) -> None:
+    (root / "docs/backlog.md").write_text(
+        f"# Backlog\n\nStatus: Approved\n\n{slices}", encoding="utf-8"
+    )
+
+
+def usage_ledger(root: Path) -> list[dict]:
+    path = root / ".git" / "loom" / "usage.jsonl"
+    if not path.is_file():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+
+
+FULL_USAGE = {
+    "input": 12480,
+    "output": 3902,
+    "cacheRead": 96320,
+    "cacheWrite": 4118,
+    "reasoning": 1204,
+    "cost": 0.0214,
+}
+
+
+def test_hook_records_each_turn_end_against_the_active_slice(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    make_project(tmp_path)
+    write_backlog(tmp_path, "## S01: One\n\nStatus: Done\n\n## S02: Two\n\nStatus: In progress\n")
+    monkeypatch.chdir(tmp_path)
+
+    event = {
+        "protocol": 1,
+        "kind": "turn_end",
+        "cwd": str(tmp_path),
+        "final": False,
+        "usage": FULL_USAGE,
+    }
+    assert run_hook(monkeypatch, json.dumps(event)) == 0
+    assert json.loads(capsys.readouterr().out) == {"decision": "allow"}
+    assert usage_ledger(tmp_path) == [
+        {
+            "step": "S02",
+            "role": "builder",
+            "input": 12480,
+            "output": 3902,
+            "cache_read": 96320,
+            "cache_write": 4118,
+            "reasoning": 1204,
+            "cost": 0.0214,
+        }
+    ]
+
+
+def test_hook_final_turn_end_reports_the_step_table_to_the_human(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    make_project(tmp_path)
+    write_backlog(tmp_path, "## S02: Two\n\nStatus: In progress\n")
+    monkeypatch.chdir(tmp_path)
+
+    assert (
+        run_hook(
+            monkeypatch,
+            json.dumps(
+                {
+                    "protocol": 1,
+                    "kind": "turn_end",
+                    "cwd": str(tmp_path),
+                    "final": False,
+                    "usage": FULL_USAGE,
+                }
+            ),
+        )
+        == 0
+    )
+    assert json.loads(capsys.readouterr().out) == {"decision": "allow"}
+
+    assert (
+        run_hook(
+            monkeypatch,
+            json.dumps({"protocol": 1, "kind": "turn_end", "cwd": str(tmp_path), "final": True}),
+        )
+        == 0
+    )
+    body = json.loads(capsys.readouterr().out)
+    assert body["decision"] == "allow"
+    assert "step role    input output" in body["report"]
+    assert "S02  builder 12480   3902" in body["report"]
+    assert "1204" in body["report"]
+    assert usage_ledger(tmp_path) == [
+        {
+            "step": "S02",
+            "role": "builder",
+            "input": 12480,
+            "output": 3902,
+            "cache_read": 96320,
+            "cache_write": 4118,
+            "reasoning": 1204,
+            "cost": 0.0214,
+        },
+        {"step": "S02", "role": "builder", "final": True},
+    ]
+
+
+def test_hook_records_an_unreported_turn_without_inventing_zero(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    make_project(tmp_path)
+    write_backlog(tmp_path, "## S02: Two\n\nStatus: In progress\n")
+    monkeypatch.chdir(tmp_path)
+
+    event = {"protocol": 1, "kind": "turn_end", "cwd": str(tmp_path), "final": False}
+    assert run_hook(monkeypatch, json.dumps(event)) == 0
+    assert json.loads(capsys.readouterr().out) == {"decision": "allow"}
+    assert usage_ledger(tmp_path) == [{"step": "S02", "role": "builder"}]
+
+
+def test_hook_reports_a_missing_ledger_as_having_no_usage(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    make_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    event = {"protocol": 1, "kind": "turn_end", "cwd": str(tmp_path), "final": True}
+    assert run_hook(monkeypatch, json.dumps(event)) == 0
+    body = json.loads(capsys.readouterr().out)
+    assert body == {"decision": "allow", "report": "No usage recorded."}
+    assert usage_ledger(tmp_path) == [{"step": "build", "role": "builder", "final": True}]
+
+
+def test_usage_prints_project_wide_totals_per_step_and_role(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    make_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    ledger = tmp_path / ".git" / "loom" / "usage.jsonl"
+    ledger.parent.mkdir(parents=True)
+    ledger.write_text(
+        '{"step": "S01", "role": "builder", "input": 10, "output": 2}\n'
+        '{"step": "S01", "role": "reviewer", "input": 20, "output": 3}\n'
+        '{"step": "S02", "role": "builder", "input": 30, "output": 4}\n',
+        encoding="utf-8",
+    )
+
+    assert main(["usage"]) == 0
+    out = capsys.readouterr().out
+    assert "step role" in out
+    assert "S01  builder" in out
+    assert "S01  reviewer" in out
+    assert "S01  total" in out
+    assert "S02  builder" in out
+    assert "all  total" in out
+    assert "n/a" in out
+
+
+def test_usage_reports_no_usage_yet(tmp_path: Path, monkeypatch, capsys) -> None:
+    make_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    assert main(["usage"]) == 0
+    assert capsys.readouterr().out == "No usage recorded.\n"
+
+
+def test_usage_record_logs_a_reviewer_session_against_the_active_slice(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    make_project(tmp_path)
+    write_backlog(tmp_path, "## S02: Two\n\nStatus: In progress\n")
+    monkeypatch.chdir(tmp_path)
+
+    assert (
+        main(
+            [
+                "usage-record",
+                "--role",
+                "reviewer",
+                "input=10",
+                "output=2",
+                "cacheRead=30",
+                "cacheWrite=0",
+                "reasoning=4",
+                "cost=0.5",
+            ]
+        )
+        == 0
+    )
+    assert capsys.readouterr().out == ""
+    assert usage_ledger(tmp_path) == [
+        {
+            "step": "S02",
+            "role": "reviewer",
+            "input": 10,
+            "output": 2,
+            "cache_read": 30,
+            "cache_write": 0,
+            "reasoning": 4,
+            "cost": 0.5,
+        }
+    ]
+
+
+def test_usage_record_accepts_json_and_an_explicit_step(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    make_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+
+    assert (
+        main(
+            [
+                "usage-record",
+                "--step",
+                "S02",
+                "--json",
+                '{"input": 10, "output": 2, "cacheRead": 30}',
+            ]
+        )
+        == 0
+    )
+    assert capsys.readouterr().out == ""
+    assert usage_ledger(tmp_path) == [
+        {"step": "S02", "role": "reviewer", "input": 10, "output": 2, "cache_read": 30}
+    ]
+
+
+def test_usage_record_rejects_unusable_arguments(tmp_path: Path, monkeypatch, capsys) -> None:
+    make_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+
+    assert main(["usage-record", "unknown=1"]) == 2
+    assert "unknown usage field 'unknown'" in capsys.readouterr().err
+
+    assert main(["usage-record", "input=nope"]) == 2
+    assert "input must be a non-negative integer" in capsys.readouterr().err
+
+    assert main(["usage-record"]) == 2
+    assert "usage-record requires usage fields" in capsys.readouterr().err

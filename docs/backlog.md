@@ -126,7 +126,7 @@ Notes:
 
 ## S04: Per-step token usage reporting
 
-Status: Todo
+Status: Done
 
 Acceptance criteria:
 - Each `turn_end` appends a record under `.git/loom/usage.jsonl` keeping
@@ -140,6 +140,36 @@ Acceptance criteria:
 - `python3 scripts/loom.py usage` prints project-wide totals per step and per
   role, and `usage-record` records usage from spawned review sessions against
   the active slice step. (R12)
+
+Notes:
+- Completed on branch `slice/S04`; `loom/usage.py` owns the local ledger,
+  active-step selection, `n/a`-honest aggregation, and table rendering.
+  `usage-record` defaults to the active slice and the `reviewer` role, and
+  accepts `field=value`, `--json`, a positional JSON object, or `--stdin`.
+- `runtime.py` records every decoded `turn_end` and returns the step table in
+  `Decision.report` on `final: true`; a usage-less final close appends a
+  `final: true` boundary marker that aggregation skips, so `agent_settled`
+  never turns a completed step into `n/a`.
+- The pi adapter maps `turn_end`/`agent_settled`/`session_start`, extracts
+  `event.message.usage` with the native `cost.total`, and notifies the
+  `report` to the human only. Recorded fixtures
+  `tests/adapters/fixtures/pi/{turn-end-usage,agent-settled-final,session-start}.json`
+  are cross-checked by the real hook in `tests/e2e/test_adapter_fixtures.py`.
+- Next (S05): move slice-status parsing from `project.py`/`usage.py` into
+  `loom/backlog.py`, then add `next` and `set-status`. Keep `active_step`
+  using the backlog module's public slice data instead of duplicating the
+  section parser.
+- Independent read-only review (fresh pi session, pass 1) returned
+  `VERDICT: approved` with no blocking findings on commit `433c509` (rebased
+  onto `main` as tree-identical `8ce5514`); the output is cached at
+  `.git/loom/review-S04.md`. Minor notes are deferred:
+  a corrupt ledger currently blocks a `turn_end` instead of reporting only,
+  `active_step` must pin the finished slice once S05 can mark it `Done` before
+  settle, JSON `usage-record` normalization is lenient compared with
+  `field=value`, the adapter accepts fractional numbers the core rejects,
+  inertness e2e/`--stdin` coverage can grow, and the review diff used
+  `main..HEAD`, so it also carried S03 because `main` does not yet include
+  `slice/S03`.
 
 ## S05: Backlog as the progress record
 

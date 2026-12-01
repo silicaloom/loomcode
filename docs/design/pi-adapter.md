@@ -48,6 +48,13 @@ project must be trusted before the declaration takes effect.
 | `agent_settled` | `turn_end` (`final: true`) |
 | `session_start` | `session_start` |
 
+`turn_end` reads usage from the native assistant message
+(`event.message.usage`), keeping `input`, `output`, `cacheRead`, `cacheWrite`,
+and `reasoning` apart and taking the numeric total from the native `cost`
+object. Absent metrics are omitted, not sent as zero. `agent_settled` closes
+the step with `final: true` and no usage; the core reports the records already
+in the ledger.
+
 Recorded native payloads live in `tests/adapters/fixtures/pi/`; each fixture
 pairs a native pi event with the protocol event it becomes, the core decision
 it earns, and the native result the adapter returns. `index.test.ts` proves
@@ -60,7 +67,9 @@ Decisions map back as:
 - `transform` -> `{ action: "transform", text }` prompt replacement
 - `inject` -> `{ action: "transform", text }` for prompts (later injected as
   system/context text where the harness supports it)
-- `report` -> `ctx.ui.notify(text, "info")` (human screen only, never agent context)
+- `report` -> `ctx.ui.notify(text, "info")` (human screen only, never agent context;
+  a final `turn_end` report is thus displayed, never injected into the agent's
+  context)
 
 ## Independent reviewer execution
 

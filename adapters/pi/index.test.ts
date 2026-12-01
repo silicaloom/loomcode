@@ -21,6 +21,7 @@ interface Fixture {
   protocol: unknown | null;
   decision: unknown | null;
   expected: unknown | null;
+  notifications?: string[];
 }
 
 function fixtures(): { name: string; fixture: Fixture }[] {
@@ -61,13 +62,19 @@ function project(root: string): void {
   }
 }
 
-test("the pi package registers /loom:status plus its input and tool_call hooks", () => {
+test("the pi package registers /loom:status plus its native event hooks", () => {
   const { pi, commands, handlers } = fakeApi();
   loom(pi);
 
   assert.deepEqual([...commands.keys()], ["loom:status"]);
   assert.match(commands.get("loom:status")!.description, /stage and gate/);
-  assert.deepEqual([...handlers.keys()], ["input", "tool_call"]);
+  assert.deepEqual([...handlers.keys()], [
+    "input",
+    "tool_call",
+    "turn_end",
+    "agent_settled",
+    "session_start",
+  ]);
 });
 
 test("/loom:status prints the core's stage and gates to the human", async () => {
@@ -156,6 +163,11 @@ test("recorded native payloads translate to the protocol and surface the decisio
       assert.deepEqual(decision, fixture.decision, name);
     }
     assert.deepEqual(surfaced ?? null, fixture.expected, name);
+    assert.deepEqual(
+      notifications.map((notification) => notification.text),
+      fixture.notifications ?? [],
+      name,
+    );
   }
 });
 

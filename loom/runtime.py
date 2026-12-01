@@ -5,12 +5,21 @@ from __future__ import annotations
 import json
 import os
 import sys
-from typing import TextIO
+from collections.abc import Mapping
+from typing import Any, TextIO
 
 from loom import __version__
 from loom.project import DEFAULTS, DocumentError, LoomError, Project
 from loom.protocol import Decision, Event, ProtocolError, decode_event, encode
 from loom.rules import decide
+from loom.usage import (
+    FIELD_ALIASES,
+    UsageError,
+    active_step,
+    append,
+    format_table,
+    steps,
+)
 
 USAGE = """\
 usage: loom.py <command> [arguments]
@@ -19,6 +28,8 @@ commands:
   config           print every .loom setting and its default
   gate <document>  exit 0 only when a gated document is Approved
   status           print the current stage and gate statuses
+  usage            print project-wide token totals per step and role
+  usage-record     record one spawned session's usage against the active step
   hook             read one protocol:1 event on stdin, print one decision
   help             show this message
 """
@@ -66,6 +77,136 @@ def _status(project: Project) -> int:
     return 0
 
 
+def _usage(project: Project) -> int:
+    print(format_table(steps(project)))
+    return 0
+
+
+def _usage_value(field: str, value: str) -> int | float:
+    if field == "cost":
+        try:
+            number = float(value)
+        except ValueError:
+            raise UsageError("cost must be a non-negative number") from None
+        if number < 0:
+            raise UsageError("cost must be a non-negative number")
+        return number
+    try:
+        number = int(value)
+    except ValueError:
+        raise UsageError(f"{field} must be a non-negative integer") from None
+    if number < 0:
+        raise UsageError(f"{field} must be a non-negative integer")
+    return number
+
+
+def _usage_document(text: str) -> Mapping[str, Any]:
+    try:
+        raw = json.loads(text)
+    except ValueError as error:
+        raise UsageError(f"invalid JSON: {error}") from None
+    if not isinstance(raw, Mapping):
+        raise UsageError("usage must be a JSON object")
+    return raw
+
+
+def _clean_document_usage(source: Mapping[str, Any]) -> dict[str, int | float]:
+    usage: dict[str, int | float] = {}
+    for key, value in source.items():
+        field = FIELD_ALIASES.get(key)
+        if field is None or isinstance(value, bool) or not isinstance(value, (int, float)):
+            continue
+        usage[field] = value
+    return usage
+
+
+def _usage_record(project: Project, args: list[str]) -> int:
+    step: str | None = None
+    role: str | None = None
+    document: Mapping[str, Any] | None = None
+    fields: dict[str, int | float] = {}
+
+    index = 0
+    while index < len(args):
+        argument = args[index]
+        if argument in ("--step", "--role", "--json"):
+            if index + 1 >= len(args):
+                return _usage_error(f"{argument} requires a value")
+            value = args[index + 1]
+            if argument == "--step":
+                if not value:
+                    return _usage_error("step must be a non-empty string")
+                step = value
+            elif argument == "--role":
+                if not value:
+                    return _usage_error("role must be a non-empty string")
+                role = value
+            else:
+                try:
+                    document = _usage_document(value)
+                except UsageError as error:
+                    return _usage_error(str(error))
+            index += 2
+            continue
+        if argument == "--stdin":
+            try:
+                document = _usage_document(sys.stdin.read())
+            except UsageError as error:
+                return _usage_error(str(error))
+            index += 1
+            continue
+        if argument.startswith("-"):
+            return _usage_error(f"unknown option '{argument}'")
+        if argument.startswith("{"):
+            try:
+                document = _usage_document(argument)
+            except UsageError as error:
+                return _usage_error(str(error))
+            index += 1
+            continue
+        if "=" not in argument:
+            return _usage_error(f"expected field=value, got '{argument}'")
+        key, _, value = argument.partition("=")
+        field = FIELD_ALIASES.get(key)
+        if field is None:
+            return _usage_error(f"unknown usage field '{key}'")
+        try:
+            fields[field] = _usage_value(field, value)
+        except UsageError as error:
+            return _usage_error(str(error))
+        index += 1
+
+    if document is not None:
+        if any(key in document for key in ("usage", "step", "role")):
+            if step is None:
+                document_step = document.get("step")
+                if isinstance(document_step, str) and document_step:
+                    step = document_step
+                elif document_step is not None:
+                    return _usage_error("step must be a non-empty string")
+            if role is None:
+                document_role = document.get("role")
+                if isinstance(document_role, str) and document_role:
+                    role = document_role
+                elif document_role is not None:
+                    return _usage_error("role must be a non-empty string")
+            source = document.get("usage", document)
+            if not isinstance(source, Mapping):
+                return _usage_error("usage must be a JSON object")
+            fields = {**_clean_document_usage(source), **fields}
+        else:
+            fields = {**_clean_document_usage(document), **fields}
+
+    if not fields:
+        return _usage_error("usage-record requires usage fields")
+
+    record: dict[str, Any] = {"role": role or "reviewer", "usage": fields}
+    if step is not None:
+        record["step"] = step
+    append(project, record)
+    return 0
+
+
 def _hook(text: str, fallback_cwd: str) -> Decision:
     try:
         raw = json.loads(text)
@@ -87,7 +228,30 @@ def _hook(text: str, fallback_cwd: str) -> Decision:
         event: Event = decode_event(raw)
     except ProtocolError as error:
         return Decision("block", reason=f"invalid protocol event: {error}")
-    return decide(event, project)
+
+    decision = decide(event, project)
+    if event.kind != "turn_end":
+        return decision
+    try:
+        return _turn_end(event, project, decision)
+    except UsageError as error:
+        return Decision("block", reason=f"usage ledger: {error}")
+
+
+def _turn_end(event: Event, project: Project, decision: Decision) -> Decision:
+    step = active_step(project)
+    record: dict[str, object] = {"step": step, "role": "builder"}
+    if event.usage is not None:
+        record["usage"] = event.usage
+    if event.final:
+        record["final"] = True
+    append(project, record)
+    if not event.final:
+        return decision
+    report = format_table(row for row in steps(project) if row["step"] == step)
+    if decision.decision == "block":
+        return Decision("block", reason=decision.reason, report=report)
+    return Decision("allow", report=report)
 
 
 def _run_hook(stdin: TextIO, fallback_cwd: str) -> int:
@@ -120,6 +284,10 @@ def main(argv: list[str] | None = None) -> int:
             return _gate(project, rest[0])
         if command == "status":
             return _status(project)
+        if command == "usage":
+            return _usage(project)
+        if command == "usage-record":
+            return _usage_record(project, rest)
     except LoomError as error:
         return _fail(str(error))
 
