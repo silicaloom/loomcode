@@ -1,0 +1,11 @@
+{
+  "name": "loom-pi",
+  "version": "0.1.0",
+  "description": "pi adapter for the loom human-in-charge workflow",
+  "private": true,
+  "type": "module",
+  "keywords": ["pi-package"],
+  "pi": {
+    "extensions": ["./index.ts"]
+  }
+}

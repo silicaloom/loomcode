@@ -12,7 +12,7 @@ changing `loom/`.
 
 ## S01: Walking skeleton — package, stdlib core, checks, and `/loom:status`
 
-Status: Todo
+Status: Done
 
 Acceptance criteria:
 - `make check` runs format check, lint, unit tests, the 85% coverage floor
@@ -36,6 +36,20 @@ Acceptance criteria:
 - A structure test fails when any module under `loom/` names a harness,
   violates the declared dependency direction, or when a lint rule or coverage
   floor is lowered; the core runs with no adapter installed. (R19)
+
+Notes:
+- Completed on branch `slice/S01`; the independent review is cached at
+  `.git/loom/review-S01.md` keyed by the approved final commit.
+- Next (S02): extend `loom/rules.py` with the approval and write-protection
+  rules instead of re-decoding events in `runtime.py`. The pi adapter
+  currently registers only `/loom:status`; add `input`/`tool_call` mapping
+  without adding workflow rules, keeping the fake `PiApi` tests structural.
+- S02 has the decoded `Event`/`Decision` seam and project gate/settings state
+  available already; reuse them rather than duplicating parsing.
+- Known drift: slice-status parsing lives in `loom/project.py`; move it to
+  `loom/backlog.py` when S05 lands. S01 reviews were manual because `loom
+  verify` and `loom review` do not exist until S09/S10; apply the new
+  review-gate criteria from the next slice onward.
 
 ## S02: Human approval gate, end to end
 
@@ -97,7 +111,13 @@ Status: Todo
 
 Acceptance criteria:
 - `python3 scripts/loom.py next` prints the first slice that is not `Done`,
-  followed by any notes from earlier slices that reference it. (R18)
+  followed by the `Notes:` of the most recently completed slice and any
+  earlier notes that reference the next slice. (R18)
+- Every completed slice carries a plain-text `Notes:` subsection under its
+  own section, recording either guidance for the next slice or problems
+  encountered, so a fresh session can resume without re-discovery. (R18)
+- `python3 scripts/loom.py set-status` refuses to mark a slice `Done`
+  without a `Notes:` subsection and names the slice. (R18)
 - `python3 scripts/loom.py set-status` refuses to mark a second slice
   `In progress` and names the slice currently in progress. (R18)
 - A slice missing a valid status line fails loudly naming the slice; an empty
@@ -140,6 +160,15 @@ Acceptance criteria:
   check-fix cycles (running `make check` once per batch), and one
   independent review after `loom verify`, avoiding unnecessary serial
   subagent handoffs. (R14)
+- The `build` prompt does not start the independent review until `make check`
+  and `make e2e` pass on the candidate commit and every acceptance criterion
+  has been self-audited against a proving test; a failed gate reports the
+  failing check instead of invoking the reviewer. (R6, R14)
+- The `build` prompt reviews only the final candidate commit, batches every
+  blocking finding into one fix commit, and then runs exactly one re-review
+  rather than re-reviewing after each finding. (R8, R14)
+- The `build` prompt appends the slice's `Notes:` subsection before marking
+  it `Done`, recording guidance for the next slice or problems encountered. (R18)
 - Stage prompts carry frontmatter, stay within line budgets, reference only
   existing package files, and are not auto-discovered as ambient skills. (R13)
 
@@ -186,6 +215,9 @@ Acceptance criteria:
   at most the four declared review files (diff, slice section, architecture,
   touched module design) without copying file contents, and reports input
   size. (R8)
+- `loom review Snn` refuses to run unless `make check`, `make e2e`, and
+  `loom verify Snn` pass on the candidate commit, and reviews only that
+  final candidate commit. (R6, R8, R14)
 - The review output is cached at `.git/loom/review-Snn.md` keyed by commit
   SHA; a resumed slice reuses the cached review while the commit is
   unchanged and re-runs only when the commit moves. (R14)
@@ -214,7 +246,8 @@ Acceptance criteria:
   not added to the backlog. (R7)
 - `python3 scripts/loom.py archive vX.Y.Z` refuses while any slice is not
   `Done`, and moves completed slices to `docs/backlog/vX.Y.Z.md` while
-  preserving `docs/backlog.md`'s header and status. (R18)
+  preserving `docs/backlog.md`'s header and status and each slice's
+  `Notes:` subsection. (R18)
 - `release` updates `CHANGELOG.md`, tags and releases (advancing to the next
   patch version on failed deploy rather than moving tags), and generates
   `docs/delivery/vX.Y.Z.md` mapping every requirement to its result, proving

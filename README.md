@@ -13,3 +13,17 @@ output, cache read, and cache write kept apart).
 - The harness seam: [docs/protocol.md](docs/protocol.md)
 - Decisions that are costly to reverse: [docs/adr/](docs/adr/)
 - What is left to build: [docs/backlog.md](docs/backlog.md)
+
+## Development
+
+All checks run offline with zero model calls. The core uses only the Python
+3 standard library; `pytest`, `pytest-cov`, and `ruff` are development-only
+tooling, and the pi adapter tests run under `node --test`:
+
+```sh
+uv venv .venv
+uv pip install --python .venv/bin/python -r requirements-dev.txt
+make check
+make e2e
+```
+

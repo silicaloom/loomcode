@@ -1,0 +1,221 @@
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+LOOM = ROOT / "scripts" / "loom.py"
+CHECK_DOCS = ROOT / "scripts" / "check-docs.py"
+
+SETTINGS = "language: English\nci: yes\nstop-after-slice: yes\n"
+
+
+def core(*args: str, cwd: Path, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(LOOM), *args],
+        cwd=cwd,
+        input=stdin,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def make_project(root: Path, *, settings: str = SETTINGS, status: str = "Approved") -> None:
+    (root / ".loom").write_text(settings, encoding="utf-8")
+    for path in ("docs/requirements.md", "docs/architecture.md", "docs/backlog.md"):
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_text(f"# Document\n\nStatus: {status}\n", encoding="utf-8")
+
+
+def test_config_prints_settings_and_defaults(tmp_path: Path) -> None:
+    make_project(tmp_path)
+    result = core("config", cwd=tmp_path)
+    assert result.returncode == 0
+    assert result.stdout.splitlines() == [
+        "language=English (default: English)",
+        "ci=yes (default: yes)",
+        "stop-after-slice=yes (default: yes)",
+    ]
+
+
+def test_config_names_bad_setting_lines(tmp_path: Path) -> None:
+    for settings, expected in (
+        ("colour: blue\n", ".loom: line 1: unknown setting 'colour'"),
+        ("language: \n", ".loom: line 1: empty value for 'language'"),
+        (": English\n", ".loom: line 1: empty key"),
+        ("ci: yes\nci: no\n", ".loom: line 2: duplicate setting 'ci'"),
+    ):
+        make_project(tmp_path, settings=settings)
+        result = core("config", cwd=tmp_path)
+        assert result.returncode == 1
+        assert result.stderr.strip() == expected
+
+
+def test_gate_names_malformed_status_documents(tmp_path: Path) -> None:
+    make_project(tmp_path)
+    cases = (
+        ("# Document\n\nStatus: done\n", "invalid status 'done'"),
+        ("Status: Draft\nStatus: Approved\n", "more than one Status line"),
+    )
+    for body, expected in cases:
+        (tmp_path / "docs/requirements.md").write_text(body, encoding="utf-8")
+        result = core("gate", "docs/requirements.md", cwd=tmp_path)
+        assert result.returncode == 1
+        assert "docs/requirements.md" in result.stderr
+        assert expected in result.stderr
+
+
+def test_gate_passes_only_for_approved_documents(tmp_path: Path) -> None:
+    make_project(tmp_path, status="Draft")
+    draft = core("gate", "docs/requirements.md", cwd=tmp_path)
+    assert draft.returncode == 1
+    assert "docs/requirements.md" in draft.stderr
+    assert "Draft" in draft.stderr
+
+    make_project(tmp_path, status="Approved")
+    approved = core("gate", "docs/requirements.md", cwd=tmp_path)
+    assert approved.returncode == 0
+    assert approved.stdout == "docs/requirements.md: Approved\n"
+
+
+def test_status_reports_stage_and_gates(tmp_path: Path) -> None:
+    make_project(tmp_path, status="Draft")
+    result = core("status", cwd=tmp_path)
+    assert result.returncode == 0
+    assert result.stdout.splitlines()[0] == "stage: spec"
+    assert "gate docs/requirements.md: Draft" in result.stdout
+
+
+def test_hook_round_trips_one_decision(tmp_path: Path) -> None:
+    make_project(tmp_path)
+    event = json.dumps({"protocol": 1, "kind": "session_start", "cwd": str(tmp_path)})
+    result = core("hook", cwd=tmp_path, stdin=event)
+    assert result.returncode == 0
+    assert json.loads(result.stdout) == {"decision": "allow"}
+
+
+def test_hook_returns_allow_outside_a_loom_project(tmp_path: Path) -> None:
+    event = json.dumps({"protocol": 1, "kind": "session_start", "cwd": str(tmp_path)})
+    result = core("hook", cwd=tmp_path, stdin=event)
+    assert result.returncode == 0
+    assert json.loads(result.stdout) == {"decision": "allow"}
+
+
+def test_hook_blocks_a_malformed_event_without_crashing(tmp_path: Path) -> None:
+    make_project(tmp_path)
+    result = core("hook", cwd=tmp_path, stdin="not json")
+    assert result.returncode == 0
+    body = json.loads(result.stdout)
+    assert body["decision"] == "block"
+    assert "invalid JSON" in body["reason"]
+
+
+def test_check_docs_version_and_healthy_project() -> None:
+    version = subprocess.run(
+        [sys.executable, str(CHECK_DOCS), "--version"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert version.returncode == 0
+    assert version.stdout == "check-docs.py 1\n"
+
+    result = subprocess.run(
+        [sys.executable, str(CHECK_DOCS), str(ROOT)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_core_commands_run_with_network_blocked(tmp_path: Path) -> None:
+    """Core checks must stay offline: block sockets, then exercise every command."""
+
+    make_project(tmp_path)
+    marker = tmp_path / "network-blocked.marker"
+    blocker = tmp_path / "sitecustomize.py"
+    blocker.write_text(
+        "from pathlib import Path\n"
+        f"Path({str(marker)!r}).write_text('installed', encoding='utf-8')\n"
+        "import socket\n"
+        "class BlockedSocket(socket.socket):\n"
+        "    def __init__(self, *args, **kwargs):\n"
+        "        raise RuntimeError('network access blocked during checks')\n"
+        "def blocked(*args, **kwargs):\n"
+        "    raise RuntimeError('network access blocked during checks')\n"
+        "socket.socket = BlockedSocket\n"
+        "socket.create_connection = blocked\n"
+        "socket.getaddrinfo = blocked\n",
+        encoding="utf-8",
+    )
+    env = {**os.environ, "PYTHONPATH": str(tmp_path)}
+
+    def blocked_core(*args: str, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(LOOM), *args],
+            cwd=tmp_path,
+            input=stdin,
+            capture_output=True,
+            text=True,
+            check=False,
+            env=env,
+        )
+
+    for args in (("config",), ("status",), ("gate", "docs/requirements.md")):
+        result = blocked_core(*args)
+        assert result.returncode == 0, result.stderr
+
+    assert marker.is_file(), "the socket blocker was not installed"
+
+    checked = subprocess.run(
+        [sys.executable, str(CHECK_DOCS), str(tmp_path)],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
+    assert checked.returncode == 0, checked.stderr
+
+    event = json.dumps({"protocol": 1, "kind": "session_start", "cwd": str(tmp_path)})
+    hook = blocked_core("hook", stdin=event)
+    assert hook.returncode == 0, hook.stderr
+    assert json.loads(hook.stdout) == {"decision": "allow"}
+
+
+def test_the_core_runs_with_no_adapter_installed(tmp_path: Path) -> None:
+    """Copy only the core into a fresh project; adapters must be irrelevant."""
+
+    make_project(tmp_path)
+    shutil.copytree(ROOT / "loom", tmp_path / "loom")
+    (tmp_path / "scripts").mkdir()
+    shutil.copy2(LOOM, tmp_path / "scripts" / "loom.py")
+    assert not (tmp_path / "adapters").exists()
+
+    status = subprocess.run(
+        [sys.executable, str(tmp_path / "scripts" / "loom.py"), "status"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert status.returncode == 0, status.stderr
+    assert status.stdout.splitlines()[0] == "stage: build"
+
+    event = json.dumps({"protocol": 1, "kind": "session_start", "cwd": str(tmp_path)})
+    hook = subprocess.run(
+        [sys.executable, str(tmp_path / "scripts" / "loom.py"), "hook"],
+        cwd=tmp_path,
+        input=event,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert hook.returncode == 0, hook.stderr
+    assert json.loads(hook.stdout) == {"decision": "allow"}

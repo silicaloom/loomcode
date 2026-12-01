@@ -1,0 +1,5 @@
+# Development-only tooling. The loom core runtime uses only the Python 3
+# standard library (R17); these packages are never imported by loom/.
+pytest>=8,<10
+pytest-cov>=5,<8
+ruff>=0.8,<1
