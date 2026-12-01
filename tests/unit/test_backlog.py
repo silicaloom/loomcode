@@ -64,8 +64,7 @@ def test_slices_reads_status_and_notes_from_each_section(tmp_path: Path) -> None
     assert [item.title for item in backlog] == ["First slice", "Second slice", "Third slice"]
     assert [item.status for item in backlog] == ["Done", "In progress", "Todo"]
     assert backlog[0].notes == (
-        "- Next (S02): keep one slice in progress.\n"
-        "- Mention S05 only in passing."
+        "- Next (S02): keep one slice in progress.\n- Mention S05 only in passing."
     )
     assert backlog[1].notes is None
 
@@ -149,7 +148,12 @@ def test_notes_naming_ignores_notes_without_a_reference(tmp_path: Path) -> None:
 
 
 def test_set_status_rewrites_only_the_slice_status_line(tmp_path: Path) -> None:
-    project = make_project(tmp_path)
+    body = (
+        "## S01: One\n\nStatus: Done\n\nNotes:\n- Next (S02): go.\n\n"
+        "## S02: Two\n\nStatus: Todo\n\n"
+        "## S03: Third slice\n\nStatus: Todo\n"
+    )
+    project = make_project(tmp_path, body=body)
     before = (tmp_path / BACKLOG_PATH).read_text(encoding="utf-8")
 
     updated = set_status(project, "S03", "In progress")
@@ -160,8 +164,8 @@ def test_set_status_rewrites_only_the_slice_status_line(tmp_path: Path) -> None:
         "## S03: Third slice\n\nStatus: Todo",
         "## S03: Third slice\n\nStatus: In progress",
     )
-    with pytest.raises(BacklogError, match="'S02' is already In progress"):
-        set_status(project, "S03", "In progress")
+    with pytest.raises(BacklogError, match="'S03' is already In progress"):
+        set_status(project, "S02", "In progress")
 
 
 def test_set_status_refuses_done_without_notes_naming_the_slice(tmp_path: Path) -> None:
@@ -237,6 +241,15 @@ def test_set_status_names_an_unknown_slice(tmp_path: Path) -> None:
     project = make_project(tmp_path)
     with pytest.raises(BacklogError, match="slice 'S99' not found"):
         set_status(project, "S99", "Done")
+
+
+def test_set_status_refuses_a_backlog_with_an_unusable_slice(tmp_path: Path) -> None:
+    body = "## S01: One\n\nStatus: Todo\n\n## S02: Two\n\nNo status.\n"
+    project = make_project(tmp_path, body=body)
+    before = (tmp_path / BACKLOG_PATH).read_text(encoding="utf-8")
+    with pytest.raises(BacklogError, match="slice 'S02' is missing a status line"):
+        set_status(project, "S01", "Done")
+    assert (tmp_path / BACKLOG_PATH).read_text(encoding="utf-8") == before
 
 
 def test_set_status_rejects_an_invalid_status(tmp_path: Path) -> None:

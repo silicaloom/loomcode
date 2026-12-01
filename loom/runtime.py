@@ -9,6 +9,7 @@ from collections.abc import Mapping
 from typing import Any, TextIO
 
 from loom import __version__
+from loom.backlog import BacklogError, next_slice, notes_naming, set_status, slices
 from loom.project import DEFAULTS, DocumentError, LoomError, Project
 from loom.protocol import Decision, Event, ProtocolError, decode_event, encode
 from loom.rules import decide
@@ -18,6 +19,7 @@ from loom.usage import (
     active_step,
     append,
     format_table,
+    pin_step,
     steps,
 )
 
@@ -27,7 +29,9 @@ usage: loom.py <command> [arguments]
 commands:
   config           print every .loom setting and its default
   gate <document>  exit 0 only when a gated document is Approved
-  status           print the current stage and gate statuses
+  status           print the current stage, gate statuses, and next slice
+  next             print the next slice and notes from completed slices
+  set-status       set a slice to Todo, In progress, or Done
   usage            print project-wide token totals per step and role
   usage-record     record one spawned session's usage against the active step
   hook             read one protocol:1 event on stdin, print one decision
@@ -74,6 +78,52 @@ def _status(project: Project) -> int:
             print(f"gate {path}: {project.status(path)}")
         except DocumentError as error:
             print(f"gate {error.path}: {error.problem}")
+    planned = next_slice(project)
+    if planned is None:
+        print("next: none planned")
+    else:
+        print(f"next: {planned.id}: {planned.title}")
+    return 0
+
+
+def _next(project: Project) -> int:
+    planned = next_slice(project)
+    if planned is None:
+        print("No slices planned.")
+        return 0
+
+    print(f"{planned.id}: {planned.title}")
+    print(f"Status: {planned.status}")
+    backlog = slices(project)
+    before = backlog[: next(index for index, item in enumerate(backlog) if item.id == planned.id)]
+    completed = [item for item in before if item.status == "Done"]
+    if not completed:
+        return 0
+
+    recent = completed[-1]
+    print()
+    print(f"Notes from {recent.id} (most recently completed):")
+    if recent.notes:
+        print(recent.notes)
+    earlier_ids = {item.id for item in completed[:-1]}
+    for slice_id, notes in notes_naming(project, planned.id):
+        if slice_id not in earlier_ids:
+            continue
+        print()
+        print(f"Notes from {slice_id}:")
+        print(notes)
+    return 0
+
+
+def _set_status(project: Project, args: list[str]) -> int:
+    if len(args) < 2:
+        return _usage_error("set-status requires a slice id and a status")
+    slice_id = args[0]
+    status = " ".join(args[1:])
+    item = set_status(project, slice_id, status)
+    if item.status == "Done":
+        pin_step(project, item.id)
+    print(f"{item.id}: {item.status}")
     return 0
 
 
@@ -236,6 +286,8 @@ def _hook(text: str, fallback_cwd: str) -> Decision:
         return _turn_end(event, project, decision)
     except UsageError as error:
         return Decision("block", reason=f"usage ledger: {error}")
+    except BacklogError as error:
+        return Decision("block", reason=f"backlog: {error}")
 
 
 def _turn_end(event: Event, project: Project, decision: Decision) -> Decision:
@@ -284,6 +336,10 @@ def main(argv: list[str] | None = None) -> int:
             return _gate(project, rest[0])
         if command == "status":
             return _status(project)
+        if command == "next":
+            return _next(project)
+        if command == "set-status":
+            return _set_status(project, rest)
         if command == "usage":
             return _usage(project)
         if command == "usage-record":

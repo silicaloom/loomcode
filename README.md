@@ -40,6 +40,19 @@ python3 scripts/loom.py usage
 python3 scripts/loom.py usage-record --role reviewer input=1200 output=300
 ```
 
+## Backlog progress
+
+The backlog is the progress record. `next` prints the next slice and the
+notes left by the most recently completed slice (plus earlier notes that name
+the next slice), and `set-status` enforces the single-`In progress` invariant
+and requires a `Notes:` subsection before a slice can be marked `Done`:
+
+```sh
+python3 scripts/loom.py status
+python3 scripts/loom.py next
+python3 scripts/loom.py set-status S05 Done
+```
+
 ## Self-hosting
 
 This repository runs its own workflow. `.loom` holds the project settings and

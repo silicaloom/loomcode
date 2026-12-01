@@ -314,8 +314,7 @@ def test_status_reports_the_next_slice(tmp_path: Path, monkeypatch, capsys) -> N
     make_project(tmp_path)
     write_backlog(
         tmp_path,
-        "## S01: One\n\nStatus: Done\n\nNotes:\n- Next (S02): go.\n\n"
-        "## S02: Two\n\nStatus: Todo\n",
+        "## S01: One\n\nStatus: Done\n\nNotes:\n- Next (S02): go.\n\n## S02: Two\n\nStatus: Todo\n",
     )
     monkeypatch.chdir(tmp_path)
     assert main(["status"]) == 0
@@ -392,9 +391,7 @@ def test_set_status_marks_a_slice_done_and_keeps_it_active(
         )
         == 0
     )
-    assert usage_ledger(tmp_path) == [
-        {"step": "S01", "role": "reviewer", "input": 10, "output": 2}
-    ]
+    assert usage_ledger(tmp_path) == [{"step": "S01", "role": "reviewer", "input": 10, "output": 2}]
 
 
 def test_set_status_refuses_done_without_notes(tmp_path: Path, monkeypatch, capsys) -> None:
@@ -409,9 +406,7 @@ def test_set_status_refuses_done_without_notes(tmp_path: Path, monkeypatch, caps
     assert "Status: In progress" in (tmp_path / "docs/backlog.md").read_text(encoding="utf-8")
 
 
-def test_set_status_refuses_a_second_in_progress_slice(
-    tmp_path: Path, monkeypatch, capsys
-) -> None:
+def test_set_status_refuses_a_second_in_progress_slice(tmp_path: Path, monkeypatch, capsys) -> None:
     make_project(tmp_path)
     write_backlog(
         tmp_path,

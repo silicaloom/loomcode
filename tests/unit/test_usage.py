@@ -177,8 +177,7 @@ def test_active_step_keeps_the_finished_slice_pinned_until_the_next_starts(tmp_p
     project = make_project(
         tmp_path,
         slices=(
-            "## S01: First\n\nStatus: Done\n\nNotes:\n- done.\n\n"
-            "## S02: Second\n\nStatus: Todo\n"
+            "## S01: First\n\nStatus: Done\n\nNotes:\n- done.\n\n## S02: Second\n\nStatus: Todo\n"
         ),
     )
     assert active_step(project) == "S02"

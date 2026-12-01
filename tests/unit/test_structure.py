@@ -48,7 +48,7 @@ ALLOWED_INTERNAL_IMPORTS: dict[str, set[str]] = {
     "project": set(),
     "backlog": {"project"},
     "trace": {"project"},
-    "usage": {"project"},
+    "usage": {"project", "backlog"},
     "verify": {"project", "backlog", "trace"},
     "review": {"project", "backlog", "trace"},
     "runtime": {

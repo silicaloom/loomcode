@@ -77,7 +77,8 @@ def test_the_vendored_checker_is_byte_identical_to_the_template() -> None:
 @pytest.mark.parametrize("case", CASES)
 def test_core_and_vendored_checker_report_identically(tmp_path: Path, case: str) -> None:
     make_project(tmp_path, case)
-    core_problems = Project(tmp_path).document_problems() + backlog_problems(tmp_path)
+    project = Project(tmp_path)
+    core_problems = project.document_problems() + backlog_problems(project)
     assert core_problems == check_docs.check(tmp_path)
 
 

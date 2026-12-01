@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from loom.backlog import slices
 from loom.project import LoomError, Project
 
 TOKEN_FIELDS = ("input", "output", "cache_read", "cache_write", "reasoning")
 FIELDS = (*TOKEN_FIELDS, "cost")
 LEDGER_PATH = ".git/loom/usage.jsonl"
+PIN_PATH = ".git/loom/active-step"
 DEFAULT_ROLE = "builder"
 
 _ALIASES = {
@@ -26,30 +27,34 @@ _ALIASES = {
 }
 FIELD_ALIASES = dict(_ALIASES)
 
-_SLICE_RE = re.compile(r"^## (S\d+):")
-_STATUS_RE = re.compile(r"^Status:\s*(.*)$")
-
 
 class UsageError(LoomError):
     """Usage data cannot be recorded or read."""
 
 
-def _slice_statuses(project: Project) -> list[tuple[str, str | None]]:
-    document = project.file("docs/backlog.md")
-    if not document.is_file():
-        return []
-    slices: list[tuple[str, str | None]] = []
-    for raw in document.read_text(encoding="utf-8").splitlines():
-        slice_match = _SLICE_RE.match(raw)
-        if slice_match:
-            slices.append((slice_match.group(1), None))
-            continue
-        if raw.startswith("## ") or not slices or slices[-1][1] is not None:
-            continue
-        status_match = _STATUS_RE.match(raw)
-        if status_match:
-            slices[-1] = (slices[-1][0], status_match.group(1).strip())
-    return slices
+def pin_step(project: Project, step: str) -> None:
+    """Remember the step that just finished so a final turn still reports it."""
+
+    try:
+        path = project.file(PIN_PATH)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(step, encoding="utf-8")
+    except (LoomError, OSError):
+        pass
+
+
+def _pinned_step(project: Project) -> str | None:
+    try:
+        path = project.file(PIN_PATH)
+    except LoomError:
+        return None
+    if not path.is_file():
+        return None
+    try:
+        value = path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    return value or None
 
 
 def active_step(project: Project) -> str:
@@ -58,13 +63,18 @@ def active_step(project: Project) -> str:
     stage = project.stage()
     if stage != "build":
         return stage
-    slices = _slice_statuses(project)
-    for slice_id, status in slices:
-        if status == "In progress":
-            return slice_id
-    for slice_id, status in slices:
-        if status == "Todo":
-            return slice_id
+    backlog = slices(project)
+    for item in backlog:
+        if item.status == "In progress":
+            return item.id
+    pinned = _pinned_step(project)
+    if pinned is not None:
+        for item in backlog:
+            if item.id == pinned and item.status == "Done":
+                return pinned
+    for item in backlog:
+        if item.status == "Todo":
+            return item.id
     return stage
 
 
