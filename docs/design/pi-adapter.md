@@ -11,6 +11,8 @@ workflow rules of its own (R13, R16).
 void` function using only structural types so tests can run under `node --test`
 with a fake `PiApi` and no pi runtime installed. The optional `deps` parameter
 only injects the core runner for tests; production always uses the real core.
+`PiApi` supplies `on`, `registerCommand`, and `sendUserMessage`; command
+contexts add `isIdle()` so a stage can refuse while the agent is running.
 
 `adapters/pi/core.ts` exposes `runCore(args, { cwd, exec, timeoutMs, input })`,
 resolving `scripts/loom.py` relative to the package root and passing the
@@ -54,6 +56,24 @@ and `reasoning` apart and taking the numeric total from the native `cost`
 object. Absent metrics are omitted, not sent as zero. `agent_settled` closes
 the step with `final: true` and no usage; the core reports the records already
 in the ledger.
+
+## Stage commands
+
+`index.ts` registers `/loom:spec`, `/loom:design`, `/loom:slice`, and
+`/loom:build`, `/loom:fix`, `/loom:release` next to `/loom:status`. A stage
+command:
+
+1. refuses before doing anything when `ctx.isIdle()` is false, telling the
+   human to wait for the agent to settle;
+2. runs `stage <name> <free text>` through the core, which checks the
+   prerequisite gates and renders `stages/<name>.md` with the package root
+   substituted;
+3. shows a core failure (a closed gate or unusable prompt) to the human and
+   injects nothing; or
+4. calls `pi.sendUserMessage(prompt)`, appending the user's free text to the
+   rendered stage prompt.
+
+The adapter never reads prompt files or decides prerequisites itself.
 
 Recorded native payloads live in `tests/adapters/fixtures/pi/`; each fixture
 pairs a native pi event with the protocol event it becomes, the core decision

@@ -8,7 +8,9 @@ export interface HookContext {
 
 export type InputHandler = (event: unknown, ctx: HookContext) => unknown;
 
-export type CommandContext = HookContext;
+export interface CommandContext extends HookContext {
+  isIdle: () => boolean;
+}
 
 export interface PiApi {
   on: (event: string, handler: InputHandler) => void;
@@ -16,6 +18,7 @@ export interface PiApi {
     name: string,
     options: { description: string; handler: (args: string, ctx: CommandContext) => unknown },
   ) => void;
+  sendUserMessage: (text: string) => unknown;
 }
 
 export interface LoomDeps {
@@ -26,6 +29,15 @@ export type { CoreExec, ExecResult };
 
 type ProtocolSource = "interactive" | "agent" | "rpc";
 type ProtocolTool = "edit" | "write" | "bash";
+
+const STAGE_COMMANDS = [
+  ["spec", "Clarify user-visible requirements before design or code"],
+  ["design", "Turn approved requirements into architecture and a slice backlog"],
+  ["slice", "Select and confirm one vertical slice before implementation"],
+  ["build", "Implement one slice with red-before-green TDD and one review"],
+  ["fix", "Triage reported issues and add prioritized fix slices"],
+  ["release", "Prepare a versioned release and its human-approved delivery report"],
+] as const;
 
 export type ProtocolEvent =
   | {
@@ -239,4 +251,27 @@ export default function loom(pi: PiApi, deps: LoomDeps = { runCore }): void {
       ctx.ui.notify(result.stdout, "info");
     },
   });
+
+  for (const [stage, description] of STAGE_COMMANDS) {
+    pi.registerCommand(`loom:${stage}`, {
+      description,
+      handler: async (args: string, ctx: CommandContext) => {
+        if (!ctx.isIdle()) {
+          ctx.ui.notify(
+            "loom: the agent is busy; wait for it to settle before starting a stage",
+            "error",
+          );
+          return;
+        }
+        const request = args.trim();
+        const coreArgs: string[] = request ? ["stage", stage, request] : ["stage", stage];
+        const result = await deps.runCore(coreArgs, { cwd: ctx.cwd });
+        if (!result.ok) {
+          ctx.ui.notify(result.error ?? `loom ${stage} failed`, "error");
+          return;
+        }
+        pi.sendUserMessage(result.stdout);
+      },
+    });
+  }
 }

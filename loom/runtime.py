@@ -13,6 +13,7 @@ from loom.backlog import BacklogError, next_slice, notes_naming, set_status, sli
 from loom.project import DEFAULTS, DocumentError, LoomError, Project
 from loom.protocol import Decision, Event, ProtocolError, decode_event, encode
 from loom.rules import decide
+from loom.stages import StageError, prerequisite_problem, render, stage_names
 from loom.trace import build as build_trace
 from loom.trace import problems as trace_problems
 from loom.trace import report as trace_report
@@ -33,6 +34,7 @@ commands:
   config           print every .loom setting and its default
   gate <document>  exit 0 only when a gated document is Approved
   status           print the current stage, gate statuses, and next slice
+  stage <name>     print one stage prompt after checking its prerequisite gates
   next             print the next slice and notes from completed slices
   set-status       set a slice to Todo, In progress, or Done
   trace            print the requirement-to-tests report, failing on gaps
@@ -72,6 +74,22 @@ def _gate(project: Project, path: str) -> int:
     if status != "Approved":
         return _fail(f"{path}: Status is {status}; only Approved documents pass")
     print(f"{path}: {status}")
+    return 0
+
+
+def _stage(project: Project, args: list[str]) -> int:
+    if not args:
+        return _usage_error(f"stage requires one of: {', '.join(stage_names())}")
+    name = args[0]
+    if name not in stage_names():
+        return _usage_error(f"unknown stage '{name}': expected {', '.join(stage_names())}")
+    try:
+        problem = prerequisite_problem(project, name)
+        if problem is not None:
+            return _fail(problem)
+        print(render(name, " ".join(args[1:])), end="")
+    except StageError as error:
+        return _fail(str(error))
     return 0
 
 
@@ -347,6 +365,8 @@ def main(argv: list[str] | None = None) -> int:
             if not rest:
                 return _usage_error("gate requires a document path")
             return _gate(project, rest[0])
+        if command == "stage":
+            return _stage(project, rest)
         if command == "status":
             return _status(project)
         if command == "next":

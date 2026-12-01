@@ -47,13 +47,14 @@ behind it (R19). Tests exercise modules through their public interfaces.
 | `loom/project.py` | `find(start)`, `Project.settings()`, `Project.gated()`, `Project.status(path)`, `Project.status_or_none(path)`, `Project.approve()`, `Project.attempted_status(tool, input)`, `Project.stage()` | `.loom` parsing and validation, gated document paths, status-line parsing and rewriting |
 | `loom/backlog.py` | `Slice`, `slices(project)`, `next_slice(project)`, `set_status(project, id, status)`, `notes_naming(project, id)`, `problems(project)`, `archive(project, version)` | Slice section parsing, status validation, single-`In progress` invariant, `Notes:` validation, note carry-forward, release archiving |
 | `loom/trace.py` | `build(project)`, `problems(trace)`, `report(trace)` | Extracting `R<n>` from requirements (FR and NFR), backlog criteria `(R<n>)`, and test markers `(R<n>)` |
+| `loom/stages.py` | `stage_names()`, `get(name)`, `render(name, request)`, `prerequisite_problem(project, name)`, `prompt_problems(root)` | Stage frontmatter, line budgets, package-root substitution, prerequisite gate mapping |
 | `loom/usage.py` | `active_step(project)`, `pin_step(project, step)`, `append(project, record)`, `steps(project)`, `format_table(steps)` | `.git/loom/usage.jsonl` persistence, separated token fields, `n/a` rendering, step boundaries, finished-slice pinning |
 | `loom/protocol.py` | `PROTOCOL_VERSION`, `decode_event(text)`, `Decision`, `encode(decision)` | Event schema, tool normalization (`edit`, `write`, `bash`), validation errors, JSON serialization |
 | `loom/rules.py` | `decide(event, view) -> Decision` | Approval matching, gated-document write protection, `main`/force-push protection, stop-guard logic. Pure: no I/O, no harness, no clock |
 | `loom/verify.py` | `verify_slice(project, slice_id)` | Temporary git worktree replay of test commit (must fail), `HEAD` run (must pass), anti-weakening test/config diff check |
 | `loom/review.py` | `build_prompt(project, slice_id)`, `saved_review(project, slice_id, commit)`, `save_review(...)` | Four-path read-only review set assembly, path-only prompts, commit-keyed caching under `.git/loom/review-Snn.md`, input-size reporting |
 | `loom/deliver.py` | `deliver_slice(project, slice_id)` | Approved-review gate, PR creation/reuse, required-check watch, squash merge, branch cleanup, local `main` fast-forward, failure reporting |
-| `loom/runtime.py` | `main(argv)` — `config`, `gate`, `next`, `set-status`, `archive`, `status`, `trace`, `usage`, `usage-record`, `hook`, `verify`, `review`, `deliver` | CLI dispatch, filesystem and git I/O, state under `.git/loom/` |
+| `loom/runtime.py` | `main(argv)` — `config`, `gate`, `stage`, `next`, `set-status`, `archive`, `status`, `trace`, `usage`, `usage-record`, `hook`, `verify`, `review`, `deliver` | CLI dispatch, filesystem and git I/O, state under `.git/loom/` |
 | `templates/check-docs.py` | `check(root)`, `main(argv)` | Standalone vendored document check (`--version`) runnable with no plugin installed (ADR 0004) |
 
 ### Dependency direction
@@ -66,6 +67,8 @@ Enforced by a structure test (R19):
   (and `project` where needed), never on `runtime`, `verify`, or `review`.
   `loom/trace.py` depends on `project` and `backlog`, never on `runtime`,
   `verify`, or `review`.
+- `loom/stages.py` depends on `project` and the standard library, never on
+  `runtime`, `verify`, or `review`.
 - `loom/usage.py` depends on `project`, `backlog`, and the standard library,
   never on `runtime`, `verify`, or `review`.
 - `loom/verify.py` and `loom/review.py` depend on `project`, `backlog`, and

@@ -49,9 +49,9 @@ def test_stage_prompts_carry_frontmatter_and_stay_within_line_budget() -> None:
 def test_stage_prompts_are_not_ambient_skills() -> None:
     """Test stage prompts are not auto discovered as ambient skills (R13)."""
     prompt_dir = ROOT / stages.STAGES_DIR
-    assert sorted(path.name for path in prompt_dir.glob("*.md")) == [
+    assert sorted(path.name for path in prompt_dir.glob("*.md")) == sorted(
         f"{name}.md" for name in stages.stage_names()
-    ]
+    )
     assert not list(prompt_dir.rglob("SKILL.md"))
     for name in stages.stage_names():
         text = (prompt_dir / f"{name}.md").read_text(encoding="utf-8")
