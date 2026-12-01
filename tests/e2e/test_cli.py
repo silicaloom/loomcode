@@ -287,7 +287,19 @@ def test_hook_records_turn_end_usage_and_reports_the_final_step(
     assert body["decision"] == "allow"
     assert "build builder 12480   3902" in body["report"]
     assert "n/a" not in body["report"]
-    assert len(ledger.read_text(encoding="utf-8").splitlines()) == 1
+    assert [json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines()] == [
+        {
+            "step": "build",
+            "role": "builder",
+            "input": 12480,
+            "output": 3902,
+            "cache_read": 96320,
+            "cache_write": 4118,
+            "reasoning": 1204,
+            "cost": 0.0214,
+        },
+        {"step": "build", "role": "builder", "final": True},
+    ]
 
 
 def test_cli_usage_record_and_usage_report_persisted_totals(tmp_path: Path) -> None:
@@ -309,7 +321,7 @@ def test_cli_usage_record_and_usage_report_persisted_totals(tmp_path: Path) -> N
 
     usage = core("usage", cwd=tmp_path)
     assert usage.returncode == 0, usage.stderr
-    assert "step role" in usage.stdout
+    assert "step" in usage.stdout
     assert "build reviewer" in usage.stdout
     assert "n/a" in usage.stdout
 

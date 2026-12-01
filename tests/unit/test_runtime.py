@@ -386,10 +386,22 @@ def test_hook_final_turn_end_reports_the_step_table_to_the_human(
     )
     body = json.loads(capsys.readouterr().out)
     assert body["decision"] == "allow"
-    assert "step  role    input output" in body["report"]
-    assert "S02   builder 12480   3902" in body["report"]
+    assert "step role    input output" in body["report"]
+    assert "S02  builder 12480   3902" in body["report"]
     assert "1204" in body["report"]
-    assert len(usage_ledger(tmp_path)) == 1
+    assert usage_ledger(tmp_path) == [
+        {
+            "step": "S02",
+            "role": "builder",
+            "input": 12480,
+            "output": 3902,
+            "cache_read": 96320,
+            "cache_write": 4118,
+            "reasoning": 1204,
+            "cost": 0.0214,
+        },
+        {"step": "S02", "role": "builder", "final": True},
+    ]
 
 
 def test_hook_records_an_unreported_turn_without_inventing_zero(
@@ -414,6 +426,7 @@ def test_hook_reports_a_missing_ledger_as_having_no_usage(
     assert run_hook(monkeypatch, json.dumps(event)) == 0
     body = json.loads(capsys.readouterr().out)
     assert body == {"decision": "allow", "report": "No usage recorded."}
+    assert usage_ledger(tmp_path) == [{"step": "build", "role": "builder", "final": True}]
 
 
 def test_usage_prints_project_wide_totals_per_step_and_role(

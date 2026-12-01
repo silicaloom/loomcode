@@ -31,7 +31,10 @@ classes separate:
 ```
 
 Any absent usage field is omitted rather than sent as `0`, and renders as
-`n/a`. `reasoning` is displayed separately and never added to `output`.
+`n/a`. `reasoning` is displayed separately and never added to `output`. A
+native settled event that closes a step without usage sends `final: true` and
+no `usage`; the core appends a boundary marker and reports the step records it
+already has.
 
 ## Decisions
 

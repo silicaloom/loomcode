@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 
 import pytest
+
+from loom.project import Project
 from loom.usage import (
     FIELDS,
     LEDGER_PATH,
@@ -15,8 +17,6 @@ from loom.usage import (
     format_table,
     steps,
 )
-
-from loom.project import Project
 
 SETTINGS = "language: English\nci: yes\nstop-after-slice: yes\n"
 SLICES = "## S01: First\n\nStatus: Done\n\n## S02: Second\n\nStatus: In progress\n"
@@ -224,6 +224,13 @@ def test_steps_is_empty_without_a_ledger(tmp_path: Path) -> None:
     assert steps(make_project(tmp_path)) == []
 
 
+def test_steps_ignores_a_final_boundary_without_usage(tmp_path: Path) -> None:
+    project = make_project(tmp_path)
+    append(project, {"step": "S02", "role": "builder", "final": True})
+    assert steps(project) == []
+    assert ledger(project) == [{"step": "S02", "role": "builder", "final": True}]
+
+
 def test_steps_rejects_a_corrupt_ledger_line_naming_it(tmp_path: Path) -> None:
     project = make_project(tmp_path)
     path = tmp_path / LEDGER_PATH
@@ -248,7 +255,9 @@ def test_format_table_shows_each_reported_metric_and_n_a_for_unreported(tmp_path
     assert table.splitlines()[0] == (
         "step role    input output cache_read cache_write reasoning cost"
     )
-    assert table.splitlines()[1] == "S02  builder    10      5        n/a        n/a         3  n/a"
+    assert table.splitlines()[1] == (
+        "S02  builder    10      5        n/a         n/a         3  n/a"
+    )
 
 
 def test_format_table_never_adds_reasoning_to_output(tmp_path: Path) -> None:
@@ -257,10 +266,10 @@ def test_format_table_never_adds_reasoning_to_output(tmp_path: Path) -> None:
     table = format_table(steps(project))
     row = table.splitlines()[1].split()
     assert row[0:4] == ["S02", "builder", "12480", "3902"]
-    assert row[7] == "1204"
-    assert row[8] == "0.0214"
+    assert row[6] == "1204"
+    assert row[7] == "0.0214"
     assert row[3] == "3902"
-    assert row[7] == "1204"
+    assert row[6] == "1204"
 
 
 def test_format_table_totals_metrics_only_when_every_role_reported_them(tmp_path: Path) -> None:

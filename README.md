@@ -27,12 +27,26 @@ make check
 make e2e
 ```
 
+## Usage reporting
+
+Every turn is recorded under `.git/loom/usage.jsonl` with input, output,
+cache-read, cache-write, reasoning, and cost kept apart. The final turn of a
+step prints that step's table to the human only; it never enters agent
+context. Use the summary command for project-wide totals by step and role,
+and record a spawned review session explicitly:
+
+```sh
+python3 scripts/loom.py usage
+python3 scripts/loom.py usage-record --role reviewer input=1200 output=300
+```
+
 ## Self-hosting
 
 This repository runs its own workflow. `.loom` holds the project settings and
 `.pi/settings.json` loads the adapter from the working tree (`../adapters/pi`,
 relative to `.pi/`) once pi trusts the project, so `/loom:status` and the
-`input`/`tool_call` hooks are active here without reinstalling the package. Hooks
-in any directory without a `.loom` marker return `allow` immediately, keeping
-the package inert in repositories that have not adopted `loom`.
+`input`/`tool_call`/`turn_end` hooks are active here without reinstalling the
+package, including human-only step usage reports. Hooks in any directory
+without a `.loom` marker return `allow` immediately, keeping the package inert
+in repositories that have not adopted `loom`.
 

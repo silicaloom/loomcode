@@ -41,6 +41,18 @@ export type ProtocolEvent =
       cwd: string;
       tool: ProtocolTool;
       input: Record<string, unknown>;
+    }
+  | {
+      protocol: 1;
+      kind: "turn_end";
+      cwd: string;
+      final: boolean;
+      usage?: Record<string, number>;
+    }
+  | {
+      protocol: 1;
+      kind: "session_start";
+      cwd: string;
     };
 
 interface ProtocolDecision {
@@ -69,6 +81,37 @@ function normalizeTool(toolName: unknown): ProtocolTool | undefined {
     return toolName;
   }
   return undefined;
+}
+
+const USAGE_FIELDS = ["input", "output", "cacheRead", "cacheWrite", "reasoning"] as const;
+
+function nonNegative(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+/** Extract pi's native message usage, keeping token classes and cost separate. */
+export function nativeUsage(native: unknown): Record<string, number> | undefined {
+  const event = asRecord(native);
+  const message = event ? asRecord(event.message) : undefined;
+  const raw = (event ? asRecord(event.usage) : undefined) ?? (message ? asRecord(message.usage) : undefined);
+  if (!raw) {
+    return undefined;
+  }
+
+  const usage: Record<string, number> = {};
+  for (const field of USAGE_FIELDS) {
+    const value = nonNegative(raw[field]);
+    if (value !== undefined) {
+      usage[field] = value;
+    }
+  }
+
+  const cost = raw.cost;
+  const total = typeof cost === "number" ? nonNegative(cost) : nonNegative(asRecord(cost)?.total);
+  if (total !== undefined) {
+    usage.cost = total;
+  }
+  return Object.keys(usage).length > 0 ? usage : undefined;
 }
 
 /**
@@ -108,6 +151,19 @@ export function toProtocolEvent(
       tool,
       input: asRecord(event.input) ?? {},
     };
+  }
+  if (name === "turn_end" || name === "agent_settled") {
+    const usage = nativeUsage(event);
+    const turnEnd: ProtocolEvent = {
+      protocol: 1,
+      kind: "turn_end",
+      cwd,
+      final: name === "agent_settled",
+    };
+    return usage ? { ...turnEnd, usage } : turnEnd;
+  }
+  if (name === "session_start") {
+    return { protocol: 1, kind: "session_start", cwd };
   }
   return undefined;
 }
@@ -168,6 +224,9 @@ export default function loom(pi: PiApi, deps: LoomDeps = { runCore }): void {
 
   pi.on("input", (event, ctx) => runHook("input", event, ctx));
   pi.on("tool_call", (event, ctx) => runHook("tool_call", event, ctx));
+  pi.on("turn_end", (event, ctx) => runHook("turn_end", event, ctx));
+  pi.on("agent_settled", (event, ctx) => runHook("agent_settled", event, ctx));
+  pi.on("session_start", (event, ctx) => runHook("session_start", event, ctx));
 
   pi.registerCommand("loom:status", {
     description: "Show the loom stage and gate statuses",

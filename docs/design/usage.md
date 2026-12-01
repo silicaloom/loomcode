@@ -1,0 +1,65 @@
+# Usage Ledger and Per-Step Totals
+
+Design for `loom/usage.py` and the `usage` / `usage-record` commands (S04,
+R12). Reporting is deterministic, local, and human-only: it never calls a
+model and never enters the agent's context.
+
+## Ledger
+
+Every protocol `turn_end` appends one JSON line to
+`.git/loom/usage.jsonl` under the project root:
+
+```json
+{"step": "S04", "role": "builder", "input": 12480, "output": 3902,
+ "cache_read": 96320, "cache_write": 4118, "reasoning": 1204, "cost": 0.0214}
+```
+
+- `input`, `output`, `cache_read`, `cache_write`, `reasoning`, and `cost`
+  stay separate. Native camelCase (`cacheRead`, `cacheWrite`) is normalized
+  to the ledger's snake case.
+- `reasoning` is displayed in its own column and is never added to `output`.
+- A field the harness did not report is omitted from the record, never written
+  as `0`. A reported zero remains `0`.
+- `step` is the slice `In progress` during build, otherwise the first `Todo`
+  slice, otherwise the current stage (`spec`, `design`, or `build`).
+- `role` is `builder` for normal turns and `reviewer` for spawned review
+  sessions recorded by `usage-record`.
+- A final close event without usage appends `{"step": ..., "role": ...,
+  "final": true}` as a step boundary. Aggregation ignores that marker, so the
+  close never turns a complete step into `n/a`.
+
+The ledger is ephemeral local state: it lives under `.git/`, is never
+committed, and is safe to delete.
+
+## Aggregation
+
+`steps(project)` groups records by `(step, role)`. A metric total is shown
+only when every record in the group reported that metric; otherwise the total
+is `None` and renders as `n/a`. This is honest reporting, not an estimate from
+partial data.
+
+`format_table(rows)` renders role rows, a step `total` row when a step has more
+than one role, and a project-wide `all/total` row when more than one step
+exists. It returns `No usage recorded.` when the ledger is empty.
+
+## Commands
+
+- `python3 scripts/loom.py usage` prints `format_table(steps(project))`.
+- `python3 scripts/loom.py usage-record` records a spawned session against the
+  active step with role `reviewer`, unless overridden.
+
+```sh
+python3 scripts/loom.py usage-record --role reviewer \
+  input=1200 output=300 cacheRead=8000 reasoning=50 cost=0.01
+python3 scripts/loom.py usage-record --step S04 --json '{"input": 1200}'
+```
+
+`usage-record` also accepts a positional JSON object or `--stdin`. Field names
+accept both snake case and native camelCase. Invalid fields or values fail
+loudly without writing a record.
+
+## Reporting to the human
+
+On `turn_end` with `final: true`, the core returns an `allow` decision whose
+`report` holds the active step's table. Adapters display `report` to the human
+(screen notification) and never inject it into the agent's conversation.
