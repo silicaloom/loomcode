@@ -210,9 +210,18 @@ Notes:
   `loom trace` from `make check`.
 - Known drift: `docs/architecture.md` now records that `loom/usage.py` depends
   on `loom/backlog.py`; the structure test mirrors that direction.
-- Independent review tooling (`loom verify` / `loom review`) does not exist
-  until S09/S10, so S05 is handed off with deterministic checks and these
-  notes.
+- Independent read-only review ran in a fresh read-only pi process: Pass 1
+  returned `VERDICT: changes_requested` with one blocking finding (stripping
+  the status line loosened column-0 validation versus the vendored checker),
+  one batched fix commit restored the strict match and added the indented-
+  status test, and Pass 2 returned `VERDICT: approved` with no regressions.
+  The output is cached at `.git/loom/review-S05.md` for the reviewed code
+  commit `f6776bd`; this Notes edit only records the result. Minor findings
+  deferred: `problems()` orders duplicate and status messages differently from
+  the vendored single-pass checker, two pin tests are non-distinguishing,
+  a malformed backlog blocks `turn_end` instead of reporting only, `Notes:`
+  detection does not ignore fenced examples or sub-headings, hand-edited
+  `Done` slices are not validated, and missing-backlog CLI paths are untested.
 
 ## S06: Requirement-to-test traceability
 
