@@ -156,7 +156,9 @@ def test_hook_allows_inside_a_project(tmp_path: Path, monkeypatch, capsys) -> No
     assert json.loads(capsys.readouterr().out) == {"decision": "allow"}
 
 
-def test_hook_blocks_invalid_json(monkeypatch, capsys) -> None:
+def test_hook_blocks_invalid_json(tmp_path: Path, monkeypatch, capsys) -> None:
+    make_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
     assert run_hook(monkeypatch, "nope") == 0
     body = json.loads(capsys.readouterr().out)
     assert body["decision"] == "block"
@@ -172,7 +174,9 @@ def test_hook_allows_malformed_events_outside_a_project(
         assert json.loads(capsys.readouterr().out) == {"decision": "allow"}
 
 
-def test_hook_blocks_a_non_object_event(monkeypatch, capsys) -> None:
+def test_hook_blocks_a_non_object_event(tmp_path: Path, monkeypatch, capsys) -> None:
+    make_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
     assert run_hook(monkeypatch, "[]") == 0
     body = json.loads(capsys.readouterr().out)
     assert body["decision"] == "block"

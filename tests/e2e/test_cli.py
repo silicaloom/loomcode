@@ -32,8 +32,9 @@ def make_project(root: Path, *, settings: str = SETTINGS, status: str = "Approve
         (root / path).write_text(f"# Document\n\nStatus: {status}\n", encoding="utf-8")
 
 
-def test_config_prints_settings_and_defaults() -> None:
-    result = core("config", cwd=ROOT)
+def test_config_prints_settings_and_defaults(tmp_path: Path) -> None:
+    make_project(tmp_path)
+    result = core("config", cwd=tmp_path)
     assert result.returncode == 0
     assert result.stdout.splitlines() == [
         "language=English (default: English)",

@@ -18,7 +18,8 @@ WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 # (`PiApi`, `piAdapter`, `claudeCode`), and capitalized embedded forms
 # (`loadPi`, `useClaude`) without matching innocent words such as `pipeline`.
 HARNESS_NAMES = re.compile(
-    r"(?:Pi|PI|Claude|CLAUDE|OpenCode|OPENCODE|Codex|CODEX)|"
+    r"\b(?:PI|CLAUDE|OPENCODE|CODEX)\b|"
+    r"(?:Pi|Claude|OpenCode|Codex)(?=[A-Z0-9_]|\b)|"
     r"\b(?:pi|claude|opencode|codex)(?=[A-Z0-9_]|\b)"
 )
 ADAPTER_REFERENCE = re.compile(r"\badapters?\b", re.IGNORECASE)
@@ -85,7 +86,11 @@ def module_sources() -> list[tuple[str, str]]:
 
 def runtime_sources() -> list[tuple[str, str]]:
     paths = [path for _name, path in loom_modules()]
-    paths += [ROOT / "scripts" / "loom.py", ROOT / "templates" / "check-docs.py"]
+    paths += [
+        ROOT / "scripts" / "loom.py",
+        ROOT / "scripts" / "check-docs.py",
+        ROOT / "templates" / "check-docs.py",
+    ]
     return [(str(path.relative_to(ROOT)), path.read_text(encoding="utf-8")) for path in paths]
 
 
@@ -109,14 +114,17 @@ def internal_imports(source: str, module_name: str) -> set[str]:
                 else:
                     targets = [".".join(base + [alias.name]) for alias in node.names]
             elif node.module == "loom":
-                targets = ["__init__"]
+                targets = [
+                    alias.name if alias.name in ALLOWED_INTERNAL_IMPORTS else "__init__"
+                    for alias in node.names
+                ]
             elif node.module and node.module.startswith("loom."):
                 targets = [node.module.split(".", 1)[1]]
         elif isinstance(node, ast.Import):
             targets = [
-                alias.name.split(".", 1)[1]
+                "__init__" if alias.name == "loom" else alias.name.split(".", 1)[1]
                 for alias in node.names
-                if alias.name.startswith("loom.")
+                if alias.name == "loom" or alias.name.startswith("loom.")
             ]
         imports.update(target.split(".", 1)[0] for target in targets)
     return imports
@@ -151,6 +159,20 @@ def make_target_body(makefile: str, target: str) -> list[str]:
             body.append(following)
         return body
     return body
+
+
+def workflow_job_body(workflow: str, job: str) -> str:
+    lines = workflow.splitlines()
+    for index, line in enumerate(lines):
+        if line != f"  {job}:":
+            continue
+        body: list[str] = []
+        for following in lines[index + 1 :]:
+            if re.match(r"^  [A-Za-z0-9_-]+:$", following):
+                break
+            body.append(following)
+        return "\n".join(body)
+    return ""
 
 
 def make_check_dependencies(makefile: str) -> set[str]:
@@ -194,6 +216,15 @@ def test_dependency_guard_detects_relative_import_violations() -> None:
     ]
 
 
+def test_dependency_guard_detects_package_level_imports() -> None:
+    assert dependency_violations([("project", "import loom\n")]) == ["project imports __init__"]
+    assert dependency_violations([("project", "from loom import verify\n")]) == [
+        "project imports verify"
+    ]
+    assert dependency_violations([("runtime", "from loom import project\n")]) == []
+    assert dependency_violations([("runtime", "from loom import __version__\n")]) == []
+
+
 def test_harness_guard_detects_names_and_compounds() -> None:
     for source in (
         "pi",
@@ -209,7 +240,7 @@ def test_harness_guard_detects_names_and_compounds() -> None:
 
 
 def test_harness_guard_ignores_innocent_words() -> None:
-    for source in ("pipeline", "capital", "rapid", "decode"):
+    for source in ("pipeline", "capital", "rapid", "decode", "Pipeline", "Pip"):
         assert not HARNESS_NAMES.search(source), source
 
 
@@ -320,6 +351,8 @@ def test_ci_runs_both_required_entry_points() -> None:
         )
     assert "run: make check" in workflow
     assert "run: make e2e" in workflow
+    assert "run: make check" in workflow_job_body(workflow, "check")
+    assert "run: make e2e" in workflow_job_body(workflow, "e2e")
 
 
 def test_make_check_runs_every_required_surface() -> None:

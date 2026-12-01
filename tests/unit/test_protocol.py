@@ -176,6 +176,11 @@ def test_encode_text_decisions(kind: str) -> None:
         (Decision("block"), "a block decision requires a reason"),
         (Decision("transform"), "a transform decision requires text"),
         (Decision("inject"), "a inject decision requires text"),
+        (Decision("allow", reason="x"), "cannot carry a reason"),
+        (Decision("allow", text="x"), "cannot carry text"),
+        (Decision("block", reason="r", text="t"), "cannot carry text"),
+        (Decision("transform", text="t", reason="r"), "cannot carry a reason"),
+        (Decision("inject", text="t", reason="r"), "cannot carry a reason"),
     ],
 )
 def test_encode_rejects_invalid_decisions(decision: Decision, message: str) -> None:

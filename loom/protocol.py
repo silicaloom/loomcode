@@ -107,6 +107,10 @@ def encode(decision: Decision) -> str:
         raise ProtocolError("a block decision requires a reason")
     if decision.decision in ("transform", "inject") and not decision.text:
         raise ProtocolError(f"a {decision.decision} decision requires text")
+    if decision.decision != "block" and decision.reason is not None:
+        raise ProtocolError(f"decision '{decision.decision}' cannot carry a reason")
+    if decision.decision not in ("transform", "inject") and decision.text is not None:
+        raise ProtocolError(f"decision '{decision.decision}' cannot carry text")
 
     body: dict[str, Any] = {"decision": decision.decision}
     if decision.reason is not None:
