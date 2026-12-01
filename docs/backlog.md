@@ -173,7 +173,7 @@ Notes:
 
 ## S05: Backlog as the progress record
 
-Status: Todo
+Status: Done
 
 Acceptance criteria:
 - `python3 scripts/loom.py next` prints the first slice that is not `Done`,
@@ -190,6 +190,38 @@ Acceptance criteria:
   backlog reports nothing planned rather than an error. (R18)
 - `python3 scripts/loom.py status` reports the current stage, gate statuses,
   and next slice computed from the repository's plain-text documents. (R1)
+
+Notes:
+- Completed on branch `slice/S05`; the red test commit is `bb3e470`.
+  `loom/backlog.py` now owns slice parsing, `next_slice`, `notes_naming`,
+  `set_status`, and `problems`; `usage.active_step` reuses that public slice
+  data and pins the finished slice in `.git/loom/active-step` after
+  `set-status Snn Done`, so the final turn still reports the slice that just
+  finished.
+- `next` prints the next slice, the most recently completed slice's `Notes:`,
+  and earlier notes that name the next slice. `status` adds the next slice;
+  `set-status` enforces notes-before-Done and one `In progress` slice, naming
+  the offending slice on failure.
+- The vendored checker keeps its standalone slice validation; the e2e parity
+  test compares its output with `Project.document_problems()` plus
+  `backlog.problems(project)`, so the moved parser cannot silently drift.
+- Next (S06): build `loom/trace.py` and `loom trace`, reusing `backlog.slices`
+  for acceptance criteria, then add `(R<n>)` markers to proving tests and run
+  `loom trace` from `make check`.
+- Known drift: `docs/architecture.md` now records that `loom/usage.py` depends
+  on `loom/backlog.py`; the structure test mirrors that direction.
+- Independent read-only review ran in a fresh read-only pi process: Pass 1
+  returned `VERDICT: changes_requested` with one blocking finding (stripping
+  the status line loosened column-0 validation versus the vendored checker),
+  one batched fix commit restored the strict match and added the indented-
+  status test, and Pass 2 returned `VERDICT: approved` with no regressions.
+  The output is cached at `.git/loom/review-S05.md` for the reviewed code
+  commit `f6776bd`; this Notes edit only records the result. Minor findings
+  deferred: `problems()` orders duplicate and status messages differently from
+  the vendored single-pass checker, two pin tests are non-distinguishing,
+  a malformed backlog blocks `turn_end` instead of reporting only, `Notes:`
+  detection does not ignore fenced examples or sub-headings, hand-edited
+  `Done` slices are not validated, and missing-backlog CLI paths are untested.
 
 ## S06: Requirement-to-test traceability
 

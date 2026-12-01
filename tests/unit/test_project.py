@@ -213,31 +213,10 @@ def test_document_problems_reports_settings_and_status_errors(tmp_path: Path) ->
     ]
 
 
-@pytest.mark.parametrize(
-    ("slices", "problem"),
-    [
-        ("## S01: First\n\nNo status.\n", "docs/backlog.md: slice 'S01' is missing a status line"),
-        (
-            "## S01: First\n\nStatus: Working\n",
-            "docs/backlog.md: slice 'S01' has invalid status 'Working': "
-            "expected Todo, In progress, Done",
-        ),
-        (
-            "## S01: First\n\nStatus: Todo\nStatus: Done\n",
-            "docs/backlog.md: slice 'S01' has more than one Status line",
-        ),
-        (
-            "## S01: First\n\nStatus: Todo\n\n## S01: Again\n\nStatus: Todo\n",
-            "docs/backlog.md: duplicate slice 'S01'",
-        ),
-    ],
-)
-def test_document_problems_reports_slice_status_errors(
-    tmp_path: Path, slices: str, problem: str
-) -> None:
-    make_project(tmp_path)
-    make_backlog(tmp_path, slices)
-    assert Project(tmp_path).document_problems() == [problem]
+def test_document_problems_leaves_slice_status_to_the_backlog_module(tmp_path: Path) -> None:
+    project = make_project(tmp_path)
+    make_backlog(tmp_path, "## S01: First\n\nNo status.\n")
+    assert project.document_problems() == []
 
 
 def test_approve_transitions_only_pending_draft_documents(tmp_path: Path) -> None:

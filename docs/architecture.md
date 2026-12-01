@@ -44,9 +44,9 @@ behind it (R19). Tests exercise modules through their public interfaces.
 | Module | Public Interface | Hides |
 |---|---|---|
 | `loom/project.py` | `find(start)`, `Project.settings()`, `Project.gated()`, `Project.status(path)`, `Project.status_or_none(path)`, `Project.approve()`, `Project.attempted_status(tool, input)`, `Project.stage()` | `.loom` parsing and validation, gated document paths, status-line parsing and rewriting |
-| `loom/backlog.py` | `slices(project)`, `next_slice(project)`, `set_status(project, id, status)`, `archive(project, version)`, `notes_naming(project, id)` | Slice section parsing, status validation, single-`In progress` invariant, note carry-forward, release archiving |
+| `loom/backlog.py` | `Slice`, `slices(project)`, `next_slice(project)`, `set_status(project, id, status)`, `notes_naming(project, id)`, `problems(project)`, `archive(project, version)` | Slice section parsing, status validation, single-`In progress` invariant, `Notes:` validation, note carry-forward, release archiving |
 | `loom/trace.py` | `build(project)`, `problems(trace)`, `report(trace)` | Extracting `R<n>` from requirements (FR and NFR), backlog criteria `(R<n>)`, and test markers `(R<n>)` |
-| `loom/usage.py` | `active_step(project)`, `append(project, record)`, `steps(project)`, `format_table(steps)` | `.git/loom/usage.jsonl` persistence, separated token fields, `n/a` rendering, step boundaries |
+| `loom/usage.py` | `active_step(project)`, `pin_step(project, step)`, `append(project, record)`, `steps(project)`, `format_table(steps)` | `.git/loom/usage.jsonl` persistence, separated token fields, `n/a` rendering, step boundaries, finished-slice pinning |
 | `loom/protocol.py` | `PROTOCOL_VERSION`, `decode_event(text)`, `Decision`, `encode(decision)` | Event schema, tool normalization (`edit`, `write`, `bash`), validation errors, JSON serialization |
 | `loom/rules.py` | `decide(event, view) -> Decision` | Approval matching, gated-document write protection, `main`/force-push protection, stop-guard logic. Pure: no I/O, no harness, no clock |
 | `loom/verify.py` | `verify_slice(project, slice_id)` | Temporary git worktree replay of test commit (must fail), `HEAD` run (must pass), anti-weakening test/config diff check |
@@ -60,9 +60,11 @@ Enforced by a structure test (R19):
 
 - `loom/protocol.py` depends only on the Python standard library.
 - `loom/rules.py` depends only on `loom/protocol.py` and a read-only view.
-- `loom/project.py`, `loom/backlog.py`, `loom/trace.py`, `loom/usage.py`
-  depend on the standard library (and `project` where needed), never on
-  `runtime`, `verify`, or `review`.
+- `loom/project.py`, `loom/backlog.py`, `loom/trace.py` depend on the
+  standard library (and `project` where needed), never on `runtime`,
+  `verify`, or `review`.
+- `loom/usage.py` depends on `project`, `backlog`, and the standard library,
+  never on `runtime`, `verify`, or `review`.
 - `loom/verify.py` and `loom/review.py` depend on `project`, `backlog`, and
   `trace`, never on `runtime`.
 - `loom/runtime.py` wires all modules together.
@@ -129,4 +131,6 @@ A repository adopting `loom` stores its plain-text state at fixed paths
 - `docs/delivery/vX.Y.Z.md` — gated delivery report per release
 - `CHANGELOG.md` — release history
 - `scripts/check-docs.py` — vendored standalone document checker
-- `.git/loom/` — local ephemeral state (usage ledger, cached reviews, stop-guard counter); never committed and never injected into agent context.
+- `.git/loom/` — local ephemeral state (usage ledger, active-step pin, cached
+  reviews, stop-guard counter); never committed and never injected into agent
+  context.

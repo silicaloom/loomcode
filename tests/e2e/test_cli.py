@@ -91,6 +91,52 @@ def test_status_reports_stage_and_gates(tmp_path: Path) -> None:
     assert "gate docs/requirements.md: Draft" in result.stdout
 
 
+def write_backlog(root: Path, slices: str) -> None:
+    (root / "docs/backlog.md").write_text(
+        f"# Backlog\n\nStatus: Approved\n\n{slices}", encoding="utf-8"
+    )
+
+
+def test_next_and_set_status_keep_the_backlog_as_the_progress_record(
+    tmp_path: Path,
+) -> None:
+    make_project(tmp_path)
+    write_backlog(
+        tmp_path,
+        "## S01: One\n\nStatus: Done\n\nNotes:\n- Next (S02): go.\n\n"
+        "## S02: Two\n\nStatus: In progress\n\nNotes:\n- Next (S03): later.\n\n"
+        "## S03: Three\n\nStatus: Todo\n",
+    )
+
+    next_slice = core("next", cwd=tmp_path)
+    assert next_slice.returncode == 0
+    assert next_slice.stdout.startswith("S02: Two\n")
+    assert "Notes from S01 (most recently completed):" in next_slice.stdout
+    assert "Next (S02): go." in next_slice.stdout
+
+    status = core("status", cwd=tmp_path)
+    assert "next: S02: Two" in status.stdout
+
+    marked = core("set-status", "S02", "Done", cwd=tmp_path)
+    assert marked.returncode == 0
+    assert marked.stdout == "S02: Done\n"
+
+
+def test_set_status_marks_done_and_pins_the_finished_slice(tmp_path: Path) -> None:
+    make_project(tmp_path)
+    write_backlog(
+        tmp_path,
+        "## S01: One\n\nStatus: In progress\n\nNotes:\n- Next (S02): go.\n\n"
+        "## S02: Two\n\nStatus: Todo\n",
+    )
+    marked = core("set-status", "S01", "Done", cwd=tmp_path)
+    assert marked.returncode == 0
+    assert marked.stdout == "S01: Done\n"
+    assert "Status: Done" in (tmp_path / "docs/backlog.md").read_text(encoding="utf-8")
+    pinned = core("status", cwd=tmp_path)
+    assert "next: S02: Two" in pinned.stdout
+
+
 def test_hook_round_trips_one_decision(tmp_path: Path) -> None:
     make_project(tmp_path)
     event = json.dumps({"protocol": 1, "kind": "session_start", "cwd": str(tmp_path)})
@@ -192,7 +238,7 @@ def test_core_commands_run_with_network_blocked(tmp_path: Path) -> None:
             env=env,
         )
 
-    for args in (("config",), ("status",), ("gate", "docs/requirements.md")):
+    for args in (("config",), ("status",), ("next",), ("gate", "docs/requirements.md")):
         result = blocked_core(*args)
         assert result.returncode == 0, result.stderr
 

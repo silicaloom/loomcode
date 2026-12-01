@@ -17,7 +17,6 @@ GATED_DOCUMENTS = (
 )
 
 DOC_STATUSES = ("Draft", "Approved")
-SLICE_STATUSES = ("Todo", "In progress", "Done")
 
 DEFAULTS = {
     "language": "English",
@@ -26,7 +25,6 @@ DEFAULTS = {
 }
 BOOLEAN_SETTINGS = ("ci", "stop-after-slice")
 
-_SLICE_RE = re.compile(r"^## (S\d+):")
 _STATUS_RE = re.compile(r"^Status:\s*(.*)$")
 
 
@@ -129,38 +127,6 @@ def _edited_text(text: str, edits: Any) -> str | None:
             return None
         text = text.replace(old_text, new_text, 1)
     return text
-
-
-def _slice_problems(text: str, path: str) -> list[str]:
-    problems: list[str] = []
-    seen: set[str] = set()
-    lines = text.splitlines()
-    for index, raw in enumerate(lines):
-        match = _SLICE_RE.match(raw)
-        if not match:
-            continue
-        slice_id = match.group(1)
-        if slice_id in seen:
-            problems.append(f"{path}: duplicate slice '{slice_id}'")
-            continue
-        seen.add(slice_id)
-        statuses: list[str] = []
-        following = index + 1
-        while following < len(lines) and not lines[following].startswith("## "):
-            status_match = _STATUS_RE.match(lines[following])
-            if status_match:
-                statuses.append(status_match.group(1).strip())
-            following += 1
-        if not statuses:
-            problems.append(f"{path}: slice '{slice_id}' is missing a status line")
-        elif len(statuses) > 1:
-            problems.append(f"{path}: slice '{slice_id}' has more than one Status line")
-        elif statuses[0] not in SLICE_STATUSES:
-            problems.append(
-                f"{path}: slice '{slice_id}' has invalid status '{statuses[0]}': "
-                f"expected {', '.join(SLICE_STATUSES)}"
-            )
-    return problems
 
 
 @dataclass(frozen=True)
@@ -297,6 +263,4 @@ class Project:
                 continue
             text = document.read_text(encoding="utf-8")
             problems.extend(_document_status(text, path)[1])
-            if path == "docs/backlog.md":
-                problems.extend(_slice_problems(text, path))
         return problems
