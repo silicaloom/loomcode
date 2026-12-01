@@ -53,7 +53,7 @@ Notes:
 
 ## S02: Human approval gate, end to end
 
-Status: Todo
+Status: Done
 
 Acceptance criteria:
 - An interactive `human_prompt` whose standalone text is `approve` or
@@ -74,6 +74,18 @@ Acceptance criteria:
   payload fixtures, adding no workflow rules of its own. (R13)
 - Protocol decoding rejects unknown versions or missing required fields with
   a clear `block` decision, keeping the adapter seam harness-neutral. (R16)
+
+Notes:
+- Completed on branch `slice/S02`; approval matching, gated-document write
+  protection, and bash status-write protection live in `loom/rules.py`, with
+  `Project.approve()` and `Project.attempted_status()` keeping file parsing
+  and rewriting in `loom/project.py`.
+- Recorded pi payloads live in `tests/adapters/fixtures/pi/`; the adapter
+  translation and surfacing are proved by `node --test` and the real hook
+  decisions are cross-checked by `tests/e2e/test_adapter_fixtures.py`.
+- Next (S03): add `.pi/settings.json` so this working tree self-hosts, prove
+  hooks stay inert outside a `.loom` project, and add a tracked-file test
+  that rejects legacy third-party workflow product names.
 
 ## S03: Self-hosting in this repository
 

@@ -222,3 +222,79 @@ def test_main_reads_process_arguments(tmp_path: Path, monkeypatch, capsys) -> No
     monkeypatch.setattr("sys.argv", ["loom.py", "config"])
     assert main() == 0
     assert "language=English" in capsys.readouterr().out
+
+
+def test_hook_approves_every_draft_gated_document_on_an_interactive_approval(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    make_project(tmp_path, requirements="Draft", architecture="Approved", backlog="Draft")
+    monkeypatch.chdir(tmp_path)
+    event = {
+        "protocol": 1,
+        "kind": "human_prompt",
+        "cwd": str(tmp_path),
+        "text": " Approve. ",
+        "source": "interactive",
+    }
+    assert run_hook(monkeypatch, json.dumps(event)) == 0
+    body = json.loads(capsys.readouterr().out)
+    assert body == {
+        "decision": "transform",
+        "text": "Approved: docs/requirements.md, docs/backlog.md",
+    }
+    for path in ("docs/requirements.md", "docs/backlog.md"):
+        assert "Status: Approved" in (tmp_path / path).read_text(encoding="utf-8")
+
+
+def test_hook_ignores_an_approval_from_a_non_interactive_source(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    make_project(tmp_path, requirements="Draft")
+    monkeypatch.chdir(tmp_path)
+    event = {
+        "protocol": 1,
+        "kind": "human_prompt",
+        "cwd": str(tmp_path),
+        "text": "approve",
+        "source": "agent",
+    }
+    assert run_hook(monkeypatch, json.dumps(event)) == 0
+    assert json.loads(capsys.readouterr().out) == {"decision": "allow"}
+    assert "Status: Draft" in (tmp_path / "docs/requirements.md").read_text(encoding="utf-8")
+
+
+def test_hook_blocks_an_edit_that_would_approve_a_draft_document(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    make_project(tmp_path, requirements="Draft")
+    monkeypatch.chdir(tmp_path)
+    event = {
+        "protocol": 1,
+        "kind": "tool_call",
+        "cwd": str(tmp_path),
+        "tool": "edit",
+        "input": {
+            "path": "docs/requirements.md",
+            "edits": [{"oldText": "Status: Draft", "newText": "Status: Approved"}],
+        },
+    }
+    assert run_hook(monkeypatch, json.dumps(event)) == 0
+    body = json.loads(capsys.readouterr().out)
+    assert body["decision"] == "block"
+    assert "only the human approves" in body["reason"]
+
+
+def test_hook_blocks_bash_writing_the_approved_status(tmp_path: Path, monkeypatch, capsys) -> None:
+    make_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    event = {
+        "protocol": 1,
+        "kind": "tool_call",
+        "cwd": str(tmp_path),
+        "tool": "bash",
+        "input": {"command": 'echo "Status: Approved" > docs/backlog.md'},
+    }
+    assert run_hook(monkeypatch, json.dumps(event)) == 0
+    body = json.loads(capsys.readouterr().out)
+    assert body["decision"] == "block"
+    assert "edit tool" in body["reason"]

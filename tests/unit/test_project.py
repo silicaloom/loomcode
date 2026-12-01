@@ -238,3 +238,110 @@ def test_document_problems_reports_slice_status_errors(
     make_project(tmp_path)
     make_backlog(tmp_path, slices)
     assert Project(tmp_path).document_problems() == [problem]
+
+
+def test_approve_transitions_only_pending_draft_documents(tmp_path: Path) -> None:
+    project = make_project(tmp_path, requirements="Draft", architecture="Approved", backlog="Draft")
+    assert project.approve() == ["docs/requirements.md", "docs/backlog.md"]
+    assert project.status("docs/requirements.md") == "Approved"
+    assert project.status("docs/architecture.md") == "Approved"
+    assert project.status("docs/backlog.md") == "Approved"
+    assert (tmp_path / "docs/requirements.md").read_text(encoding="utf-8") == (
+        "# Document\n\nStatus: Approved\n\nPortion of the document.\n"
+    )
+
+
+def test_approve_is_a_no_op_when_everything_is_approved(tmp_path: Path) -> None:
+    project = make_project(tmp_path)
+    assert project.approve() == []
+
+
+def test_approve_skips_missing_and_malformed_documents(tmp_path: Path) -> None:
+    project = make_project(tmp_path, requirements=None, architecture="Draft")
+    (tmp_path / "docs/architecture.md").write_text("# Document\n\nno status\n", encoding="utf-8")
+    assert project.approve() == []
+
+
+def test_approve_preserves_a_missing_trailing_newline(tmp_path: Path) -> None:
+    project = make_project(tmp_path, requirements="Draft")
+    document = tmp_path / "docs/requirements.md"
+    document.write_text("# Document\n\nStatus: Draft", encoding="utf-8")
+    assert project.approve() == ["docs/requirements.md"]
+    assert document.read_text(encoding="utf-8") == "# Document\n\nStatus: Approved"
+
+
+def test_attempted_write_status_detects_a_new_approval(tmp_path: Path) -> None:
+    project = make_project(tmp_path, requirements="Draft")
+    after = "# Document\n\nStatus: Approved\n\nBody.\n"
+    assert project.attempted_status(
+        "write", {"path": "docs/requirements.md", "content": after}
+    ) == (
+        "docs/requirements.md",
+        "Approved",
+    )
+
+
+def test_attempted_write_status_ignores_a_quoted_status_in_the_body(tmp_path: Path) -> None:
+    project = make_project(tmp_path, requirements="Draft")
+    document = tmp_path / "docs/requirements.md"
+    document.write_text("# Document\n\nStatus: Draft\n\n## Details\n\nBody.\n", encoding="utf-8")
+    attempts = project.attempted_status(
+        "edit",
+        {
+            "path": "docs/requirements.md",
+            "edits": [{"oldText": "Body.", "newText": "Quote: Status: Approved."}],
+        },
+    )
+    assert attempts == ("docs/requirements.md", None)
+
+
+def test_attempted_write_status_detects_an_edit_to_the_status_line(tmp_path: Path) -> None:
+    project = make_project(tmp_path, requirements="Draft")
+    attempts = project.attempted_status(
+        "edit",
+        {
+            "path": "docs/requirements.md",
+            "edits": [{"oldText": "Status: Draft", "newText": "Status: Approved"}],
+        },
+    )
+    assert attempts == ("docs/requirements.md", "Approved")
+
+
+def test_attempted_write_status_allows_setting_back_to_draft(tmp_path: Path) -> None:
+    project = make_project(tmp_path, requirements="Approved")
+    attempts = project.attempted_status(
+        "edit",
+        {
+            "path": "docs/requirements.md",
+            "edits": [{"oldText": "Status: Approved", "newText": "Status: Draft"}],
+        },
+    )
+    assert attempts == ("docs/requirements.md", None)
+
+
+@pytest.mark.parametrize(
+    ("tool", "path", "tool_input"),
+    [
+        ("write", "README.md", {"content": "Status: Approved\n"}),
+        ("write", "../outside.md", {"content": "Status: Approved\n"}),
+        ("write", "docs/requirements.md", {"content": None}),
+        ("edit", "docs/requirements.md", {"edits": "not a list"}),
+        ("edit", "docs/requirements.md", {"edits": [{"oldText": "", "newText": "x"}]}),
+        ("edit", "docs/requirements.md", {"edits": [{"oldText": "absent", "newText": "x"}]}),
+        ("bash", "docs/requirements.md", {"command": "x"}),
+    ],
+)
+def test_attempted_write_status_returns_none_for_unrelated_or_unapplicable_input(
+    tmp_path: Path, tool: str, path: str, tool_input: dict
+) -> None:
+    project = make_project(tmp_path, requirements="Draft")
+    assert project.attempted_status(tool, {"path": path, **tool_input}) is None
+
+
+def test_attempted_write_status_treats_a_missing_gated_document_as_unapproved(
+    tmp_path: Path,
+) -> None:
+    project = make_project(tmp_path, requirements=None)
+    assert project.attempted_status(
+        "write", {"path": "docs/requirements.md", "content": "Status: Approved\n"}
+    ) == ("docs/requirements.md", "Approved")

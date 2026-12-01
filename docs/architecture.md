@@ -43,7 +43,7 @@ behind it (R19). Tests exercise modules through their public interfaces.
 
 | Module | Public Interface | Hides |
 |---|---|---|
-| `loom/project.py` | `find(start)`, `Project.settings()`, `Project.gated()`, `Project.status(path)`, `Project.approve()`, `Project.stage()` | `.loom` parsing and validation, gated document paths, status-line parsing and rewriting |
+| `loom/project.py` | `find(start)`, `Project.settings()`, `Project.gated()`, `Project.status(path)`, `Project.status_or_none(path)`, `Project.approve()`, `Project.attempted_status(tool, input)`, `Project.stage()` | `.loom` parsing and validation, gated document paths, status-line parsing and rewriting |
 | `loom/backlog.py` | `slices(project)`, `next_slice(project)`, `set_status(project, id, status)`, `archive(project, version)`, `notes_naming(project, id)` | Slice section parsing, status validation, single-`In progress` invariant, note carry-forward, release archiving |
 | `loom/trace.py` | `build(project)`, `problems(trace)`, `report(trace)` | Extracting `R<n>` from requirements (FR and NFR), backlog criteria `(R<n>)`, and test markers `(R<n>)` |
 | `loom/usage.py` | `append(project, record)`, `steps(project)`, `format_table(steps)` | `.git/loom/usage.jsonl` persistence, separated token fields, `n/a` rendering, step boundaries |

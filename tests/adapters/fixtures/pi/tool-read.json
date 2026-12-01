@@ -1,0 +1,13 @@
+{
+  "event": "tool_call",
+  "native": {
+    "toolName": "read",
+    "toolCallId": "call-read-1",
+    "input": { "path": "docs/requirements.md" }
+  },
+  "cwd": "/project",
+  "setup": { "requirements": "Draft", "architecture": "Approved", "backlog": "Approved" },
+  "protocol": null,
+  "decision": null,
+  "expected": null
+}

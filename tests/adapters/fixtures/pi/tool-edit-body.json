@@ -1,0 +1,35 @@
+{
+  "event": "tool_call",
+  "native": {
+    "toolName": "edit",
+    "toolCallId": "call-edit-1",
+    "input": {
+      "path": "docs/architecture.md",
+      "edits": [
+        {
+          "oldText": "Portion of the document.",
+          "newText": "Portion of the document quoting `Status: Approved`."
+        }
+      ]
+    }
+  },
+  "cwd": "/project",
+  "setup": { "requirements": "Approved", "architecture": "Approved", "backlog": "Approved" },
+  "protocol": {
+    "protocol": 1,
+    "kind": "tool_call",
+    "cwd": "/project",
+    "tool": "edit",
+    "input": {
+      "path": "docs/architecture.md",
+      "edits": [
+        {
+          "oldText": "Portion of the document.",
+          "newText": "Portion of the document quoting `Status: Approved`."
+        }
+      ]
+    }
+  },
+  "decision": { "decision": "allow" },
+  "expected": null
+}

@@ -1,0 +1,15 @@
+{
+  "event": "input",
+  "native": { "text": "Should I approve?", "source": "interactive" },
+  "cwd": "/project",
+  "setup": { "requirements": "Draft", "architecture": "Approved", "backlog": "Approved" },
+  "protocol": {
+    "protocol": 1,
+    "kind": "human_prompt",
+    "cwd": "/project",
+    "text": "Should I approve?",
+    "source": "interactive"
+  },
+  "decision": { "decision": "allow" },
+  "expected": { "action": "continue" }
+}

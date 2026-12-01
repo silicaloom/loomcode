@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 
-import type { CommandContext, PiApi } from "./index.ts";
+import type { CommandContext, InputHandler, PiApi } from "./index.ts";
 import type { CoreResult } from "./core.ts";
+import { packageRoot } from "./core.ts";
 import loom from "./index.ts";
 
 interface Registered {
@@ -13,23 +14,60 @@ interface Registered {
   handler: (args: string, ctx: CommandContext) => unknown;
 }
 
-function fakeApi(): { pi: PiApi; commands: Map<string, Registered> } {
+interface Fixture {
+  event: string;
+  native: unknown;
+  cwd: string;
+  protocol: unknown | null;
+  decision: unknown | null;
+  expected: unknown | null;
+}
+
+function fixtures(): { name: string; fixture: Fixture }[] {
+  const directory = resolve(packageRoot(), "tests", "adapters", "fixtures", "pi");
+  return readdirSync(directory)
+    .filter((name) => name.endsWith(".json"))
+    .sort()
+    .map((name) => ({
+      name,
+      fixture: JSON.parse(readFileSync(join(directory, name), "utf8")) as Fixture,
+    }));
+}
+
+function fakeApi(): {
+  pi: PiApi;
+  commands: Map<string, Registered>;
+  handlers: Map<string, InputHandler>;
+} {
   const commands = new Map<string, Registered>();
+  const handlers = new Map<string, InputHandler>();
   const pi: PiApi = {
-    on: () => {},
+    on: (event, handler) => {
+      handlers.set(event, handler);
+    },
     registerCommand: (name, options) => {
       commands.set(name, options);
     },
   };
-  return { pi, commands };
+  return { pi, commands, handlers };
 }
 
-test("the pi package registers /loom:status", () => {
-  const { pi, commands } = fakeApi();
+function project(root: string): void {
+  writeFileSync(join(root, ".loom"), "language: English\nci: yes\nstop-after-slice: yes\n");
+  for (const path of ["docs/requirements.md", "docs/architecture.md", "docs/backlog.md"]) {
+    const document = join(root, path);
+    mkdirSync(dirname(document), { recursive: true });
+    writeFileSync(document, "# Document\n\nStatus: Draft\n\nPortion of the document.\n");
+  }
+}
+
+test("the pi package registers /loom:status plus its input and tool_call hooks", () => {
+  const { pi, commands, handlers } = fakeApi();
   loom(pi);
 
   assert.deepEqual([...commands.keys()], ["loom:status"]);
   assert.match(commands.get("loom:status")!.description, /stage and gate/);
+  assert.deepEqual([...handlers.keys()], ["input", "tool_call"]);
 });
 
 test("/loom:status prints the core's stage and gates to the human", async () => {
@@ -54,10 +92,7 @@ test("/loom:status prints the core's stage and gates to the human", async () => 
 
   assert.deepEqual(calls, [["status"]]);
   assert.equal(notifications.length, 1);
-  assert.equal(
-    notifications[0].text,
-    "stage: design\ngate docs/requirements.md: Approved",
-  );
+  assert.equal(notifications[0].text, "stage: design\ngate docs/requirements.md: Approved");
   assert.equal(notifications[0].level, "info");
 });
 
@@ -80,6 +115,97 @@ test("/loom:status surfaces a core failure instead of crashing", async () => {
 
   assert.equal(notifications[0].text, "not a loom project");
   assert.equal(notifications[0].level, "error");
+});
+
+test("recorded native payloads translate to the protocol and surface the decision", async () => {
+  for (const { name, fixture } of fixtures()) {
+    const { pi, handlers } = fakeApi();
+    const notifications: { text: string; level?: string }[] = [];
+    const calls: { args: string[]; input?: string }[] = [];
+    let decision: unknown;
+    let result: unknown;
+
+    loom(pi, {
+      runCore: async (args, options) => {
+        calls.push({ args, input: options.input });
+        decision = fixture.decision;
+        result = {
+          ok: true,
+          code: 0,
+          stdout: JSON.stringify(fixture.decision),
+          stderr: "",
+          decision: fixture.decision,
+        };
+        return result as CoreResult;
+      },
+    });
+
+    const handler = handlers.get(fixture.event);
+    assert.ok(handler, `${name}: no handler for ${fixture.event}`);
+    const surfaced = await handler(fixture.native, {
+      cwd: fixture.cwd,
+      ui: { notify: (text, level) => notifications.push({ text, level }) },
+    });
+
+    if (fixture.protocol === null) {
+      assert.equal(calls.length, 0, `${name}: core must not run for unmapped events`);
+    } else {
+      assert.equal(calls.length, 1, name);
+      assert.deepEqual(calls[0].args, ["hook"], name);
+      assert.deepEqual(JSON.parse(calls[0].input ?? "null"), fixture.protocol, name);
+      assert.deepEqual(decision, fixture.decision, name);
+    }
+    assert.deepEqual(surfaced ?? null, fixture.expected, name);
+  }
+});
+
+test("an interactive approval hook approves draft documents through the real core", async () => {
+  const root = mkdtempSync(join(tmpdir(), "loom-hook-"));
+  try {
+    project(root);
+    const { pi, handlers } = fakeApi();
+    const notifications: { text: string; level?: string }[] = [];
+    loom(pi);
+
+    const result = await handlers.get("input")!(
+      { text: "approve", source: "interactive" },
+      { cwd: root, ui: { notify: (text, level) => notifications.push({ text, level }) } },
+    );
+
+    assert.deepEqual(result, {
+      action: "transform",
+      text: "Approved: docs/requirements.md, docs/architecture.md, docs/backlog.md",
+    });
+    assert.equal(notifications.length, 0);
+    for (const path of ["docs/requirements.md", "docs/architecture.md", "docs/backlog.md"]) {
+      assert.match(readFileSync(join(root, path), "utf8"), /Status: Approved/);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a tool_call hook blocks an approval write through the real core", async () => {
+  const root = mkdtempSync(join(tmpdir(), "loom-tool-"));
+  try {
+    project(root);
+    const { pi, handlers } = fakeApi();
+    loom(pi);
+
+    const result = await handlers.get("tool_call")!(
+      {
+        toolName: "write",
+        toolCallId: "call-1",
+        input: { path: "docs/requirements.md", content: "Status: Approved\n" },
+      },
+      { cwd: root, ui: { notify: () => {} } },
+    );
+
+    assert.equal((result as { block: boolean }).block, true);
+    assert.match((result as { reason: string }).reason, /only the human approves/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("/loom:status drives the registered handler through the real core", async () => {
