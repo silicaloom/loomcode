@@ -326,11 +326,20 @@ Notes:
   native events in the adapter.
 - Known drift: `loom verify` and `loom review` do not exist until S09/S10, so
   the build prompt tells the builder to self-audit against proving tests until
-  `verify` lands and to apply the review workflow manually. No separate
-  independent review was run for this slice because the automated reviewer
-  also arrives in S10; every criterion was self-audited against the listed
-  proving tests. Minor deferred: `prerequisite_problem` reports only the first
-  closed gate, and no test pins unknown frontmatter keys.
+  `verify` lands and to apply the review workflow manually.
+- Independent read-only review ran in a fresh read-only pi session with only
+  the `read` tool; it read the S07 diff, the S07 backlog section,
+  `docs/architecture.md`, and `docs/design/stages.md` plus
+  `docs/design/pi-adapter.md`. Pass 1 returned `VERDICT: approved` with no
+  blocking findings on commit `275b1a0`; the output is cached at
+  `.git/loom/review-S07.md`. This Notes edit only records the result. Minor
+  findings deferred per the convergence rules: the adapter design wording
+  attributes free-text appending to the adapter rather than the core
+  renderer, the CLI `stage` path joins separate argv words with single spaces,
+  several `stages.py` frontmatter and missing-document guard branches are
+  unit-unproven, the architecture module table lists fewer public names than
+  the module exports, and the new Node core assertion relies on `runCore`
+  trimming stdout.
 
 ## S08: Branch protection and completion guard
 
