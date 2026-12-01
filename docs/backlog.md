@@ -272,7 +272,7 @@ Notes:
 
 ## S07: Six stage commands and prompts
 
-Status: In progress
+Status: Done
 
 Acceptance criteria:
 - The pi adapter registers `/loom:spec`, `/loom:design`, `/loom:slice`,
@@ -301,6 +301,36 @@ Acceptance criteria:
   it `Done`, recording guidance for the next slice or problems encountered. (R18)
 - Stage prompts carry frontmatter, stay within line budgets, reference only
   existing package files, and are not auto-discovered as ambient skills. (R13)
+
+Notes:
+- Completed on branch `slice/S07`; the red test commit is `df7d7a4` and the
+  implementation commit is `a838c32`. `loom/stages.py` owns the stage list,
+  frontmatter validation, package-root rendering, and prerequisite gate
+  mapping. `python3 scripts/loom.py stage <name> <text>` prints the rendered
+  prompt after checking gates, and the pi adapter registers `/loom:spec`,
+  `/loom:design`, `/loom:slice`, `/loom:build`, `/loom:fix`, and
+  `/loom:release`, refusing while `ctx.isIdle()` is false and injecting the
+  core's rendering through `pi.sendUserMessage`.
+- Each prompt lives at `stages/<name>.md` with frontmatter declaring its
+  stage, description, required gates, and `disable-model-invocation: true`;
+  it stays under the 70-line budget and references package files only through
+  `{{PACKAGE_ROOT}}`. `prompt_problems` proves that contract offline, and the
+  adapter reads no prompt files and carries no workflow rules.
+- Prerequisite gates stop before rendering and name both the closed document
+  and the prior stage: requirements -> `spec`, architecture/backlog ->
+  `design`. `spec` has no gate and renders even on a fresh project.
+- Next (S08): implement branch protection and the completion guard in
+  `loom/rules.py` and `loom/runtime.py`, then add the `[Loom]` stage status
+  block the adapter surfaces each turn. Reuse `project.stage()`,
+  `backlog.next_slice`, and the decoded `turn_end` event; do not re-parse
+  native events in the adapter.
+- Known drift: `loom verify` and `loom review` do not exist until S09/S10, so
+  the build prompt tells the builder to self-audit against proving tests until
+  `verify` lands and to apply the review workflow manually. No separate
+  independent review was run for this slice because the automated reviewer
+  also arrives in S10; every criterion was self-audited against the listed
+  proving tests. Minor deferred: `prerequisite_problem` reports only the first
+  closed gate, and no test pins unknown frontmatter keys.
 
 ## S08: Branch protection and completion guard
 
