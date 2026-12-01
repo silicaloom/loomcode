@@ -1,6 +1,6 @@
 # Backlog
 
-Status: Approved
+Status: Draft
 
 Vertical slices for `loom`, built in order. Each slice is testable end to
 end. Requirements live in [requirements.md](requirements.md); the
@@ -336,7 +336,7 @@ Acceptance criteria:
 - Verification runs purely deterministically before any model-based review,
   avoiding model cost on mechanical checks. (R14)
 
-## S10: One independent read-only review per slice
+## S10: One independent read-only review and automated delivery per slice
 
 Status: Todo
 
@@ -362,6 +362,21 @@ Acceptance criteria:
   for every blocking finding. (R8)
 - Independent review token usage is included in the slice's step totals and
   `loom usage` output. (R12)
+- `python3 scripts/loom.py deliver Snn` refuses unless the cached review for
+  `HEAD` is approved, `make check` and `make e2e` pass, the working tree is
+  clean, and the current branch is a feature branch. (R8, R20)
+- `loom deliver Snn` pushes the slice branch, opens or reuses a pull request,
+  waits for required CI checks, squash-merges into `main`, deletes the slice
+  branch, and fast-forwards local `main`. (R20)
+- A failed required check, merge conflict, or unapproved review leaves the
+  pull request unmerged and reports the failure; delivery never force-pushes
+  or bypasses required checks. (R9, R20)
+- No separate human review of each slice is required; the cached independent
+  review is the per-slice review gate, while requirements, design/backlog,
+  and delivery keep their human-only gates. (R2, R20)
+- Delivery is proved end to end with a fake `gh`/`git` runner that records
+  every command and exercises success, failed checks, conflicts, and an
+  unapproved review offline. (R15, R20)
 
 ## S11: Defect triage and accepted release delivery
 
