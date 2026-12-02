@@ -881,6 +881,7 @@ def review_command(script: Path) -> str:
 def passing_gate(monkeypatch) -> None:
     monkeypatch.setattr("loom.runtime._make_check", lambda project: (0, "ok"))
     monkeypatch.setattr("loom.runtime._make_e2e", lambda project: (0, "ok"))
+    monkeypatch.setattr("loom.runtime._verify_gate", lambda project, slice_id: None)
 
 
 REVIEW_USAGE = {
@@ -1021,16 +1022,22 @@ def test_review_refuses_when_the_end_to_end_suite_fails(
     assert "e2e broke" in err
 
 
-def test_review_notes_the_missing_deterministic_verification(
+def test_review_refuses_when_deterministic_verification_fails(
     tmp_path: Path, monkeypatch, capsys
 ) -> None:
+    """Test a failing loom verify stops the review before any model call (R5, R6)."""
+
     committed_project(tmp_path)
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("LOOM_REVIEW_COMMAND", raising=False)
-    passing_gate(monkeypatch)
+    monkeypatch.setattr("loom.runtime._make_check", lambda project: (0, "ok"))
+    monkeypatch.setattr("loom.runtime._make_e2e", lambda project: (0, "ok"))
+    monkeypatch.setattr(
+        "loom.runtime._verify_gate", lambda project, slice_id: "loom verify failed for S01"
+    )
 
-    assert main(["review", "S01"]) == 0
-    assert "loom verify is not implemented yet" in capsys.readouterr().err
+    assert main(["review", "S01"]) == 1
+    assert "loom verify failed for S01" in capsys.readouterr().err
 
 
 def test_review_prompt_only_never_runs_the_reviewer(tmp_path: Path, monkeypatch, capsys) -> None:

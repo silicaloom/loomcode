@@ -100,7 +100,7 @@ Decisions map back as:
 
 The core assembles everything deterministic about the review: `loom review
 Snn` checks the commit-keyed cache, runs the pre-review gate (`make check`,
-`make e2e`, and `loom verify` once it exists), writes the path-only prompt to
+`make e2e`, and `loom verify`), writes the path-only prompt to
 `.git/loom/review-Snn-prompt.md`, reports its size and declared inputs, saves
 the slice diff to `.git/loom/<slice>.diff`, and caches the returned review at
 `.git/loom/review-Snn.md` keyed by commit.

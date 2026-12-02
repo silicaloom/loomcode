@@ -15,7 +15,11 @@ unrequested capabilities, later-slice work, or speculative abstractions.
 - Write a failing test for every acceptance criterion that proves the real
   behavior through a public interface.
 - Put the requirement marker (`(R<n>)`) in each proving test's docstring.
-- Commit only the tests as the slice's red test commit.
+- Commit only the tests as the slice's red test commit, then record it:
+  `python3 {{PACKAGE_ROOT}}/scripts/loom.py verify <Snn> --record
+  --test-commit <sha>`
+- Never let a test pass at the red commit: `loom verify` fails it as not
+  red-first.
 
 ## Context-efficiency rules
 
@@ -37,8 +41,9 @@ discovery through a bounded child and keep only its summary:
 Do not invoke the independent reviewer until, on the final candidate commit:
 
 - `make check` and `make e2e` pass;
-- `python3 {{PACKAGE_ROOT}}/scripts/loom.py verify <Snn>` passes (self-audit
-  every criterion against a proving test until `verify` lands);
+- `python3 {{PACKAGE_ROOT}}/scripts/loom.py verify <Snn>` passes: every
+  criterion is red-first and green, and no test, lint rule, or coverage floor
+  was weakened;
 - every acceptance criterion is self-audited against a test that genuinely
   proves it.
 

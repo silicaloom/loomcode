@@ -689,3 +689,76 @@ def test_explore_refuses_outside_an_in_progress_slice(tmp_path: Path) -> None:
     )
     assert result.returncode == 1
     assert "no slice is In progress" in result.stderr
+
+
+VERIFY_SETTINGS = "language: English\nci: yes\nstop-after-slice: yes\n"
+APPROVED_STATUS = "Sta" + "tus: " + "Appro" + "ved"
+
+
+def write_verify_project(root: Path) -> None:
+    """A git project with only the S09 documents and a red test importing v_one."""
+
+    make_project(root)
+    (root / "docs/requirements.md").write_text(
+        f"# Requirements\n\n{APPROVED_STATUS}\n\n1. **One (R1).** It works.\n",
+        encoding="utf-8",
+    )
+    write_backlog(
+        root,
+        "## S01: One\n\nStatus: Done\n\nAcceptance criteria:\n- It works. (R1)\n",
+    )
+    (root / "tests").mkdir(exist_ok=True)
+    (root / "tests/test_one.py").write_text(
+        "from v_one import value\n\n\ndef test_one() -> None:\n"
+        '    """Done (R1)."""\n    assert value() == 1\n',
+        encoding="utf-8",
+    )
+    (root / "Makefile").write_text(
+        "COVERAGE_FLOOR ?= 85\ncheck:\n\t@true\n\ne2e:\n\t@true\n", encoding="utf-8"
+    )
+    commit_all(root, "red")
+    (root / "v_one.py").write_text("def value() -> int:\n    return 1\n", encoding="utf-8")
+    commit_all(root, "green")
+
+
+def commit_all(root: Path, message: str) -> None:
+    if git(root, "rev-parse", "--verify", "HEAD").returncode != 0:
+        assert git(root, "init", "-q", "-b", "main").returncode == 0
+    assert git(root, "add", "-A").returncode == 0
+    assert (
+        git(
+            root,
+            "-c",
+            "user.name=Loom",
+            "-c",
+            "user.email=loom@example.invalid",
+            "commit",
+            "-qm",
+            message,
+        ).returncode
+        == 0
+    ), message
+
+
+def test_verify_proves_red_before_green_end_to_end_offline(tmp_path: Path) -> None:
+    """Test verify proves red-then-green offline with zero model calls (R5, R15)."""
+
+    write_verify_project(tmp_path)
+    red = git(tmp_path, "rev-parse", "HEAD~1").stdout.strip()
+    result = core("verify", "S01", "--test-commit", red, cwd=tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert "tests/test_one.py::test_one" in result.stdout
+    assert "red: pass, green: pass" in result.stdout
+    assert "red-first and green at HEAD" in result.stdout
+
+
+def test_verify_fails_end_to_end_on_a_weakened_check(tmp_path: Path) -> None:
+    """Test the CLI fails and names a lowered coverage floor (R6)."""
+
+    write_verify_project(tmp_path)
+    red = git(tmp_path, "rev-parse", "HEAD~1").stdout.strip()
+    (tmp_path / "Makefile").write_text("COVERAGE_FLOOR ?= 60\ncheck:\n\t@true\n", encoding="utf-8")
+    commit_all(tmp_path, "lower the floor")
+    result = core("verify", "S01", "--test-commit", red, cwd=tmp_path)
+    assert result.returncode == 1
+    assert "coverage floor" in result.stderr

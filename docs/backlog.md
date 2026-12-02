@@ -470,7 +470,7 @@ Notes:
 
 ## S09: Deterministic red-before-green and anti-weakening verification
 
-Status: Todo
+Status: In progress
 
 Acceptance criteria:
 - `python3 scripts/loom.py verify Snn` proves per criterion that a test

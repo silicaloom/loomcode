@@ -1,0 +1,418 @@
+"""Deterministic red-before-green verification of one slice (R5, R6, R14, R15).
+
+`verify_slice` replays a slice in a temporary git worktree: the proving tests
+must fail at the slice's red test commit, pass at `HEAD`, and be neither
+deleted, skipped, nor loosened in between. It runs no model and touches no
+network; every check is a local subprocess.
+"""
+
+from __future__ import annotations
+
+import re
+import subprocess
+import tempfile
+import tomllib
+from collections.abc import Iterable
+from dataclasses import dataclass
+from pathlib import Path
+
+from loom.backlog import slices
+from loom.project import LoomError, Project
+from loom.trace import build as build_trace
+
+MARKER = ".git/loom/verify"
+MAKEFILE = "Makefile"
+PYPROJECT = "pyproject.toml"
+LINT_BASELINE = {"E", "F", "I", "UP", "B", "SIM"}
+COVERAGE_FLOOR_RE = re.compile(r"COVERAGE_FLOOR\s*[?:]?=\s*(\d+)")
+RESULT_RE = re.compile(r"(?P<id>[^\s:]+(?:::[^\s:]+)+) (?P<outcome>PASSED|FAILED|ERROR)")
+COMMIT_TIMEOUT = 600
+
+# Files whose change between the red commit and HEAD could weaken the checks
+# that prove the slice, so they are re-audited even when no test file moved.
+DEPENDENCY_FILES = (MAKEFILE, PYPROJECT)
+
+
+class VerifyError(LoomError):
+    """Verification cannot run: a missing commit, slice, or git failure."""
+
+
+@dataclass(frozen=True)
+class TestRun:
+    """The passing and failing test node ids of one pytest run."""
+
+    passing: tuple[str, ...]
+    failing: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Verdict:
+    """One acceptance criterion and whether its proving test was red then green."""
+
+    slice_id: str
+    criterion: str
+    requirement: str
+    test: str | None
+    red: bool
+    green: bool
+
+
+@dataclass(frozen=True)
+class Result:
+    """The slice verdicts and every problem found along the way."""
+
+    slice_id: str
+    verdicts: tuple[Verdict, ...]
+    problems: tuple[str, ...]
+
+    @property
+    def ok(self) -> bool:
+        return not self.problems and all(item.red and item.green for item in self.verdicts)
+
+    @property
+    def exit_code(self) -> int:
+        return 0 if self.ok else 1
+
+
+def parse_test_ids(output: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The passing and failing pytest node ids from a verbose run, ignoring counts."""
+
+    passing: list[str] = []
+    failing: list[str] = []
+    for line in output.splitlines():
+        match = RESULT_RE.match(line.strip())
+        if match is None:
+            continue
+        node_id = _relative_node_id(match.group("id"))
+        if match.group("outcome") == "PASSED":
+            passing.append(node_id)
+        else:
+            failing.append(node_id)
+    return tuple(passing), tuple(failing)
+
+
+def _relative_node_id(node_id: str) -> str:
+    """Drop pytest's absolute rootdir prefix so node ids match the repository paths."""
+
+    if not node_id.startswith("/"):
+        return node_id
+    parts = node_id.split("/")
+    for index, part in enumerate(parts):
+        if part == "tests":
+            return "/".join(parts[index:])
+    return "/".join(parts[-2:])
+
+
+def applied_test_dependencies(changes: Iterable[tuple[str, str]]) -> list[str]:
+    """The changed files that could weaken what proves the slice."""
+
+    return [path for path, _diff in changes if path in DEPENDENCY_FILES]
+
+
+def format_verdicts(verdicts: Iterable[Verdict]) -> str:
+    """The per-criterion report, one block per criterion and its proving test."""
+
+    lines: list[str] = []
+    for verdict in verdicts:
+        lines.append(f"{verdict.slice_id}: {verdict.criterion}")
+        if verdict.test is None:
+            lines.append("  proving test: none (no proving test)")
+            continue
+        lines.append(f"  proving test: {verdict.test}")
+        lines.append(f"  red: {_word(verdict.red)}, green: {_word(verdict.green)}")
+    return "\n".join(lines)
+
+
+def _word(value: bool) -> str:
+    return "pass" if value else "fail"
+
+
+def _git(project: Project, *args: str) -> tuple[int, str]:
+    try:
+        result = subprocess.run(
+            ["git", *args],
+            cwd=project.root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError as error:
+        return 1, str(error)
+    return result.returncode, result.stdout.strip()
+
+
+def _markers(text: str) -> str | None:
+    found = re.findall(r"R(\d+)", text)
+    return f"R{found[0]}" if found else None
+
+
+def _criteria(project: Project, slice_id: str) -> list[tuple[str, str]]:
+    """Every `(criterion text, requirement id)` pair from the slice's backlog section."""
+
+    for item in slices(project):
+        if item.id != slice_id:
+            continue
+        pairs: list[tuple[str, str]] = []
+        for text in item.criteria:
+            markers = re.findall(r"\((R\d+(?:[^)]*R\d+)*)\)", text)
+            requirement = _markers(" ".join(markers)) or ""
+            pairs.append((text, requirement))
+        return pairs
+    raise VerifyError(f"{slice_id}: unknown slice")
+
+
+def _head(project: Project) -> str:
+    code, output = _git(project, "rev-parse", "HEAD")
+    if code != 0:
+        raise VerifyError(f"verify needs a git repository with at least one commit: {output}")
+    return output
+
+
+def _test_commit(project: Project, slice_id: str, override: str | None) -> str:
+    """The slice's red test commit, resolved from the marker file or an override."""
+
+    if override:
+        return override
+    try:
+        text = project.file(MARKER).read_text(encoding="utf-8")
+    except OSError:
+        raise VerifyError(
+            f"verify {slice_id}: no test commit recorded at {MARKER}; "
+            "record it with --test-commit <sha>"
+        ) from None
+    for line in text.splitlines():
+        key, _, value = line.partition("=")
+        if key.strip() == slice_id and value.strip():
+            return value.strip()
+    raise VerifyError(
+        f"verify {slice_id}: {MARKER} has no test commit for {slice_id}; "
+        "record it with --test-commit <sha>"
+    )
+
+
+def record_test_commit(project: Project, slice_id: str, commit: str) -> str:
+    """Record the slice's red test commit under `.git/loom/verify` for later runs."""
+
+    path = project.file(MARKER)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = []
+    if path.is_file():
+        lines = [
+            line
+            for line in path.read_text(encoding="utf-8").splitlines()
+            if line.partition("=")[0].strip() != slice_id
+        ]
+    lines.append(f"{slice_id}={commit}")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return f"{MARKER} {slice_id}={commit}"
+
+
+def _pytest(worktree: Path, node_ids: Iterable[str]) -> TestRun:
+    """Run pytest verbosely at one node id per call, collecting node results."""
+
+    passing: list[str] = []
+    failing: list[str] = []
+    for node_id in node_ids:
+        try:
+            result = subprocess.run(
+                [
+                    "python3",
+                    "-m",
+                    "pytest",
+                    "-q",
+                    "-p",
+                    "no:cacheprovider",
+                    "-v",
+                    node_id,
+                ],
+                cwd=worktree,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=COMMIT_TIMEOUT,
+            )
+        except (OSError, subprocess.SubprocessError):
+            failing.append(node_id)
+            continue
+        passed, failed = parse_test_ids(f"{result.stdout}\n{result.stderr}")
+        if node_id in failed:
+            failing.append(node_id)
+        elif result.returncode == 0 and (node_id in passed or not failed):
+            passing.append(node_id)
+        else:
+            failing.append(node_id)
+    return TestRun(tuple(passing), tuple(failing))
+
+
+def _changes(project: Project, base: str, target: str) -> list[tuple[str, str]]:
+    code, output = _git(project, "diff", "--name-status", f"{base}..{target}")
+    if code != 0:
+        raise VerifyError(f"verify cannot diff {base}..{target}: {output}")
+    changes: list[tuple[str, str]] = []
+    for line in output.splitlines():
+        parts = line.split("\t")
+        if len(parts) >= 2:
+            changes.append((parts[-1], parts[0]))
+    return changes
+
+
+def _test_files(changes: Iterable[tuple[str, str]]) -> set[str]:
+    return {path for path, _status in changes if path.startswith("tests/")}
+
+
+def _deleted_tests(project: Project, changes: Iterable[tuple[str, str]], tests: Iterable[str]):
+    for path, status in changes:
+        if status == "D":
+            return f"verify: {path} was deleted between the test commit and HEAD"
+    for node_id in tests:
+        path = node_id.split("::", 1)[0]
+        for changed, status in changes:
+            if changed == path and status == "D":
+                return f"verify: {node_id} was deleted between the test commit and HEAD"
+    return None
+
+
+def _coverage_floor(text: str | None) -> int | None:
+    if text is None:
+        return None
+    value = COVERAGE_FLOOR_RE.search(text)
+    return int(value.group(1)) if value else None
+
+
+def _lint_rules(text: str | None) -> set[str]:
+    """The selected lint rules of one `pyproject.toml`, or none when it is unreadable."""
+
+    if text is None:
+        return set()
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
+        return set()
+    return set(data.get("tool", {}).get("ruff", {}).get("lint", {}).get("select", []))
+
+
+def _at(project: Project, commit: str, path: str) -> str | None:
+    """The text of one file at one commit, or None when it does not exist there."""
+
+    code, output = _git(project, "show", f"{commit}:{path}")
+    return output if code == 0 else None
+
+
+def _anti_weakening(project: Project, red: str, head: str) -> list[str]:
+    """The problems of deleting, weakening, or lowering checks since the red commit."""
+
+    changes = _changes(project, red, head)
+    problems: list[str] = []
+
+    deleted = _deleted_tests(project, changes, ())
+    if deleted is not None:
+        problems.append(deleted)
+
+    with _Worktree(project, red) as red_tree:
+        red_tests = {test.id for test in build_trace(Project(red_tree)).tests}
+    head_tests = {test.id for test in build_trace(project).tests}
+    for node_id in sorted(red_tests - head_tests):
+        if not any(problem.endswith(node_id) for problem in problems):
+            problems.append(f"verify: {node_id} was deleted between the test commit and HEAD")
+
+    red_rules = _lint_rules(_at(project, red, PYPROJECT))
+    current_rules = _lint_rules(_at(project, head, PYPROJECT))
+    lowered_rules = red_rules - current_rules
+    if lowered_rules:
+        problems.append(
+            f"verify: lint rule(s) removed since the test commit: {sorted(lowered_rules)}"
+        )
+
+    red_floor = _coverage_floor(_at(project, red, MAKEFILE))
+    current_floor = _coverage_floor(_at(project, head, MAKEFILE))
+    if red_floor is not None and current_floor is not None and current_floor < red_floor:
+        problems.append(f"verify: coverage floor lowered from {red_floor} to {current_floor}")
+    return problems
+
+
+class _Worktree:
+    """A temporary detached checkout of one commit, removed on exit."""
+
+    def __init__(self, project: Project, commit: str) -> None:
+        self.project = project
+        self.commit = commit
+        self.directory: tempfile.TemporaryDirectory[str] | None = None
+        self.path: Path | None = None
+
+    def __enter__(self) -> Path:
+        self.directory = tempfile.TemporaryDirectory(prefix="loom-verify-")
+        path = Path(self.directory.name) / "worktree"
+        code, output = _git(self.project, "worktree", "add", "--detach", str(path), self.commit)
+        if code != 0:
+            self.directory.cleanup()
+            raise VerifyError(f"verify cannot check out {self.commit}: {output}")
+        self.path = path
+        return path
+
+    def __exit__(self, *_exc: object) -> None:
+        if self.path is not None:
+            _git(self.project, "worktree", "remove", "--force", str(self.path))
+        if self.directory is not None:
+            self.directory.cleanup()
+
+
+def _proving_tests(project: Project) -> dict[str, set[str]]:
+    """The proving node ids for every requirement some test carries a marker for."""
+
+    tests_for: dict[str, set[str]] = {}
+    trace = build_trace(project)
+    for test in trace.tests:
+        for marker in test.requirements:
+            tests_for.setdefault(marker, set()).add(test.id)
+    return tests_for
+
+
+def verify_slice(project: Project, slice_id: str, *, test_commit: str | None = None) -> Result:
+    """Prove red-before-green per criterion and that checks were not weakened."""
+
+    try:
+        red = _test_commit(project, slice_id, test_commit)
+        head = _head(project)
+    except VerifyError as error:
+        return Result(slice_id, (), (str(error),))
+
+    problems: list[str] = list(_anti_weakening(project, red, head))
+    criteria = _criteria(project, slice_id)
+    tests_for = _proving_tests(project)
+    node_ids = _all_node_ids(tests_for)
+
+    try:
+        with _Worktree(project, red) as red_tree:
+            red_run = _pytest(red_tree, node_ids)
+        with _Worktree(project, head) as head_tree:
+            green_run = _pytest(head_tree, node_ids)
+    except VerifyError as error:
+        return Result(slice_id, (), (str(error),))
+
+    verdicts: list[Verdict] = []
+    for text, requirement in criteria:
+        node_ids = sorted(tests_for.get(requirement, set())) if requirement else []
+        if not node_ids:
+            verdicts.append(Verdict(slice_id, text, requirement, None, False, False))
+            problems.append(f"verify {slice_id}: no proving test for '{text}'")
+            continue
+        node_id = node_ids[0]
+        red_ok = node_id not in red_run.passing
+        green_ok = node_id in green_run.passing
+        verdicts.append(Verdict(slice_id, text, requirement, node_id, red_ok, green_ok))
+        if not (red_ok and green_ok):
+            if red_ok and not green_ok:
+                problems.append(
+                    f"verify {slice_id}: {node_id} passes at the test commit but fails at "
+                    f"HEAD: '{text}'"
+                )
+            elif not red_ok:
+                problems.append(
+                    f"verify {slice_id}: {node_id} did not fail at the test commit "
+                    f"(it was not red-first): '{text}'"
+                )
+    return Result(slice_id, tuple(verdicts), tuple(problems))
+
+
+def _all_node_ids(tests_for: dict[str, set[str]]) -> tuple[str, ...]:
+    return tuple(sorted({node for nodes in tests_for.values() for node in nodes}))
