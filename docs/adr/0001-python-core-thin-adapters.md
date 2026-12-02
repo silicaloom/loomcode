@@ -1,5 +1,7 @@
 # 0001: Python 3 standard-library core with thin adapters
 
+Status: Accepted
+
 ## Context
 
 Workflow rules and document/traceability checks must run on developer

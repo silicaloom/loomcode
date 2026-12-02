@@ -1,5 +1,7 @@
 # 0004: Deterministic verification and vendored document checks
 
+Status: Accepted
+
 ## Context
 
 Projects adopting `loom` must run document and traceability checks in CI even

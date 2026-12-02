@@ -3,8 +3,8 @@
 `loom` is a harness-agnostic workflow plugin for coding agents that keeps the
 human in charge of *what* gets built and makes automated tests the proof that
 it was built. The human approves the requirements, the design, and the
-delivery; agents draft the documents, write failing tests before code, and
-implement each slice with an independent read-only review before merge. v1
+release report; agents draft the documents, write failing tests before code,
+and implement each slice with an independent read-only review before merge. v1
 ships the pi integration and reports what every step cost in tokens (input,
 output, cache read, and cache write kept apart).
 
@@ -80,7 +80,7 @@ not approved. Free text after the command is appended to the prompt:
 /loom:slice                confirm one slice and mark it In progress
 /loom:build                red-before-green TDD and one independent review
 /loom:fix                  triage issues into prioritized fix slices
-/loom:release              changelog, archive, tag, and delivery report
+/loom:release              changelog, archive, tag, and release report
 ```
 
 The same rendering is available without the adapter, which keeps the stage

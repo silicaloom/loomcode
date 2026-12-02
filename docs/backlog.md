@@ -341,6 +341,24 @@ Notes:
   the module exports, and the new Node core assertion relies on `runCore`
   trimming stdout.
 
+## S14: Unambiguous approval notice
+
+Status: Todo
+
+Fixes: approval notice (reported interactively; no issue tracker entry)
+
+Acceptance criteria:
+- The approval hook preserves the human's original message and appends a
+  `[Loom]`-marked machine notice naming the artifacts it approved, instead
+  of replacing the message with `Approved: ...` text that reads as a human
+  instruction. (R2)
+- When nothing is waiting, the appended notice says so under the same
+  `[Loom]` marker, and the human's message is unchanged. (R2)
+- The pi adapter surfaces the transformed message unchanged, the human-only
+  `report` channel is unaffected, and recorded pi fixtures plus unit and
+  runtime tests assert the new shape. (R2, R13)
+- The set of documents the standalone approval transitions is unchanged. (R2)
+
 ## S08: Branch protection and completion guard
 
 Status: Todo
@@ -375,7 +393,7 @@ Acceptance criteria:
 - Verification runs purely deterministically before any model-based review,
   avoiding model cost on mechanical checks. (R14)
 
-## S10: One independent read-only review and automated delivery per slice
+## S10: One independent read-only review and automated slice delivery
 
 Status: Todo
 
@@ -396,9 +414,9 @@ Acceptance criteria:
 - The pi adapter executes the reviewer in a fresh read-only context, records
   its token usage against the slice step, and never blocks native subagent
   or child-session tool calls. (R16)
-- Delivery refuses to open a pull request while the review file is missing
-  or while blocking findings remain unaddressed; the PR description accounts
-  for every blocking finding. (R8)
+- Slice delivery refuses to open a pull request while the review file is
+  missing or while blocking findings remain unaddressed; the PR description
+  accounts for every blocking finding. (R8)
 - Independent review token usage is included in the slice's step totals and
   `loom usage` output. (R12)
 - `python3 scripts/loom.py deliver Snn` refuses unless the cached review for
@@ -408,16 +426,16 @@ Acceptance criteria:
   waits for required CI checks, squash-merges into `main`, deletes the slice
   branch, and fast-forwards local `main`. (R20)
 - A failed required check, merge conflict, or unapproved review leaves the
-  pull request unmerged and reports the failure; delivery never force-pushes
-  or bypasses required checks. (R9, R20)
+  pull request unmerged and reports the failure; slice delivery never
+  force-pushes or bypasses required checks. (R9, R20)
 - No separate human review of each slice is required; the cached independent
   review is the per-slice review gate, while requirements, design/backlog,
-  and delivery keep their human-only gates. (R2, R20)
-- Delivery is proved end to end with a fake `gh`/`git` runner that records
-  every command and exercises success, failed checks, conflicts, and an
+  and release acceptance keep their human-only gates. (R2, R20)
+- Slice delivery is proved end to end with a fake `gh`/`git` runner that
+  records every command and exercises success, failed checks, conflicts, and an
   unapproved review offline. (R15, R20)
 
-## S11: Defect triage and accepted release delivery
+## S11: Defect triage and accepted release cut
 
 Status: Todo
 
@@ -429,16 +447,74 @@ Acceptance criteria:
 - Issue requests outside approved requirements are directed to `spec` and
   not added to the backlog. (R7)
 - `python3 scripts/loom.py archive vX.Y.Z` refuses while any slice is not
-  `Done`, and moves completed slices to `docs/backlog/vX.Y.Z.md` while
-  preserving `docs/backlog.md`'s header and status and each slice's
-  `Notes:` subsection. (R18)
-- `release` updates `CHANGELOG.md`, tags and releases (advancing to the next
-  patch version on failed deploy rather than moving tags), and generates
-  `docs/delivery/vX.Y.Z.md` mapping every requirement to its result, proving
-  tests, known limits, and release token totals. (R11)
-- No agent can approve the delivery report; the human's approval closes the
-  release and transitions `loom status` to between-releases pointing to
-  `/loom:spec`. (R2)
+  `Done`, copies every `Done` slice section verbatim (status, criteria,
+  `Notes:`) into `docs/backlog/vX.Y.Z.md`, and leaves `docs/backlog.md` with
+  its header, `Status: Draft`, and no slices for the next version. (R11, R18)
+- `python3 scripts/loom.py trace` counts slices from `docs/backlog.md` plus
+  every `docs/backlog/*.md`, so a requirement served only by an archived
+  slice still passes offline with no model calls. (R4, R15)
+- `stages/release.md` describes the release cut — confirm every slice
+  `Done`, archive, tag, release report, acceptance gate — and no longer
+  promises a between-releases state pointing only to `spec`. (R11)
+- `docs/architecture.md` and `docs/design/backlog.md` describe `archive`, the
+  empty `Draft` backlog, and archive-aware `trace`. (R11, R18)
+- `release` updates `CHANGELOG.md`, creates an annotated `vX.Y.Z` tag on the
+  release commit, advances to the next patch version on failed deploy rather
+  than moving an existing tag, and generates `docs/releases/vX.Y.Z.md`
+  mapping every requirement to its result, proving tests, known limits,
+  release token totals, and the version in which it was released. (R11)
+- Accepting the release report closes the release without rewriting or
+  reopening requirements or architecture, which stay `Approved`; the new
+  backlog stays `Draft`, so `loom status` reports `design` and `loom next`
+  reports no slices planned. (R2, R11)
 - An end-to-end test takes a fresh project from `spec` to an accepted
-  `v0.1.0` delivery with every gate approved by the human, every requirement
-  proved by a passing test, and per-step token usage reported. (R13)
+  `v0.1.0` release with every gate approved by the human, every requirement
+  proved by a passing test, per-step token usage reported, the released
+  slices archived under `docs/backlog/v0.1.0.md`, and a new `Draft` backlog
+  left for the next version. (R13)
+
+## S12: Five-stage workflow
+
+Status: Todo
+
+Acceptance criteria:
+- `loom/stages.py` exposes exactly `spec`, `design`, `build`, `fix`, and
+  `release`; `stages/slice.md` no longer exists and its selection and
+  confirmation steps are the first section of `stages/build.md`. (R1)
+- `/loom:build` begins by running `loom next`, confirming every criterion is
+  testable and carries its `(R<n>)` marker, listing the proving tests and
+  files to change, and marking the slice `In progress` before red tests in
+  the same session, with no second stage command. (R1, R18)
+- The pi adapter registers exactly the five stage commands and no
+  `/loom:slice`, and each command still refuses while the agent is busy. (R1, R13)
+- `spec` reopens `docs/requirements.md` to `Draft` at the start of a new
+  requirement round; `design` reopens architecture and/or backlog to `Draft`
+  only when they change; neither approves, and a document that does not
+  change stays `Approved`. (R2)
+- `loom status` reports only `spec`, `design`, or `build`; no workflow state
+  is named `slice`. (R1)
+- Stage prompts stay within their line budgets, reference only existing
+  package files, and are not auto-discovered as ambient skills. (R13)
+- `docs/architecture.md`, `docs/design/stages.md`, `README.md`, and the
+  stage-count tests describe the five stages and the folded build selection. (R1)
+- `stages/spec.md` and `stages/design.md` carry the reopen-at-stage-start
+  wording and never tell an agent to approve a document. (R2)
+
+## S13: Reopen-first protection for approved documents
+
+Status: Todo
+
+Acceptance criteria:
+- An agent `edit` or `write` targeting a gated document that is currently
+  `Approved` is blocked when its result would still be `Approved`, naming the
+  document and telling the agent to reopen it to `Draft` first. (R2)
+- An `edit` or `write` that changes a gated document and leaves it `Draft`
+  is allowed, and editing a document that is already `Draft` is unchanged. (R2)
+- The standalone interactive human approval remains the only path from
+  `Draft` to `Approved`. (R2)
+- Core writes that maintain an approved backlog's slice statuses
+  (`loom set-status`) and archive completed slices (`loom archive`) are not
+  agent edits and keep working. (R2, R18)
+- Tests cover the blocked body edit, the allowed `Draft` transition, and
+  the unchanged approval path. (R2)
+- `docs/architecture.md` records the reopen-first write-protection branch. (R2)

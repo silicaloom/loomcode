@@ -1,5 +1,7 @@
 # 0002: One versioned JSON protocol between harnesses and core
 
+Status: Accepted
+
 ## Context
 
 Each coding-agent harness exposes a different hook API (typed events in pi,
