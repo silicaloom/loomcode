@@ -12,10 +12,10 @@
   },
   "decision": {
     "decision": "transform",
-    "text": "Approved: docs/requirements.md, docs/architecture.md, docs/backlog.md"
+    "text": "Approve!\n\n[Loom] Approved: docs/requirements.md, docs/architecture.md, docs/backlog.md"
   },
   "expected": {
     "action": "transform",
-    "text": "Approved: docs/requirements.md, docs/architecture.md, docs/backlog.md"
+    "text": "Approve!\n\n[Loom] Approved: docs/requirements.md, docs/architecture.md, docs/backlog.md"
   }
 }

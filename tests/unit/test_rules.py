@@ -66,20 +66,25 @@ def test_a_standalone_interactive_approval_transforms_and_approves(text: str) ->
     """Test a standalone interactive approval transforms and approves (R2)."""
     view = FakeView(approved=["docs/requirements.md", "docs/backlog.md"])
     decision = decide(prompt(text), view)
+    notice = "[Loom] Approved: docs/requirements.md, docs/backlog.md"
     assert decision.decision == "transform"
-    assert decision.text == "Approved: docs/requirements.md, docs/backlog.md"
+    assert decision.text == f"{text}\n\n{notice}"
+    assert decision.text.startswith(text)
     assert view.approve_calls == 1
     assert json.loads(encode(decision)) == {
         "decision": "transform",
-        "text": "Approved: docs/requirements.md, docs/backlog.md",
+        "text": f"{text}\n\n{notice}",
     }
 
 
 def test_an_approval_with_nothing_waiting_still_transforms() -> None:
+    """Test an approval with nothing waiting appends a marked notice (R2)."""
     view = FakeView(approved=[])
     decision = decide(prompt("approve"), view)
+    notice = "[Loom] No gated documents were waiting for approval."
     assert decision.decision == "transform"
-    assert decision.text == "No gated documents were waiting for approval."
+    assert decision.text == f"approve\n\n{notice}"
+    assert decision.text.startswith("approve")
     assert view.approve_calls == 1
 
 

@@ -204,7 +204,10 @@ test("an interactive approval hook approves draft documents through the real cor
 
     assert.deepEqual(result, {
       action: "transform",
-      text: "Approved: docs/requirements.md, docs/architecture.md, docs/backlog.md",
+      text: (
+        "approve\n\n[Loom] Approved: docs/requirements.md, " +
+        "docs/architecture.md, docs/backlog.md"
+      ),
     });
     assert.equal(notifications.length, 0);
     for (const path of ["docs/requirements.md", "docs/architecture.md", "docs/backlog.md"]) {

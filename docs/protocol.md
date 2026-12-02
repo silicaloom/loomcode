@@ -45,7 +45,7 @@ exit codes translate the decision themselves.
 |---|---|---|
 | `allow` | optional `report` | Allow the event |
 | `block` | `reason`, optional `report` | Stop the tool call or turn end, showing `reason` to the agent |
-| `transform` | `text`, optional `report` | Replace the human's prompt with `text` before the agent sees it |
+| `transform` | `text`, optional `report` | Replace the human's prompt with `text` before the agent sees it; approval transforms preserve the original message and append a `[Loom]` notice |
 | `inject` | `text`, optional `report` | Inject `text` into agent context |
 
 `report` is human-only output (e.g., usage tables or approval confirmations)
@@ -59,7 +59,7 @@ immediately returns `allow`.
 
 | Event | Rule | Decision |
 |---|---|---|
-| `human_prompt` (`source: "interactive"`) with standalone `approve` / `approved` (case-insensitive, optional surrounding whitespace or trailing punctuation) | Transition every pending `Draft` gated doc to `Approved` | `transform` listing approved docs (or noting none were waiting) |
+| `human_prompt` (`source: "interactive"`) with standalone `approve` / `approved` (case-insensitive, optional surrounding whitespace or trailing punctuation) | Transition every pending `Draft` gated doc to `Approved` | `transform` preserving the message and appending a `[Loom]` notice that lists approved docs (or says none were waiting) |
 | `human_prompt` (non-standalone or non-`interactive` source) | No change | `allow` |
 | `tool_call` `edit`/`write` that would leave a gated doc `Approved` when it is not currently `Approved` | Only the human approves | `block` |
 | `tool_call` `bash` whose command contains the approved status text | Only the human approves | `block` |

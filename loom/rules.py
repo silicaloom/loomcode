@@ -17,13 +17,26 @@ def _is_standalone_approval(text: str | None) -> bool:
     return bool(text) and APPROVAL_RE.match(text) is not None
 
 
+def _approval_notice(text: str, notice: str) -> str:
+    """Keep the human's message and append the [Loom] machine notice."""
+
+    return f"{text}\n\n[Loom] {notice}"
+
+
 def _human_prompt(event: Event, view: Any) -> Decision:
     if event.source != "interactive" or not _is_standalone_approval(event.text):
         return Decision("allow")
     approved = list(view.approve())
+    text = event.text or ""
     if not approved:
-        return Decision("transform", text="No gated documents were waiting for approval.")
-    return Decision("transform", text=f"Approved: {', '.join(approved)}")
+        return Decision(
+            "transform",
+            text=_approval_notice(text, "No gated documents were waiting for approval."),
+        )
+    return Decision(
+        "transform",
+        text=_approval_notice(text, f"Approved: {', '.join(approved)}"),
+    )
 
 
 def _write_protection(event: Event, view: Any) -> Decision:
