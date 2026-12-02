@@ -17,10 +17,14 @@ class FakeView:
         approved: list[str] | None = None,
         statuses: dict[str, str | None] | None = None,
         attempts: dict[str, tuple[str, str | None]] | None = None,
+        branch: str | None = "main",
+        branches: dict[str, str | None] | None = None,
     ) -> None:
         self.approved = approved or []
         self.statuses = statuses or {}
         self.attempts = attempts or {}
+        self.branch = branch
+        self.branches = branches or {}
         self.approve_calls = 0
 
     def approve(self) -> list[str]:
@@ -33,6 +37,9 @@ class FakeView:
     def attempted_status(self, tool: str, tool_input: dict) -> tuple[str, str | None] | None:
         del tool
         return self.attempts.get(tool_input.get("path"))
+
+    def branch_at(self, path: str | None) -> str | None:
+        return self.branches.get(path or ".", self.branch)
 
 
 def prompt(text: str | None, source: str | None = "interactive") -> Event:
@@ -189,3 +196,106 @@ def test_bash_that_does_not_write_the_approved_status_is_allowed() -> None:
 
 def test_bash_without_a_command_is_allowed() -> None:
     assert decide(tool_call("bash"), FakeView()).decision == "allow"
+
+
+def test_a_commit_on_main_is_blocked() -> None:
+    """Test a direct commit on main is blocked (R9)."""
+    decision = decide(tool_call("bash", command="git commit -m 'S08'"), FakeView(branch="main"))
+    assert decision.decision == "block"
+    assert "main" in (decision.reason or "")
+    assert "feature branch" in (decision.reason or "")
+
+
+def test_a_commit_on_a_feature_branch_is_allowed() -> None:
+    """Test a commit on a feature branch is allowed (R9)."""
+    view = FakeView(branch="slice/S08")
+    assert decide(tool_call("bash", command="git commit -m 'S08'"), view).decision == "allow"
+
+
+def test_a_push_to_main_is_blocked_from_a_feature_branch() -> None:
+    """Test a push to main is blocked from a feature branch (R9)."""
+    decision = decide(tool_call("bash", command="git push origin main"), FakeView(branch="feature"))
+    assert decision.decision == "block"
+    assert "main" in (decision.reason or "")
+    assert "pull request" in (decision.reason or "")
+
+
+def test_a_plain_push_on_main_is_blocked_and_on_a_feature_branch_is_allowed() -> None:
+    """Test a plain push is governed by the current branch (R9)."""
+    blocked = decide(tool_call("bash", command="git push"), FakeView(branch="main"))
+    assert blocked.decision == "block"
+    allowed = decide(tool_call("bash", command="git push"), FakeView(branch="feature"))
+    assert allowed.decision == "allow"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git push --force origin feature",
+        "git push -f origin feature",
+        "git push --force-with-lease origin feature",
+        "git push origin +feature",
+    ],
+)
+def test_any_force_push_is_blocked(command: str) -> None:
+    """Test any force push is blocked (R9)."""
+    decision = decide(tool_call("bash", command=command), FakeView(branch="feature"))
+    assert decision.decision == "block"
+    assert "force" in (decision.reason or "")
+
+
+def test_a_push_explicitly_targeting_main_refs_is_blocked() -> None:
+    """Test a push explicitly targeting main refs is blocked (R9)."""
+    decision = decide(
+        tool_call("bash", command="git push origin HEAD:refs/heads/main"),
+        FakeView(branch="feature"),
+    )
+    assert decision.decision == "block"
+
+
+def test_branch_detection_accounts_for_switch_create_earlier_in_the_command() -> None:
+    """Test branch detection accounts for switch -c earlier in the command (R9)."""
+    view = FakeView(branch="main")
+    command = "git switch -c slice/S08 && git commit -m 'S08' && git push origin HEAD"
+    assert decide(tool_call("bash", command=command), view).decision == "allow"
+
+
+def test_branch_detection_accounts_for_checkout_create_earlier_in_the_command() -> None:
+    """Test branch detection accounts for checkout -b earlier in the command (R9)."""
+    view = FakeView(branch="main")
+    command = "git checkout -b feature && git push origin feature"
+    assert decide(tool_call("bash", command=command), view).decision == "allow"
+
+
+def test_branch_detection_accounts_for_checkout_of_main_earlier_in_the_command() -> None:
+    """Test branch detection accounts for checking out main earlier in the command (R9)."""
+    view = FakeView(branch="feature")
+    command = "git checkout main && git commit -m 'S08'"
+    assert decide(tool_call("bash", command=command), view).decision == "block"
+
+
+def test_branch_detection_accounts_for_cd_earlier_in_the_command() -> None:
+    """Test branch detection accounts for cd earlier in the command (R9)."""
+    main_view = FakeView(branch="feature", branches={"sub": "main"})
+    blocked = decide(tool_call("bash", command="cd sub && git commit -m 'x'"), main_view)
+    assert blocked.decision == "block"
+
+    feature_view = FakeView(branch="main", branches={"sub": "feature"})
+    allowed = decide(tool_call("bash", command="cd sub && git commit -m 'x'"), feature_view)
+    assert allowed.decision == "allow"
+
+
+def test_branch_detection_accounts_for_git_dash_c_earlier_in_the_command() -> None:
+    """Test branch detection accounts for git -C earlier in the command (R9)."""
+    main_view = FakeView(branch="feature", branches={"sub": "main"})
+    blocked = decide(tool_call("bash", command="git -C sub commit -m 'x'"), main_view)
+    assert blocked.decision == "block"
+
+    feature_view = FakeView(branch="main", branches={"sub": "feature"})
+    allowed = decide(tool_call("bash", command="git -C sub commit -m 'x'"), feature_view)
+    assert allowed.decision == "allow"
+
+
+def test_a_git_mention_inside_another_command_is_not_a_git_command() -> None:
+    view = FakeView(branch="main")
+    assert decide(tool_call("bash", command="echo 'git commit -m x'"), view).decision == "allow"

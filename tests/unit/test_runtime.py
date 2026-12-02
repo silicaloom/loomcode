@@ -462,7 +462,9 @@ def test_hook_records_each_turn_end_against_the_active_slice(
         "usage": FULL_USAGE,
     }
     assert run_hook(monkeypatch, json.dumps(event)) == 0
-    assert json.loads(capsys.readouterr().out) == {"decision": "allow"}
+    body = json.loads(capsys.readouterr().out)
+    assert body["decision"] == "inject"
+    assert "[Loom] stage: build" in body["text"]
     assert usage_ledger(tmp_path) == [
         {
             "step": "S02",
@@ -499,7 +501,9 @@ def test_hook_final_turn_end_reports_the_step_table_to_the_human(
         )
         == 0
     )
-    assert json.loads(capsys.readouterr().out) == {"decision": "allow"}
+    body = json.loads(capsys.readouterr().out)
+    assert body["decision"] == "inject"
+    assert "[Loom] stage: build" in body["text"]
 
     assert (
         run_hook(
@@ -537,7 +541,9 @@ def test_hook_records_an_unreported_turn_without_inventing_zero(
 
     event = {"protocol": 1, "kind": "turn_end", "cwd": str(tmp_path), "final": False}
     assert run_hook(monkeypatch, json.dumps(event)) == 0
-    assert json.loads(capsys.readouterr().out) == {"decision": "allow"}
+    body = json.loads(capsys.readouterr().out)
+    assert body["decision"] == "inject"
+    assert "[Loom] stage: build" in body["text"]
     assert usage_ledger(tmp_path) == [{"step": "S02", "role": "builder"}]
 
 
@@ -661,3 +667,147 @@ def test_usage_record_rejects_unusable_arguments(tmp_path: Path, monkeypatch, ca
 
     assert main(["usage-record"]) == 2
     assert "usage-record requires usage fields" in capsys.readouterr().err
+
+
+def turn_end_event(root: Path, *, final: bool = False) -> str:
+    return json.dumps({"protocol": 1, "kind": "turn_end", "cwd": str(root), "final": final})
+
+
+def test_hook_blocks_a_dirty_turn_end_with_the_tail_of_the_check_failure(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Test a dirty turn end is blocked with the check failure tail (R9)."""
+    make_project(tmp_path)
+    write_backlog(tmp_path, "## S01: One\n\nStatus: Done\n\n## S02: Two\n\nStatus: In progress\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("loom.runtime._working_tree_changed", lambda project: True)
+    monkeypatch.setattr(
+        "loom.runtime._make_check",
+        lambda project: (2, "first line\nmake: *** [check] Error 2"),
+    )
+
+    assert run_hook(monkeypatch, turn_end_event(tmp_path)) == 0
+    body = json.loads(capsys.readouterr().out)
+    assert body["decision"] == "block"
+    assert "make check" in body["reason"]
+    assert "make: *** [check] Error 2" in body["reason"]
+
+
+def test_hook_skips_make_check_when_the_working_tree_is_unchanged(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Test an unchanged working tree skips running make check (R6)."""
+    make_project(tmp_path)
+    write_backlog(tmp_path, "## S02: Two\n\nStatus: In progress\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("loom.runtime._working_tree_changed", lambda project: False)
+    calls: list[object] = []
+
+    def make_check(project: object) -> tuple[int, str]:
+        calls.append(project)
+        return (1, "must not run")
+
+    monkeypatch.setattr("loom.runtime._make_check", make_check)
+
+    assert run_hook(monkeypatch, turn_end_event(tmp_path)) == 0
+    body = json.loads(capsys.readouterr().out)
+    assert body["decision"] == "inject"
+    assert "[Loom] stage: build" in body["text"]
+    assert calls == []
+
+
+def test_hook_skips_make_check_when_no_slice_is_in_progress(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    make_project(tmp_path)
+    write_backlog(tmp_path, "## S02: Two\n\nStatus: Todo\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("loom.runtime._working_tree_changed", lambda project: True)
+    monkeypatch.setattr("loom.runtime._make_check", lambda project: (1, "must not run"))
+
+    assert run_hook(monkeypatch, turn_end_event(tmp_path)) == 0
+    body = json.loads(capsys.readouterr().out)
+    assert body["decision"] == "inject"
+    assert "[Loom] stage: build" in body["text"]
+    assert "next: S02: Two" in body["text"]
+
+
+def test_hook_injects_the_loom_stage_block_on_each_turn(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Test the loom stage status block is injected on each turn (R13)."""
+    make_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("loom.runtime._working_tree_changed", lambda project: False)
+
+    assert run_hook(monkeypatch, turn_end_event(tmp_path)) == 0
+    body = json.loads(capsys.readouterr().out)
+    assert body["decision"] == "inject"
+    assert body["text"] == (
+        "[Loom] stage: build | docs/requirements.md: Approved | "
+        "docs/architecture.md: Approved | docs/backlog.md: Approved | next: none planned"
+    )
+
+
+def test_hook_hands_off_to_the_human_after_three_consecutive_check_failures(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Test three consecutive check failures hand control to the human (R9)."""
+    make_project(tmp_path)
+    write_backlog(tmp_path, "## S02: Two\n\nStatus: In progress\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("loom.runtime._working_tree_changed", lambda project: True)
+    monkeypatch.setattr("loom.runtime._make_check", lambda project: (1, "still failing"))
+
+    assert run_hook(monkeypatch, turn_end_event(tmp_path)) == 0
+    first = json.loads(capsys.readouterr().out)
+    assert first["decision"] == "block"
+
+    assert run_hook(monkeypatch, turn_end_event(tmp_path)) == 0
+    second = json.loads(capsys.readouterr().out)
+    assert second["decision"] == "block"
+
+    assert run_hook(monkeypatch, turn_end_event(tmp_path)) == 0
+    third = json.loads(capsys.readouterr().out)
+    assert third["decision"] == "inject"
+    assert "[Loom] stage: build" in third["text"]
+    assert "take over" in third["text"]
+    assert "human" in third["text"]
+
+
+def test_hook_resets_the_failure_counter_after_a_passing_check(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    make_project(tmp_path)
+    write_backlog(tmp_path, "## S02: Two\n\nStatus: In progress\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("loom.runtime._working_tree_changed", lambda project: True)
+    results = iter([(1, "first failure"), (0, "ok"), (1, "later failure")])
+    monkeypatch.setattr("loom.runtime._make_check", lambda project: next(results))
+
+    decisions: list[str] = []
+    for _ in range(3):
+        assert run_hook(monkeypatch, turn_end_event(tmp_path)) == 0
+        decisions.append(json.loads(capsys.readouterr().out)["decision"])
+    assert decisions == ["block", "inject", "block"]
+
+
+def test_hook_blocks_a_bash_commit_on_main_through_the_project_view(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Test the runtime supplies the branch for main protection (R9)."""
+    make_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("loom.runtime._branch_at", lambda project, path: "main")
+    event = {
+        "protocol": 1,
+        "kind": "tool_call",
+        "cwd": str(tmp_path),
+        "tool": "bash",
+        "input": {"command": "git commit -m 'S08'"},
+    }
+
+    assert run_hook(monkeypatch, json.dumps(event)) == 0
+    body = json.loads(capsys.readouterr().out)
+    assert body["decision"] == "block"
+    assert "main" in body["reason"]

@@ -397,7 +397,7 @@ Notes:
 
 ## S08: Branch protection and completion guard
 
-Status: Todo
+Status: In progress
 
 Acceptance criteria:
 - Direct commits to `main`, pushes to `main`, and any force push are blocked,

@@ -383,7 +383,9 @@ def test_hook_records_turn_end_usage_and_reports_the_final_step(
     }
     result = core("hook", cwd=tmp_path, stdin=json.dumps(first))
     assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout) == {"decision": "allow"}
+    first_body = json.loads(result.stdout)
+    assert first_body["decision"] == "inject"
+    assert "[Loom] stage: build" in first_body["text"]
     ledger = tmp_path / ".git" / "loom" / "usage.jsonl"
     assert ledger.is_file()
     assert json.loads(ledger.read_text(encoding="utf-8").splitlines()[0]) == {
@@ -495,3 +497,120 @@ def test_stage_rejects_an_unknown_name(tmp_path: Path) -> None:
 
     assert result.returncode == 2
     assert "unknown stage 'nope'" in result.stderr
+
+
+def git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", "-C", str(root), *args], capture_output=True, text=True, check=False
+    )
+
+
+def hook_event(root: Path, event: dict) -> dict:
+    result = core("hook", cwd=root, stdin=json.dumps({**event, "cwd": str(root)}))
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def test_hook_protects_main_and_allows_feature_branch_commits_and_pushes(
+    tmp_path: Path,
+) -> None:
+    """Test branch protection blocks main and allows feature branches (R9)."""
+    make_project(tmp_path)
+    assert git(tmp_path, "init", "-q", "-b", "main").returncode == 0
+
+    commit = {
+        "protocol": 1,
+        "kind": "tool_call",
+        "tool": "bash",
+        "input": {"command": "git commit -m 'S08'"},
+    }
+    main_commit = hook_event(tmp_path, commit)
+    assert main_commit["decision"] == "block"
+    assert "main" in main_commit["reason"]
+
+    push_main = hook_event(
+        tmp_path,
+        {
+            "protocol": 1,
+            "kind": "tool_call",
+            "tool": "bash",
+            "input": {"command": "git push origin main"},
+        },
+    )
+    assert push_main["decision"] == "block"
+
+    force_push = hook_event(
+        tmp_path,
+        {
+            "protocol": 1,
+            "kind": "tool_call",
+            "tool": "bash",
+            "input": {"command": "git push --force origin feature"},
+        },
+    )
+    assert force_push["decision"] == "block"
+    assert "force" in force_push["reason"]
+
+    assert git(tmp_path, "checkout", "-q", "-b", "feature").returncode == 0
+    feature_commit = hook_event(tmp_path, commit)
+    assert feature_commit == {"decision": "allow"}
+    feature_push = hook_event(
+        tmp_path,
+        {
+            "protocol": 1,
+            "kind": "tool_call",
+            "tool": "bash",
+            "input": {"command": "git push origin feature"},
+        },
+    )
+    assert feature_push == {"decision": "allow"}
+
+
+def test_hook_completion_guard_blocks_failures_then_hands_off_to_the_human(
+    tmp_path: Path,
+) -> None:
+    """Test the completion guard blocks dirty failures and hands off after three (R9)."""
+    make_project(tmp_path)
+    write_backlog(tmp_path, "## S02: Two\n\nStatus: In progress\n")
+    assert git(tmp_path, "init", "-q", "-b", "main").returncode == 0
+    (tmp_path / "Makefile").write_text(
+        "check:\n\t@echo 'make check failed'; exit 2\n", encoding="utf-8"
+    )
+
+    event = {"protocol": 1, "kind": "turn_end", "final": False}
+    first = hook_event(tmp_path, event)
+    assert first["decision"] == "block"
+    assert "make check failed" in first["reason"]
+
+    second = hook_event(tmp_path, event)
+    assert second["decision"] == "block"
+
+    third = hook_event(tmp_path, event)
+    assert third["decision"] == "inject"
+    assert "take over" in third["text"]
+    assert "[Loom] stage: build" in third["text"]
+
+
+def test_hook_skips_make_check_when_the_working_tree_is_clean(tmp_path: Path) -> None:
+    """Test a clean working tree skips the completion guard check (R6)."""
+    make_project(tmp_path)
+    write_backlog(tmp_path, "## S02: Two\n\nStatus: In progress\n")
+    assert git(tmp_path, "init", "-q", "-b", "main").returncode == 0
+    (tmp_path / "Makefile").write_text("check:\n\t@touch guard-ran\n", encoding="utf-8")
+    assert git(tmp_path, "add", ".").returncode == 0
+    committed = git(
+        tmp_path,
+        "-c",
+        "user.name=Loom",
+        "-c",
+        "user.email=loom@example.invalid",
+        "commit",
+        "-qm",
+        "baseline",
+    )
+    assert committed.returncode == 0, committed.stderr
+
+    body = hook_event(tmp_path, {"protocol": 1, "kind": "turn_end", "final": False})
+    assert body["decision"] == "inject"
+    assert "[Loom] stage: build" in body["text"]
+    assert not (tmp_path / "guard-ran").exists()

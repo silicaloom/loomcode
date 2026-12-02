@@ -40,6 +40,18 @@
       "cost": 0.0214
     }
   },
-  "decision": { "decision": "allow" },
-  "expected": null
+  "decision": {
+    "decision": "inject",
+    "text": "[Loom] stage: build | docs/requirements.md: Approved | docs/architecture.md: Approved | docs/backlog.md: Approved | next: none planned"
+  },
+  "expected": {
+    "entries": [
+      {
+        "type": "custom_message",
+        "customType": "loom-stage",
+        "content": "[Loom] stage: build | docs/requirements.md: Approved | docs/architecture.md: Approved | docs/backlog.md: Approved | next: none planned",
+        "display": false
+      }
+    ]
+  }
 }
