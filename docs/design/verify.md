@@ -52,10 +52,12 @@ Between the test commit and `HEAD`, `_anti_weakening` fails when:
   function present there is gone at `HEAD` (the trace of the checked-out test
   commit is compared with the trace at `HEAD`);
 - a proving test was **skipped** (`skip`/`skipif`/`xfail` added to its
-  decorators) or **loosened** (one of its `assert` expressions was removed)
-  between the test commit and `HEAD`, compared function by function with
-  `ast`. The comparison is by assertion set, not count, so a legitimate
-  rewrite that changes an assertion is not flagged as loosening;
+  decorators) or **loosened** to have no assertion left between the test
+  commit and `HEAD`, compared function by function with `ast`. A mechanical
+  check cannot judge whether a *rewritten* assertion is weaker, so it flags
+  only the unambiguous case (an assertion that existed at the red commit and
+  none now); swapping one assertion for another is the reviewer's call, not
+  this gate's;
 - the selected `ruff` lint rules shrank (the rule set at the test commit is
   compared with `HEAD`, not a fixed baseline, so a repository may start
   smaller but never get smaller during a slice);

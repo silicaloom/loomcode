@@ -261,7 +261,7 @@ def test_verify_rejects_a_skipped_proving_test(tmp_path: Path) -> None:
 
 
 def test_verify_rejects_a_loosened_proving_test(tmp_path: Path) -> None:
-    """Test verify fails if a proving test lost an assertion since the red commit (R6)."""
+    """Test verify fails if a proving test lost every assertion since the red commit (R6)."""
 
     write_project(tmp_path, red_backlog(), test_docstrings="Done (R1)")
     (tmp_path / "tests/test_one.py").write_text(
@@ -272,8 +272,7 @@ def test_verify_rejects_a_loosened_proving_test(tmp_path: Path) -> None:
     project = Project(tmp_path)
     red = commit(tmp_path, "red")
     (tmp_path / "tests/test_one.py").write_text(
-        'from v_one import value\n\n\ndef test_one() -> None:\n    """Done (R1)."""\n'
-        "    assert value() == 1\n",
+        'from v_one import value\n\n\ndef test_one() -> None:\n    """Done (R1)."""\n    value()\n',
         encoding="utf-8",
     )
     implement(tmp_path)

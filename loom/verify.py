@@ -303,12 +303,8 @@ def _loosened(project: Project, red: str, head: str, node_id: str) -> str | None
     head_decorators, head_body = after
     if not SKIP_RE.search(red_decorators) and SKIP_RE.search(head_decorators):
         return f"verify: {node_id} was skipped (skip or xfail added) since the test commit"
-    removed = _assertions(red_body) - _assertions(head_body)
-    if removed:
-        return (
-            f"verify: {node_id} was loosened since the test commit "
-            f"(the assertion '{sorted(removed)[0]}' was removed)"
-        )
+    if _assertions(red_body) and not _assertions(head_body):
+        return f"verify: {node_id} was loosened since the test commit (no assertion left)"
     return None
 
 
