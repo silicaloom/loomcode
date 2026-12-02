@@ -44,6 +44,7 @@ class TestRun:
     passing: tuple[str, ...] = ()
     failing: tuple[str, ...] = ()
     errors: tuple[str, ...] = ()
+    errored: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -73,6 +74,15 @@ class Result:
     @property
     def exit_code(self) -> int:
         return 0 if self.ok else 1
+
+
+ERROR_FILE_RE = re.compile(r"^ERROR ([^\s:]+)\b", re.MULTILINE)
+
+
+def parse_collection_errors(output: str) -> tuple[str, ...]:
+    """The test files pytest reported as collection errors, from its short summary."""
+
+    return tuple(sorted({match.strip() for match in ERROR_FILE_RE.findall(output)}))
 
 
 def parse_test_ids(output: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
@@ -213,9 +223,10 @@ def _pytest(
 ) -> TestRun:
     """Run pytest for every node id in one process and read each node's outcome.
 
-    A node that is neither reported PASSED nor FAILED (a collection error,
-    a missing module, an uncollected id) is recorded as *error*, so a caller
-    can never mistake "the test never ran" for "the test failed".
+    A node its own file could not import is recorded as *errored*: the test
+    exists but its module does not build yet, which is a legitimate red state
+    for a slice that adds a new module. A node that is neither reported at all
+    is recorded as *error*: pytest never collected it, so it proves nothing.
     """
 
     nodes = list(node_ids)
@@ -233,9 +244,19 @@ def _pytest(
         )
     except (OSError, subprocess.SubprocessError):
         return TestRun(errors=tuple(nodes))
-    passed, failed = parse_test_ids(f"{result.stdout}\n{result.stderr}")
-    errors = tuple(sorted(set(nodes) - set(passed) - set(failed)))
-    return TestRun(passing=passed, failing=failed, errors=errors)
+    combined = f"{result.stdout}\n{result.stderr}"
+    passed, failed = parse_test_ids(combined)
+    error_files = parse_collection_errors(combined)
+    errors = tuple(
+        sorted(
+            node
+            for node in set(nodes) - set(passed) - set(failed)
+            if node.split("::", 1)[0] not in error_files
+        )
+    )
+    broken = tuple(sorted(node for node in set(nodes) - set(passed) - set(failed) if node in nodes))
+    errored = tuple(sorted(node for node in broken if node.split("::", 1)[0] in error_files))
+    return TestRun(passing=passed, failing=failed, errors=errors, errored=errored)
 
 
 def _changes(project: Project, base: str, target: str) -> list[tuple[str, str]]:
@@ -491,13 +512,15 @@ def verify_slice(
 def _select_proving(candidates: set[str], red_run: TestRun, green_run: TestRun) -> list[str]:
     """The slice's own tests for a requirement that genuinely failed at the test commit.
 
-    Only a *reported failure* proves red-before-green. A test that passed, or
-    one that never collected (a `ModuleNotFoundError`, a collection error, an
-    uncollected id), proves nothing, so neither stands in for a criterion, and
-    when several tests failed every one of them must also pass at `HEAD`.
+    Only a reported failure, or a test whose own module failed to import (which
+    a slice adding a new module produces), proves red-before-green. A test that
+    passed, or one pytest never collected, proves nothing. When several tests
+    went red, every one of them must also pass at `HEAD`.
     """
 
-    red_first = sorted(node for node in candidates if node in red_run.failing)
+    red_first = sorted(
+        node for node in candidates if node in red_run.failing or node in red_run.errored
+    )
     return [node for node in red_first if node in green_run.passing]
 
 

@@ -165,8 +165,8 @@ def test_verify_fails_when_a_test_passes_at_the_red_commit(tmp_path: Path) -> No
     assert "passed at the test commit" in " ".join(result.problems)
 
 
-def test_verify_run_separates_failures_from_collection_errors(tmp_path: Path) -> None:
-    """Test a pytest run records a never-collected node as an error (R5)."""
+def test_verify_run_separates_errored_from_never_collected(tmp_path: Path) -> None:
+    """Test a pytest run tells an errored module from an uncollected node (R5)."""
 
     from loom.verify import _pytest
 
@@ -175,28 +175,41 @@ def test_verify_run_separates_failures_from_collection_errors(tmp_path: Path) ->
         'import missing_module\n\n\ndef test_gone() -> None:\n    """Done (R1)."""\n',
         encoding="utf-8",
     )
+    (tmp_path / "tests/test_real.py").write_text(
+        'def test_real() -> None:\n    """Done (R1)."""，\n    assert True\n'.replace("，", ""),
+        encoding="utf-8",
+    )
     run = _pytest(tmp_path, ("tests/test_gone.py::test_gone",))
-    assert run.errors == ("tests/test_gone.py::test_gone",)
+    assert run.errored == ("tests/test_gone.py::test_gone",)
+    assert run.errors == ()
     assert run.failing == ()
 
+    absent = _pytest(tmp_path, ("tests/test_absent.py::test_x",))
+    assert absent.errors == ("tests/test_absent.py::test_x",)
+    assert absent.errored == ()
 
-def test_a_collection_error_is_never_a_red_failure(tmp_path: Path) -> None:
-    """Test a never-collected test is reported as an error, not a red failure (R5)."""
+
+def test_a_new_module_collection_error_is_a_legitimate_red(tmp_path: Path) -> None:
+    """Test a test whose own module does not build yet still proves red-first (R5)."""
 
     write_project(tmp_path, red_backlog(), test_docstrings="Done (R1)")
     (tmp_path / "tests/test_one.py").write_text(
         'import missing_module\n\n\ndef test_one() -> None:\n    """Done (R1)."""\n'
-        "    missing_module.value()\n",
+        "    assert missing_module.value() == 1\n",
         encoding="utf-8",
     )
     project = Project(tmp_path)
     red = commit(tmp_path, "red")
+    (tmp_path / "tests/test_one.py").write_text(
+        'from v_one import value\n\n\ndef test_one() -> None:\n    """Done (R1)."""\n'
+        "    assert value() == 1\n",
+        encoding="utf-8",
+    )
     implement(tmp_path)
     commit(tmp_path, "green")
 
     result = verify_slice(project, "S01", test_commit=red)
-    assert not result.ok
-    assert "never ran at the test commit" in " ".join(result.problems)
+    assert result.ok
 
 
 def test_verify_rejects_a_test_deleted_between_red_and_head(tmp_path: Path) -> None:
