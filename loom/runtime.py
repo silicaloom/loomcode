@@ -42,6 +42,7 @@ from loom.usage import (
     context_summary,
     format_table,
     pin_step,
+    report_once,
     steps,
     total,
 )
@@ -853,6 +854,8 @@ def _turn_end(event: Event, project: Project, decision: Decision) -> Decision:
         return Decision("inject", text=stage_block)
 
     report = format_table(row for row in steps(project) if row["step"] == step)
+    if not report_once(project, step):
+        report = ""
     if guard is not None and guard.decision == "block":
         return Decision("block", reason=guard.reason, report=report)
     if guard is not None:

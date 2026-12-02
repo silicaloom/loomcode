@@ -176,7 +176,7 @@ def test_active_step_is_the_stage_before_build(tmp_path: Path) -> None:
     assert active_step(make_project(tmp_path, architecture="Draft")) == "design"
 
 
-def test_active_step_keeps_the_finished_slice_pinned_until_the_next_starts(tmp_path: Path) -> None:
+def test_a_finished_slice_owns_its_closing_turn(tmp_path: Path) -> None:
     project = make_project(
         tmp_path,
         slices=(
@@ -184,6 +184,43 @@ def test_active_step_keeps_the_finished_slice_pinned_until_the_next_starts(tmp_p
         ),
     )
     assert active_step(project) == "S02"
+    pin_step(project, "S01")
+    assert active_step(project) == "S01"
+    assert append(project, {"input": 10})["step"] == "S01"
+
+
+def test_a_finished_slice_stops_claiming_turns_after_its_closing_turn(
+    tmp_path: Path,
+) -> None:
+    """An idle conversation after a finished slice never accrues to it."""
+
+    project = make_project(
+        tmp_path,
+        slices=(
+            "## S01: First\n\nStatus: Done\n\nNotes:\n- done.\n\n## S02: Second\n\nStatus: Todo\n"
+        ),
+    )
+    pin_step(project, "S01")
+    assert append(project, {"input": 10})["step"] == "S01"
+    assert append(project, {"input": 10})["step"] == "S02"
+    assert append(project, {"input": 10})["step"] == "S02"
+
+
+def test_an_explicit_step_never_consumes_the_pin(tmp_path: Path) -> None:
+    project = make_project(
+        tmp_path,
+        slices=(
+            "## S01: First\n\nStatus: Done\n\nNotes:\n- done.\n\n## S02: Second\n\nStatus: Todo\n"
+        ),
+    )
+    pin_step(project, "S01")
+    assert append(project, {"step": "design", "input": 10})["step"] == "design"
+    assert active_step(project) == "S01"
+    assert append(project, {"input": 10})["step"] == "S01"
+
+
+def test_a_finished_slice_is_pinned_when_no_slice_is_waiting(tmp_path: Path) -> None:
+    project = make_project(tmp_path, slices="## S01: First\n\nStatus: Done\n")
     pin_step(project, "S01")
     assert active_step(project) == "S01"
 

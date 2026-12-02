@@ -696,3 +696,126 @@ Notes:
   run.
 - Independent review of this slice is pending; the build stage runs it once
   the deterministic gate is green.
+
+## S16: Context lifecycle and early compaction
+
+Status: Todo
+
+Motivation: S15 made per-turn context cost visible and showed the failure
+mode it targets. On this repository S08 spent 382 turns at 109k mean context
+and S15 spent only 5 turns but at 164k, its highest per-turn cost, because a
+single session accumulated every requirement, spec, test, and adapter file it
+had read. The cost driver is not turn count alone but how long one session's
+context keeps growing, and pi compacts only when the projected context passes
+`contextWindow - reserveTokens` (default 16,384 free tokens), which on a 1M
+window means nothing compacts until ~984k tokens, far above the ~100k per-turn
+budget this repository actually runs at. The same portability rule applies
+here: `.loom` states the policy as a fraction of the context window, and the
+adapter resolves it against the model the human actually selected, so a
+128K user and a 1M user share one checkout without either editing settings.
+Compaction also summarizes older messages, so its threshold decides both how
+much context a later turn carries and how much red-test detail survives.
+
+Acceptance criteria:
+- `.loom` accepts a `context:` section with `compaction-trigger` and
+  `keep-recent`, each written either as a whole-window fraction (`0.15`,
+  between 0 and 1) or as an absolute token count (`150000`), validated so
+  an unknown key, a fraction outside `(0, 1)`, or a non-positive count fails
+  with a path-naming error, and absent keys fall back to a documented
+  default fraction. The absolute form wins over the fraction when both are
+  given. (R14, R16)
+- The resolved trigger is a window fraction clamped to a documented floor and
+  cap, so a small window does not compact too often and a large window does
+  not let one turn grow unbounded: for a 128K window the trigger is 60,000
+  tokens, for 200K it is 60,000, for 400K 60,000, and for a 1M window
+  150,000, never below the floor or above the cap, with `keep-recent`
+  resolving to 20,000 below the cap and 30,000 at it. A `loom context
+  --window <tokens>` command prints these resolved values offline for the
+  given window, names whether each came from `.loom`, the default, or a
+  clamp, and reports the free context left above the trigger. (R12, R14)
+- `make check` fails when a resolved trigger leaves less free context than a
+  documented floor for the smallest supported window, so a setting that
+  would starve the next turn is caught before a slice depends on it, and the
+  failure names the offending `.loom` key. (R14, R19)
+- A human can override both keys, including the absolute form on a large
+  window, and `loom context` reports the override rather than silently
+  clamping it away; a value the human sets explicitly is never replaced by
+  the floor, cap, or default without saying so in the same report line.
+  (R12, R14)
+- A slice can begin in a fresh session without the human starting one: the
+  adapter's build command, before injecting the prompt, asks the human to
+  confirm and then starts a replacement session that carries only the slice
+  prompt and the open gates, so a slice never inherits a previous slice's
+  accumulated context. The confirmation is skipped when the session has no
+  prior slice step and the adapter never starts a session underneath a
+  human who has not confirmed. (R14, R16)
+- Usage reporting is scoped to the closing turn of a slice, not to every time
+  an agent settles: the finished slice owns exactly one turn after
+  `set-status <slice> Done` -- its closing record -- and the usage table
+  prints once, at that settle, so a question the human asks afterwards
+  neither prints the table again nor accrues to the slice that already
+  closed. A turn with an explicitly named step never consumes that claim.
+  (R12, R14)
+- The adapter writes the effective context settings into the harness
+  configuration only on explicit human request and never on every start, so
+  a human's own thinking, compaction, or tool choices are never overwritten
+  silently. (R16)
+- The adapter resolves the effective settings against the human's currently
+  selected model window and reports the resolved trigger, keep-recent, and
+  the window they were resolved from before it applies them, so a 128K user
+  and a 1M user on the same checkout each see their own numbers. (R16)
+- Tests prove the `.loom` parsing for both forms, the resolution curve at
+  128K, 200K, 400K, and 1M, the floor and cap, the human override and its
+  reporting, the free-context floor failure, the `loom context` report, and
+  the adapter's resolve-and-report path with a fake model window, offline
+  without any model call. (R15)
+- `docs/design/usage.md` and `docs/design/pi-adapter.md` record the context
+  settings, the resolution curve with the 128K through 1M table, and the
+  fresh-session contract. (R12, R14, R16)
+
+Notes:
+- Proposal to confirm in the spec stage (`loom context` prints exactly these
+  once built): trigger = clamp(0.15 * window, floor 60,000, cap 150,000),
+  keep-recent = 20,000 up to the cap and 30,000 above it. That yields 60,000
+  for a 128K window (46%), 60,000 for 200K (30%), 60,000 for 400K (15%), and
+  150,000 for 1M (15%). A 128K window compacts at 60k because S08 and S15
+  spent 109k to 164k mean context per turn, so a lower trigger on a small
+  window would compact mid-slice; the 60,000 floor keeps one slice's red and
+  green work in one uncompacted stretch for every window at or under 400K.
+
+## S17: Stage-aware thinking configuration in `.loom`
+
+Status: Todo
+
+Motivation: reasoning depth is the one workflow lever that trades cost
+against design judgment, yet nothing in `loom` names it. `.pi/settings.json`
+in this repository sets no thinking level, so every stage runs at the
+harness default (`medium`), which spends design-grade effort on mechanical
+work and may under-spend it on architecture decisions. The same rule that
+keeps the core harness-neutral applies here: `loom` should own its stage
+policy in `.loom`, and the adapter should translate that policy into the
+harness's own setting rather than have the core name a harness key.
+
+Acceptance criteria:
+- `.loom` accepts an optional `thinking:` section mapping stage names to
+  levels drawn from a documented, ordered set (for example `off` through
+  `high`), validated so an unknown stage or level fails with a path-naming
+  error, and absent entries mean the documented default level. (R14, R16)
+- `loom stage <name>` reports the resolved thinking level for that stage in
+  its offline output, so the operator can see the effort a stage will run at
+  before starting it, and the report names when it fell back to the default.
+  (R12, R14)
+- The adapter applies the resolved level through the harness's per-stage
+  command path and exposes the level it resolved, so a stage command runs at
+  the configured effort without the core naming a harness setting. (R16)
+- The adapter informs the human, before applying a level, when a configured
+  level differs from the human's own startup choice, and never rewrites a
+  level the human set during the session. (R16)
+- Tests prove `.loom` parsing, level validation, the resolved per-stage
+  report, the default fallback, and the adapter's apply and inform behavior
+  with a fake harness, offline without any model call. (R15)
+- Neither the core nor any stage prompt names a harness: the structural
+  test `test_loom_never_names_a_harness` still passes and the stage prompts
+  stay within their line budget. (R16)
+- `docs/requirements.md` records the stage-aware effort policy and
+  `docs/design/pi-adapter.md` records the apply-and-inform contract. (R14, R16)

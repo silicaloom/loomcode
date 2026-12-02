@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
@@ -15,6 +16,7 @@ CONTEXT_FIELDS = ("input", "cache_read", "cache_write")
 BUDGET_COLUMNS = ("turns", "mean_ctx")
 LEDGER_PATH = ".git/loom/usage.jsonl"
 PIN_PATH = ".git/loom/active-step"
+REPORTED_PATH = ".git/loom/usage-reported"
 DEFAULT_ROLE = "builder"
 
 _ALIASES = {
@@ -35,7 +37,14 @@ class UsageError(LoomError):
 
 
 def pin_step(project: Project, step: str) -> None:
-    """Remember the step that just finished so a final turn still reports it."""
+    """Remember the step that just finished so its first closing turn reports it.
+
+    `set-status <slice> Done` pins the finished slice. The pin is consumed by
+    exactly one usage record -- the first turn after the slice closed -- so a
+    slice's closing turn is not misfiled under the slice that has not started
+    yet. Once consumed, later turns belong to whatever the backlog says is
+    active, so an idle conversation after a finished slice never accrues to it.
+    """
 
     try:
         path = project.file(PIN_PATH)
@@ -43,6 +52,34 @@ def pin_step(project: Project, step: str) -> None:
         path.write_text(step, encoding="utf-8")
     except (LoomError, OSError):
         pass
+
+
+def unpin_step(project: Project) -> None:
+    """Forget the pin so later turns are attributed from the backlog again."""
+
+    with contextlib.suppress(LoomError, OSError):
+        project.file(PIN_PATH).unlink(missing_ok=True)
+
+
+def report_once(project: Project, key: str) -> bool:
+    """Claim the one usage report for `key`, returning False once it was taken.
+
+    The build stage shows its table at the first settle that closes the slice.
+    Later settles in the same session -- an idle question, a second review pass
+    -- must not print it again, so the claim is stored next to the ledger.
+    """
+
+    try:
+        path = project.file(REPORTED_PATH)
+    except LoomError:
+        return True
+    with contextlib.suppress(OSError):
+        if path.is_file() and path.read_text(encoding="utf-8").strip() == key:
+            return False
+    with contextlib.suppress(LoomError, OSError):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(key, encoding="utf-8")
+    return True
 
 
 def _pinned_step(project: Project) -> str | None:
@@ -74,9 +111,9 @@ def active_step(project: Project) -> str:
         for item in backlog:
             if item.id == pinned and item.status == "Done":
                 return pinned
-    for item in backlog:
-        if item.status == "Todo":
-            return item.id
+    pending = next((item.id for item in backlog if item.status == "Todo"), None)
+    if pending is not None:
+        return pending
     return stage
 
 
@@ -122,10 +159,16 @@ def _role(value: object) -> str:
 
 
 def append(project: Project, record: Mapping[str, Any]) -> dict[str, Any]:
-    """Append one turn record to the local ledger, tagging the active step."""
+    """Append one turn record to the local ledger, tagging the active step.
+
+    An explicitly named step is recorded as given. Otherwise the turn lands on
+    the active step, and a pin left by `set-status ... Done` is consumed here:
+    the finished slice owns this one closing record and nothing after it.
+    """
 
     if not isinstance(record, Mapping):
         raise UsageError("usage record must be an object")
+    explicit = record.get("step") is not None
     step = _step(record.get("step"), project)
     role = _role(record.get("role"))
     usage_source = record.get("usage", record)
@@ -144,6 +187,8 @@ def append(project: Project, record: Mapping[str, Any]) -> dict[str, Any]:
     ledger.parent.mkdir(parents=True, exist_ok=True)
     with ledger.open("a", encoding="utf-8") as stream:
         stream.write(json.dumps(entry, ensure_ascii=False, sort_keys=True) + "\n")
+    if not explicit and _pinned_step(project) == step:
+        unpin_step(project)
     return entry
 
 

@@ -91,6 +91,23 @@ loudly without writing a record.
 
 ## Reporting to the human
 
-On `turn_end` with `final: true`, the core returns an `allow` decision whose
-`report` holds the active step's table. Adapters display `report` to the human
-(screen notification) and never inject it into the agent's conversation.
+Usage reporting is scoped to a slice's closing turn, not to every settle. On
+`turn_end` with `final: true` the core returns an `allow` decision whose
+`report` holds the active step's table, and it claims that one report per step
+in `.git/loom/usage-reported`. A later `final: true` in the same session
+reuses the claim and returns an empty `report`, so a question the human asks
+after the slice closed never reprints the table. Adapters display `report` to
+the human (screen notification) and never inject it into the agent's
+conversation.
+
+Attribution follows the same boundary. `set-status <slice> Done` pins the
+finished slice in `.git/loom/active-step`, and the next usage record is the
+slice's closing record; the pin is consumed by that one record. Every turn
+after it is attributed from the backlog, so an idle conversation after a
+finished slice accrues to the slice that comes next, not to the one that
+closed. A turn that names its step explicitly never consumes the pin.
+
+`mean_ctx` is a mean, not a peak: a slice that began inside a long-running
+session carries one large first turn and many small later ones, so report the
+peak and the mean separately when comparing slices rather than reading either
+as "the" per-turn cost.
