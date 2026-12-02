@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any, TextIO
 
 from loom import __version__
@@ -43,6 +45,170 @@ commands:
   hook             read one protocol:1 event on stdin, print one decision
   help             show this message
 """
+
+CHECK_COMMAND = ("make", "check")
+CHECK_TAIL_LINES = 30
+STOP_GUARD_LIMIT = 3
+STOP_GUARD_PATH = ".git/loom/stop-guard"
+
+
+class _RuleView:
+    """The read-only project view rules use, plus the current git branch."""
+
+    def __init__(self, project: Project) -> None:
+        self.project = project
+
+    def approve(self) -> list[str]:
+        return self.project.approve()
+
+    def status_or_none(self, path: str) -> str | None:
+        return self.project.status_or_none(path)
+
+    def attempted_status(
+        self, tool: str, tool_input: Mapping[str, Any]
+    ) -> tuple[str, str | None] | None:
+        return self.project.attempted_status(tool, tool_input)
+
+    def branch_at(self, path: str | None) -> str | None:
+        return _branch_at(self.project, path)
+
+
+def _branch_at(project: Project, path: str | None) -> str | None:
+    """The checked-out branch of the repository containing `path`, when git answers."""
+
+    if path in (None, "", "."):
+        target = project.root
+    else:
+        candidate = Path(path)
+        target = candidate if candidate.is_absolute() else (project.root / candidate)
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(target), "branch", "--show-current"],
+            cwd=project.root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return None
+    if result.returncode != 0:
+        return None
+    branch = result.stdout.strip()
+    return branch or None
+
+
+def _working_tree_changed(project: Project) -> bool:
+    """Whether git reports any staged, unstaged, or untracked change."""
+
+    try:
+        result = subprocess.run(
+            ["git", "status", "--porcelain"],
+            cwd=project.root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return False
+    if result.returncode != 0:
+        return False
+    return bool(result.stdout.strip())
+
+
+def _make_check(project: Project) -> tuple[int, str]:
+    """Run the configured completion check and return its exit code and output."""
+
+    try:
+        result = subprocess.run(
+            list(CHECK_COMMAND),
+            cwd=project.root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError as error:
+        return 1, str(error)
+    output = f"{result.stdout}\n{result.stderr}".strip()
+    return result.returncode, output
+
+
+def _check_tail(output: str, exit_code: int) -> str:
+    lines = [line for line in output.splitlines() if line.strip()]
+    if not lines:
+        return f"make check exited {exit_code} without output"
+    return "\n".join(lines[-CHECK_TAIL_LINES:])
+
+
+def _guard_failures(project: Project) -> int:
+    try:
+        path = project.file(STOP_GUARD_PATH)
+    except LoomError:
+        return 0
+    if not path.is_file():
+        return 0
+    try:
+        return max(0, int(path.read_text(encoding="utf-8").strip() or "0"))
+    except (OSError, ValueError):
+        return 0
+
+
+def _set_guard_failures(project: Project, failures: int) -> None:
+    try:
+        path = project.file(STOP_GUARD_PATH)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(str(max(0, failures)), encoding="utf-8")
+    except (LoomError, OSError):
+        pass
+
+
+def _in_progress_slice(project: Project) -> str | None:
+    for item in slices(project):
+        if item.status == "In progress":
+            return item.id
+    return None
+
+
+def _completion_guard(project: Project) -> Decision | None:
+    """The stop guard decision for one dirty `turn_end` during a slice build."""
+
+    active = _in_progress_slice(project)
+    if active is None or not _working_tree_changed(project):
+        return None
+
+    exit_code, output = _make_check(project)
+    if exit_code == 0:
+        _set_guard_failures(project, 0)
+        return None
+
+    failures = _guard_failures(project) + 1
+    _set_guard_failures(project, failures)
+    tail = _check_tail(output, exit_code)
+    if failures >= STOP_GUARD_LIMIT:
+        handoff = (
+            f"[Loom] make check failed {failures} times in a row during {active}; "
+            f"ask the human to take over.\n\n{tail}"
+        )
+        return Decision("inject", text=handoff, report=handoff)
+    reason = (
+        f"[Loom] make check failed during {active}; fix the failing checks before "
+        f"ending the turn.\n\n{tail}"
+    )
+    return Decision("block", reason=reason)
+
+
+def _stage_block(project: Project) -> str:
+    """The `[Loom]` stage status block injected into each turn."""
+
+    gates = " | ".join(
+        f"{path}: {project.status_or_none(path) or 'missing'}" for path in project.gated()
+    )
+    try:
+        planned = next_slice(project)
+    except LoomError as error:
+        next_text = f"unavailable ({error})"
+    else:
+        next_text = f"{planned.id}: {planned.title}" if planned is not None else "none planned"
+    return f"[Loom] stage: {project.stage()} | {gates} | next: {next_text}"
 
 
 def _fail(message: str) -> int:
@@ -310,7 +476,7 @@ def _hook(text: str, fallback_cwd: str) -> Decision:
     except ProtocolError as error:
         return Decision("block", reason=f"invalid protocol event: {error}")
 
-    decision = decide(event, project)
+    decision = decide(event, _RuleView(project))
     if event.kind != "turn_end":
         return decision
     try:
@@ -329,9 +495,26 @@ def _turn_end(event: Event, project: Project, decision: Decision) -> Decision:
     if event.final:
         record["final"] = True
     append(project, record)
+
+    stage_block = _stage_block(project)
+    guard = _completion_guard(project)
     if not event.final:
-        return decision
+        if guard is not None and guard.decision == "block":
+            return Decision("block", reason=f"{stage_block}\n\n{guard.reason}")
+        if guard is not None:
+            return Decision(
+                "inject",
+                text=f"{stage_block}\n\n{guard.text}",
+                report=guard.report,
+            )
+        return Decision("inject", text=stage_block)
+
     report = format_table(row for row in steps(project) if row["step"] == step)
+    if guard is not None and guard.decision == "block":
+        return Decision("block", reason=guard.reason, report=report)
+    if guard is not None:
+        combined = f"{report}\n\n{guard.report}" if guard.report else report
+        return Decision("inject", text=guard.text, report=combined)
     if decision.decision == "block":
         return Decision("block", reason=decision.reason, report=report)
     return Decision("allow", report=report)

@@ -188,7 +188,12 @@ function asDecision(value: unknown): ProtocolDecision | undefined {
  * Surface one protocol decision through the native pi event result. The core
  * decides; the adapter only translates.
  */
-export function surfaceDecision(name: string, value: unknown, ctx: HookContext): unknown {
+export function surfaceDecision(
+  name: string,
+  value: unknown,
+  ctx: HookContext,
+  native?: unknown,
+): unknown {
   const decision = asDecision(value);
   if (!decision) {
     return undefined;
@@ -208,6 +213,21 @@ export function surfaceDecision(name: string, value: unknown, ctx: HookContext):
   }
   if (decision.decision === "block") {
     return { block: true, reason: decision.reason ?? "loom blocked this tool call" };
+  }
+  if (decision.decision === "inject" && name === "turn_end") {
+    const event = asRecord(native);
+    const entries = event && Array.isArray(event.entries) ? event.entries : [];
+    return {
+      entries: [
+        ...entries,
+        {
+          type: "custom_message",
+          customType: "loom-stage",
+          content: decision.text,
+          display: false,
+        },
+      ],
+    };
   }
   return undefined;
 }
@@ -231,7 +251,7 @@ export default function loom(pi: PiApi, deps: LoomDeps = { runCore }): void {
       ctx.ui.notify(result.error ?? "loom hook failed", "error");
       return inert;
     }
-    return surfaceDecision(name, result.decision, ctx);
+    return surfaceDecision(name, result.decision, ctx, event);
   };
 
   pi.on("input", (event, ctx) => runHook("input", event, ctx));

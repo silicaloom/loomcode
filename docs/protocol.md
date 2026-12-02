@@ -51,6 +51,11 @@ exit codes translate the decision themselves.
 `report` is human-only output (e.g., usage tables or approval confirmations)
 that never enters the agent's context.
 
+An `inject` returned from a non-final `turn_end` carries the stage status block
+(`[Loom] stage: ... | gate ... | next ...`). The adapter appends it as a hidden
+`custom_message` so every turn sees the current stage without changing the
+human's message or the project documents.
+
 Core errors return `block` with a diagnostic `reason` instead of crashing the
 session. When no `.loom` marker exists in `cwd` or its ancestors, `hook`
 immediately returns `allow`.
@@ -63,10 +68,14 @@ immediately returns `allow`.
 | `human_prompt` (non-standalone or non-`interactive` source) | No change | `allow` |
 | `tool_call` `edit`/`write` that would leave a gated doc `Approved` when it is not currently `Approved` | Only the human approves | `block` |
 | `tool_call` `bash` whose command contains the approved status text | Only the human approves | `block` |
-| `tool_call` `bash` committing on `main`, pushing to `main`, or force-pushing | Protect `main` | `block` |
-| `turn_end` with slice `In progress`, dirty tree, and failing `make check` | Completion guard | `block` with tail of check output (after 3 consecutive failures: `inject` human handoff + `allow`) |
+| `tool_call` `bash` committing on `main` | Protect `main`; `cd`, `git -C`, `git switch -c`, and `git checkout` earlier in the same command select the branch | `block` |
+| `tool_call` `bash` pushing to `main` | Protect `main`; commits and pushes on feature branches are allowed | `block` |
+| `tool_call` `bash` force-pushing (`--force`, `--force-with-lease`, `-f`, `+refspec`, `--mirror`) | Never rewrite published history | `block` |
+| `turn_end` with slice `In progress`, dirty tree, and failing `make check` | Completion guard | `block` with tail of check output (after 3 consecutive failures: `inject` human handoff) |
+| `turn_end` with slice `In progress` and a clean tree | Completion guard skips the check | `inject` stage status block, no `make check` |
+| non-final `turn_end` | Inject the `[Loom]` stage status block | `inject` |
 | `turn_end` with `final: true` | Record usage, close step, format table | `allow` with `report` |
-| `session_start` / non-final `turn_end` | Record usage, inject stage block if needed | `allow` or `inject` |
+| `session_start` | No workflow state change | `allow` |
 
 ## Recorded native payloads
 
