@@ -343,7 +343,7 @@ Notes:
 
 ## S14: Unambiguous approval notice
 
-Status: Todo
+Status: Done
 
 Fixes: approval notice (reported interactively; no issue tracker entry)
 
@@ -358,6 +358,42 @@ Acceptance criteria:
   `report` channel is unaffected, and recorded pi fixtures plus unit and
   runtime tests assert the new shape. (R2, R13)
 - The set of documents the standalone approval transitions is unchanged. (R2)
+
+Notes:
+- Completed on branch `slice/S14`; the red test commit is `39dcf7d` and the
+  implementation commit is `342a520`. `loom/rules.py` keeps the raw
+  `human_prompt` text verbatim and appends either `[Loom] Approved: <paths>`
+  or `[Loom] No gated documents were waiting for approval.`, so an interactive
+  approval no longer replaces the human's message with instruction-like text.
+  `Project.approve()` and the set of gated documents it transitions are
+  unchanged.
+- Unit tests cover every accepted approval spelling preserving its original
+  whitespace and punctuation, the nothing-waiting notice, and the unchanged
+  transition set. The runtime hook, the real-core pi adapter test, and the
+  recorded fixtures `input-approve-interactive` and
+  `input-approve-nothing-waiting` pin the same shape; the `report` channel
+  fixtures still prove human-only usage notifications are unaffected.
+- `docs/protocol.md` now documents that approval transforms preserve the
+  original message and append a `[Loom]` notice. The review diff is taken from
+  `main` so it contains only S14's tests and implementation; the approved
+  five-stage design revision is already on `main`.
+- Next (S08): implement branch protection and the completion guard in
+  `loom/rules.py` and `loom/runtime.py`, then add the `[Loom]` stage status
+  block the adapter surfaces each turn, reusing the decoded `turn_end` event.
+- Independent read-only review (fresh pi session with only the `read` tool,
+  pass 1) returned `VERDICT: approved` with no blocking findings on commit
+  `342a520` after the branch was rebased onto `main`; the output is cached at
+  `.git/loom/review-S14.md`. The earlier review of the content-equivalent
+  commit `b3b140a` is kept at `.git/loom/review-S14-b3b140a.md`. Minor findings
+  are deferred per the convergence rules: the added runtime assertion that an
+  already-approved architecture document stays approved is non-distinguishing
+  for the transition-set criterion, the `event.text or ""` fallback is
+  unreachable after the approval guard, the new fixture's e2e exercise depends
+  on directory enumeration in `FIXTURE_FILES` rather than explicit
+  registration, `docs/design/pi-adapter.md` still calls `transform` a prompt
+  replacement without mentioning the approval notice, and `docs/protocol.md`
+  states the approval exception both in the event row and in the generic
+  `transform` row.
 
 ## S08: Branch protection and completion guard
 
