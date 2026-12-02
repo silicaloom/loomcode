@@ -415,21 +415,18 @@ def _review_diff(project: Project, slice_id: str) -> tuple[list[str], str]:
 
 
 def _verify_gate(project: Project, slice_id: str) -> str | None:
-    """The deterministic verification gate, skipped only while `verify` is unimplemented."""
+    """The deterministic red-before-green gate: nothing reviews an unproven slice."""
 
-    module = Path(__file__).with_name("verify.py")
-    if not module.is_file():
-        print(
-            f"[review] loom verify is not implemented yet; self-audit {slice_id} "
-            "against a proving test for every criterion",
-            file=sys.stderr,
-        )
+    try:
+        result = verify_slice(project, slice_id)
+    except VerifyError as error:
+        return f"refusing to review {slice_id}: loom verify failed\n\n{error}"
+    if result.ok:
         return None
-    script = Path(__file__).resolve().parents[1] / "scripts" / "loom.py"
-    code, output = _run_target(project, (sys.executable, str(script), "verify", slice_id))
-    if code == 0:
-        return None
-    return f"refusing to review {slice_id}: loom verify failed\n\n{_check_tail(output, code)}"
+    return (
+        f"refusing to review {slice_id}: loom verify failed\n\n"
+        f"{_check_tail(chr(10).join(result.problems), result.exit_code)}"
+    )
 
 
 def _review_gate(project: Project, slice_id: str) -> str | None:

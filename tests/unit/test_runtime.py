@@ -1022,6 +1022,32 @@ def test_review_refuses_when_the_end_to_end_suite_fails(
     assert "e2e broke" in err
 
 
+def test_verify_gate_calls_verify_and_refuses_an_unproven_slice(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Test the review gate really runs verify and refuses on its problems (R5, R14)."""
+
+    committed_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    called: list[str] = []
+
+    class FakeResult:
+        ok = False
+        exit_code = 1
+        problems = ("verify S01: no proving test for 'x'",)
+
+    def fake(project, slice_id, **kwargs):
+        called.append(slice_id)
+        return FakeResult()
+
+    monkeypatch.setattr("loom.runtime.verify_slice", fake)
+    assert main(["review", "S01"]) == 1
+    assert called == ["S01"]
+    err = capsys.readouterr().err
+    assert "loom verify failed" in err
+    assert "no proving test" in err
+
+
 def test_review_refuses_when_deterministic_verification_fails(
     tmp_path: Path, monkeypatch, capsys
 ) -> None:

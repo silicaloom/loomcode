@@ -789,3 +789,28 @@ def test_verify_fails_end_to_end_on_a_weakened_check(tmp_path: Path) -> None:
     result = core("verify", "S01", "--test-commit", red, cwd=tmp_path)
     assert result.returncode == 1
     assert "coverage floor" in result.stderr
+
+
+def test_review_refuses_without_a_red_first_proof_end_to_end(tmp_path: Path) -> None:
+    """Test loom review is gated on a real loom verify pass, end to end (R5, R6, R14)."""
+
+    write_verify_project(tmp_path)
+    write_backlog(
+        tmp_path,
+        "## S01: One\n\nStatus: In progress\n\nAcceptance criteria:\n- It works. (R1)\n",
+    )
+    commit_all(tmp_path, "in progress")
+    # No recorded red commit: verify refuses, so review must refuse before any
+    # reviewer is spawned, and the stub reviewer would have proven it ran.
+    env = {**os.environ, "LOOM_REVIEW_COMMAND": "touch " + str(tmp_path / "reviewer-ran")}
+    result = subprocess.run(
+        [sys.executable, str(LOOM), "review", "S01"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
+    assert result.returncode == 1
+    assert "loom verify failed" in result.stderr
+    assert not (tmp_path / "reviewer-ran").exists()
