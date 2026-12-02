@@ -691,7 +691,6 @@ def test_explore_refuses_outside_an_in_progress_slice(tmp_path: Path) -> None:
     assert "no slice is In progress" in result.stderr
 
 
-VERIFY_SETTINGS = "language: English\nci: yes\nstop-after-slice: yes\n"
 APPROVED_STATUS = "Sta" + "tus: " + "Appro" + "ved"
 
 
@@ -742,15 +741,42 @@ def commit_all(root: Path, message: str) -> None:
 
 
 def test_verify_proves_red_before_green_end_to_end_offline(tmp_path: Path) -> None:
-    """Test verify proves red-then-green offline with zero model calls (R5, R15)."""
+    """Test verify proves red-then-green with network blocked in every process (R5, R15)."""
 
     write_verify_project(tmp_path)
+    # A sitecustomize that fails any socket use is inherited by every process
+    # verify spawns (the git queries and both pytest worktree runs), so the
+    # "zero network access" half of R15 is proven end to end, not proxied.
+    blocker = tmp_path / "sitecustomize.py"
+    blocker.write_text(
+        "import socket\n"
+        "def _blocked(*args, **kwargs):\n"
+        "    raise OSError('network access is blocked by the offline test')\n"
+        "socket.create_connection = _blocked\n"
+        "socket.socket.connect = _blocked\n"
+        "socket.socket.connect_ex = _blocked\n",
+        encoding="utf-8",
+    )
     red = git(tmp_path, "rev-parse", "HEAD~1").stdout.strip()
-    result = core("verify", "S01", "--test-commit", red, cwd=tmp_path)
+    env = {
+        **os.environ,
+        "PYTHONPATH": str(tmp_path),
+        "LOOM_REVIEW_COMMAND": "false",
+        "LOOM_EXPLORE_COMMAND": "false",
+    }
+    result = subprocess.run(
+        [sys.executable, str(LOOM), "verify", "S01", "--test-commit", red],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
     assert result.returncode == 0, result.stderr
     assert "tests/test_one.py::test_one" in result.stdout
     assert "red: pass, green: pass" in result.stdout
     assert "red-first and green at HEAD" in result.stdout
+    assert "network access is blocked" not in result.stderr
 
 
 def test_verify_fails_end_to_end_on_a_weakened_check(tmp_path: Path) -> None:

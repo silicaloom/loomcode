@@ -22,7 +22,7 @@ test carries from `trace.build`, and runs pytest twice in a temporary
 `git worktree` (`git worktree add --detach`), removed on exit:
 
 1. **Red.** At the test commit the proving test for each criterion must
-   genuinely fail: pytest reports PASSED or FAILED, or the test's own file
+   report a real failure: pytest reports it `FAILED`, or the test's own file
    cannot import yet (the normal red state for a slice that adds a new
    module, reported as `ERROR <file>`). A test that passed there, or a node
    pytest never collected at all, proves nothing and is reported by name.
@@ -81,7 +81,6 @@ every problem on stderr when anything is unproven or weakened. With `--record`
 it first writes the test commit marker. It runs zero model calls and touches no network: it invokes only `git` and
 `python3 -m pytest` locally (R15), so the gate is cheap enough to run before
 the model-based review (R14). `loom review` runs `make check` and `make e2e`
-itself and then calls `verify` as its second gate.
-
-`loom review` calls `verify` as its second gate: a red tree reports the
+itself and then calls `verify` as its second gate; a red tree reports the
 failing check and never reaches the reviewer.
+

@@ -387,7 +387,11 @@ def _anti_weakening(project: Project, red: str, head: str) -> list[str]:
 
     red_floor = _coverage_floor(_at(project, red, MAKEFILE))
     current_floor = _coverage_floor(_at(project, head, MAKEFILE))
-    if red_floor is not None and current_floor is not None and current_floor < red_floor:
+    if red_floor is not None and current_floor is None:
+        problems.append(
+            f"verify: the coverage floor ({red_floor}) was removed since the test commit"
+        )
+    elif red_floor is not None and current_floor is not None and current_floor < red_floor:
         problems.append(f"verify: coverage floor lowered from {red_floor} to {current_floor}")
     return problems
 
@@ -484,6 +488,15 @@ def verify_slice(
     for text, requirement in criteria:
         candidates = tests_for.get(requirement, set()) if requirement else set()
         proving = _select_proving(candidates, red_run, green_run)
+        green = [node for node in proving if node in green_run.passing]
+        if proving and len(green) < len(proving):
+            red = [node for node in proving if node not in green_run.passing]
+            verdicts.append(Verdict(slice_id, text, requirement, proving[0], True, False))
+            problems.append(
+                f"verify {slice_id}: {', '.join(red)} went red at the test commit but "
+                f"does not pass at HEAD: '{text}'"
+            )
+            continue
         if not proving:
             verdicts.append(Verdict(slice_id, text, requirement, None, False, False))
             already = sorted(node for node in candidates if node in red_run.passing)
@@ -518,10 +531,7 @@ def _select_proving(candidates: set[str], red_run: TestRun, green_run: TestRun) 
     went red, every one of them must also pass at `HEAD`.
     """
 
-    red_first = sorted(
-        node for node in candidates if node in red_run.failing or node in red_run.errored
-    )
-    return [node for node in red_first if node in green_run.passing]
+    return sorted(node for node in candidates if node in red_run.failing or node in red_run.errored)
 
 
 def _all_node_ids(tests_for: dict[str, set[str]]) -> tuple[str, ...]:

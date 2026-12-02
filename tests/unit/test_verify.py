@@ -212,6 +212,30 @@ def test_a_new_module_collection_error_is_a_legitimate_red(tmp_path: Path) -> No
     assert result.ok
 
 
+def test_verify_fails_when_one_of_several_red_tests_stays_red(tmp_path: Path) -> None:
+    """Test verify fails if any test that went red is still red at HEAD (R5)."""
+
+    write_project(tmp_path, red_backlog(), test_docstrings="Done (R1)")
+    (tmp_path / "tests/test_b.py").write_text(
+        'from v_one import value\n\n\ndef test_b() -> None:\n    """Done (R1)."""\n'
+        "    assert value() == 1\n",
+        encoding="utf-8",
+    )
+    project = Project(tmp_path)
+    red = commit(tmp_path, "red")
+    implement(tmp_path)
+    (tmp_path / "tests/test_b.py").write_text(
+        'from v_one import value\n\n\ndef test_b() -> None:\n    """Done (R1)."""\n'
+        "    assert value() == 3\n",
+        encoding="utf-8",
+    )
+    commit(tmp_path, "leave test_b red")
+
+    result = verify_slice(project, "S01", test_commit=red)
+    assert not result.ok
+    assert any("does not pass at HEAD" in problem for problem in result.problems)
+
+
 def test_verify_rejects_a_test_deleted_between_red_and_head(tmp_path: Path) -> None:
     """Test verify fails if the proving test was deleted since the test commit (R6)."""
 
