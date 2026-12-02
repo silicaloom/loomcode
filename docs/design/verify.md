@@ -18,14 +18,22 @@ naming the missing marker instead of guessing.
 
 `verify_slice(project, slice_id, *, test_commit=None)` reads the slice's
 acceptance criteria from `backlog.slices`, the `(R<n>)` markers every proving
-test carries from `trace.build`, and runs pytest twice per proving test in a
-temporary `git worktree` (`git worktree add --detach`), removed on exit:
+test carries from `trace.build`, and runs pytest twice in a temporary
+`git worktree` (`git worktree add --detach`), removed on exit:
 
 1. **Red.** At the test commit the proving test for each criterion must not
    pass. A criterion whose test already passed there is reported as not
    red-first, naming the criterion.
 2. **Green.** At `HEAD` the same test must pass. A test that fails at `HEAD`
    is reported as such, naming the criterion.
+
+A slice's proving tests are only the tests in test files it introduced at its
+red commit or touched since (`<red>^..HEAD`); a pre-existing test that merely
+shares a requirement marker never stands in for a criterion the slice must
+prove. Because a criterion names a requirement rather than one test, a
+criterion is proved by the slice's own tests carrying that marker that went
+red and are green now; a candidate that already passed at the test commit is
+never accepted as proof.
 
 Each criterion gets one `Verdict(slice_id, criterion, requirement, test,
 red, green)`, even a criterion with no proving test (it is reported with
