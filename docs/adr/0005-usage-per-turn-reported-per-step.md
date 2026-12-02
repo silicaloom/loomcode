@@ -1,5 +1,7 @@
 # 0005: Per-turn token usage ledger reported per step
 
+Status: Accepted
+
 ## Context
 
 Users need accurate per-step token visibility (input, output, cache read,

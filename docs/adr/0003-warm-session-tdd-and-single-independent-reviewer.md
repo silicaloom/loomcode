@@ -1,5 +1,7 @@
 # 0003: Warm-session TDD plus one fresh independent reviewer
 
+Status: Accepted
+
 ## Context
 
 An earlier prototype (`loomcode.bak`) split every slice across four agent

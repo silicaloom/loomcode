@@ -24,13 +24,19 @@ Internal design, module layout, wire protocols, and agent orchestration
 mechanics belong in the design documents, not here.
 
 1. **Human-triggered workflow stages (R1).** The user drives the workflow
-   through six explicit stages — `spec`, `design`, `slice`, `build`, `fix`,
-   and `release` — plus a status command that shows the current stage, gate
-   statuses, and next planned slice, all invoked through the active harness's
-   command surface (e.g., `/loom:<stage>` and `/loom:status` in pi). No stage
-   runs on the agent's own initiative. If a user invokes a stage whose
-   prerequisite gate is not yet approved, the workflow names the missing gate
-   or prerequisite stage and stops.
+   through five explicit stages — `spec`, `design`, `build`, `fix`, and
+   `release` — plus a status command, all invoked through the active
+   harness's command surface (e.g., `/loom:<stage>` and `/loom:status` in
+   pi). No stage runs on the agent's own initiative. `build` begins by
+   selecting and confirming exactly one backlog slice, so no separate
+   slice-selection stage exists. The status command reports the current
+   state — `spec` while requirements are not approved, `design` while
+   requirements are approved but architecture or backlog is not, and `build`
+   once all three are approved — plus every gate status and the next planned
+   slice. `fix` and `release` are human-invoked entry points available once
+   all three documents are approved; they are not states. If a user invokes
+   a stage whose prerequisite gate is not approved, the workflow names the
+   missing gate or prerequisite stage and stops.
 2. **Human-only approval gates (R2).** Gated project artifacts (requirements,
    design/backlog, and delivery report) carry a status of `Draft` or
    `Approved`. Only the human can approve a gated artifact by entering a
@@ -42,7 +48,12 @@ mechanics belong in the design documents, not here.
    agent action — file edits, file writes, shell commands, or prompts
    originating from tools, scripts, or child sessions — can mark a gated
    artifact as `Approved`. Non-approval messages (such as questions,
-   negations, or general instructions) pass through unchanged.
+   negations, or general instructions) pass through unchanged. Reopening an
+   approved document to `Draft` is never an approval: an agent may reopen
+   only the document its current stage owns, at the start of that stage, and
+   only the human can approve it again. While a gated document is `Approved`,
+   an agent edit or write that would leave it `Approved` is blocked; changing
+   it requires reopening it to `Draft` first.
 3. **Clarified requirements before design or code (R3).** The `spec` stage
    resolves ambiguities before any design or code is written by asking
    focused clarifying questions with concrete options and a recommended
@@ -53,10 +64,13 @@ mechanics belong in the design documents, not here.
 4. **End-to-end requirement traceability (R4).** Every requirement carries a
    number (`R<n>`), every planned slice's acceptance criterion names the
    requirement it serves, and every acceptance criterion is proved by at
-   least one automated test carrying the same requirement marker. Automated
-   checks fail when a requirement is not served by any slice, when a
-   criterion lacks a requirement marker or proving test, or when a test
-   references a requirement that does not exist.
+   least one automated test carrying the same requirement marker.
+   Requirements are cumulative across releases: their identifiers never move
+   and they are never archived or marked done. Automated checks count slices
+   from the current backlog and its release archives, and fail when a
+   requirement is not served by any slice, when a criterion lacks a
+   requirement marker or proving test, or when a test references a
+   requirement that does not exist.
 5. **Verified red-before-green testing (R5).** For each slice, automated
    tests covering its acceptance criteria are written and shown to fail
    before the implementation makes them pass. An automated verification step
@@ -95,12 +109,21 @@ mechanics belong in the design documents, not here.
     issue numbers so merging closes them; requests outside approved
     requirements are directed to `spec` rather than added to the backlog.
 11. **Accepted release delivery (R11).** The `release` stage prepares a
-    versioned release by updating the changelog, archiving completed slices,
-    tagging and releasing according to project configuration (advancing to
-    the next patch version rather than moving a tag if deployment fails), and
-    generating a delivery report that maps every requirement to its result,
-    proving tests, known limits, and release token usage. The release stops
-    at the acceptance gate until the human explicitly approves it.
+    versioned release by updating the changelog, tagging it, archiving
+    completed slices, and generating a delivery report that maps every
+    requirement to its result, proving tests, known limits, release token
+    usage, and the version in which it was delivered. Archiving moves every
+    completed slice into `docs/backlog/vX.Y.Z.md` and leaves
+    `docs/backlog.md` as a new, empty `Draft` backlog for the next version;
+    archived slices continue to count as serving their requirements.
+    Requirements and architecture are not archived: they stay `Approved`
+    across releases and are set back to `Draft` only when the next version
+    actually changes them, at the start of the `spec` or `design` stage that
+    owns them. The release is tagged according to project configuration, and
+    a failed deployment advances to the next patch version instead of moving
+    an existing tag. Accepting the delivery report is the human's act that
+    closes the release. The release stops at the acceptance gate until the
+    human explicitly approves it.
 12. **Per-step token usage visibility (R12).** At the end of every workflow
     step (stage run, slice build, fix, release, and independent review), the
     workflow displays the step's token usage to the human, separated into
@@ -192,7 +215,7 @@ Recorded human decisions from the `spec` stage:
 - **First supported harness**: `pi` only in v1, preserving harness-agnostic
   portability for future harnesses.
 - **Document language**: English.
-- **v1 capability scope**: Full workflow (all six stages, human approval
+- **v1 capability scope**: Full workflow (all five stages, human approval
   gates, requirement-to-test traceability, per-step token usage reporting,
   branch protection, completion guard, self-hosting, and delivery
   acceptance).
@@ -203,6 +226,11 @@ Recorded human decisions from the `spec` stage:
   `approved`, case-insensitive, with optional surrounding whitespace or
   trailing punctuation) approve pending gated artifacts; non-standalone
   messages pass through unchanged.
+- **Five-stage cycle and release cut (ADR 0007)**: `slice` selection folds
+  into `build`; requirements and architecture are version-independent and are
+  never archived or marked done; release archives the backlog and leaves a
+  new `Draft` backlog, and the agent may reopen a gated document to `Draft`
+  only at the start of the stage that owns it, never approving it.
 - **Code quality bar**: Architectural conformance, automated dependency
   direction enforcement, static quality checks (format/lint/type), and
   public-interface testing are explicit non-functional requirements (R19).

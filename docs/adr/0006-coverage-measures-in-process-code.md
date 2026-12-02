@@ -1,5 +1,7 @@
 # 0006: Coverage floor measures in-process Python code
 
+Status: Accepted
+
 ## Context
 
 `scripts/loom.py` and `scripts/check-docs.py` are thin CLI wrappers invoked
