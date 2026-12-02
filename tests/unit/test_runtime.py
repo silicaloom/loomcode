@@ -247,10 +247,11 @@ def test_hook_approves_every_draft_gated_document_on_an_interactive_approval(
     body = json.loads(capsys.readouterr().out)
     assert body == {
         "decision": "transform",
-        "text": "Approved: docs/requirements.md, docs/backlog.md",
+        "text": (" Approve. \n\n[Loom] Approved: docs/requirements.md, docs/backlog.md"),
     }
     for path in ("docs/requirements.md", "docs/backlog.md"):
         assert "Status: Approved" in (tmp_path / path).read_text(encoding="utf-8")
+    assert "Status: Approved" in (tmp_path / "docs/architecture.md").read_text(encoding="utf-8")
 
 
 def test_hook_ignores_an_approval_from_a_non_interactive_source(

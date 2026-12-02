@@ -41,7 +41,7 @@ def make_project(root: Path, setup: dict[str, str]) -> None:
 
 @pytest.mark.parametrize("fixture_path", FIXTURE_FILES, ids=lambda path: path.name)
 def test_the_core_returns_the_recorded_decision(fixture_path: Path, tmp_path: Path) -> None:
-    """Test the core returns the recorded decision (R13)."""
+    """Test the core returns the recorded decision (R2, R13)."""
     fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
     event = fixture["protocol"]
     if event is None:
