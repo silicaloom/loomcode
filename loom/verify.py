@@ -269,7 +269,6 @@ def _deleted_tests(changes: Iterable[tuple[str, str]]) -> str | None:
 
 
 SKIP_RE = re.compile(r"\b(skip(if)?|xfail)\b")
-_ASSERT_RE = re.compile(r"\bassert\b")
 
 
 def _test_source(project: Project, commit: str, node_id: str) -> tuple[str, str] | None:
@@ -304,14 +303,23 @@ def _loosened(project: Project, red: str, head: str, node_id: str) -> str | None
     head_decorators, head_body = after
     if not SKIP_RE.search(red_decorators) and SKIP_RE.search(head_decorators):
         return f"verify: {node_id} was skipped (skip or xfail added) since the test commit"
-    red_asserts = len(_ASSERT_RE.findall(red_body))
-    head_asserts = len(_ASSERT_RE.findall(head_body))
-    if head_asserts < red_asserts:
+    removed = _assertions(red_body) - _assertions(head_body)
+    if removed:
         return (
             f"verify: {node_id} was loosened since the test commit "
-            f"({red_asserts} assertion(s) became {head_asserts})"
+            f"(the assertion '{sorted(removed)[0]}' was removed)"
         )
     return None
+
+
+def _assertions(body: str) -> set[str]:
+    """The normalized assertion expressions a test kept, for a removal comparison."""
+
+    return {
+        " ".join(node.strip().split())
+        for node in re.findall(r"\bassert\s+(.*)$", body, re.MULTILINE)
+        if node.strip()
+    }
 
 
 def _coverage_floor(text: str | None) -> int | None:
