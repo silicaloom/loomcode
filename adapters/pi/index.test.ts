@@ -351,6 +351,39 @@ test("a closed prerequisite gate is shown to the human and injects nothing", asy
   assert.equal(notifications[0].level, "error");
 });
 
+test("a turn_end inject surfaces the stage block as a hidden custom message", async () => {
+  const { pi, handlers } = fakeApi();
+  loom(pi, {
+    runCore: async () => ({
+      ok: true,
+      code: 0,
+      stdout: '{"decision":"inject","text":"[Loom] stage: build"}',
+      stderr: "",
+      decision: { decision: "inject", text: "[Loom] stage: build" },
+    }),
+  });
+
+  const entries = [
+    { type: "custom_message", customType: "existing", content: "keep", display: false },
+  ];
+  const result = await handlers.get("turn_end")!(
+    { turnIndex: 1, message: {}, toolResults: [], entries, outcome: "completed" },
+    { cwd: "/tmp/project", ui: { notify: () => {} } },
+  );
+
+  assert.deepEqual(result, {
+    entries: [
+      ...entries,
+      {
+        type: "custom_message",
+        customType: "loom-stage",
+        content: "[Loom] stage: build",
+        display: false,
+      },
+    ],
+  });
+});
+
 test("/loom:spec injects the real stage prompt with package root and free text", async () => {
   const root = mkdtempSync(join(tmpdir(), "loom-stage-"));
   try {

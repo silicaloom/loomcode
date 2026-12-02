@@ -46,7 +46,7 @@ project must be trusted before the declaration takes effect.
 | `input` (`source: "extension"` or unknown) | `human_prompt` with `source: "agent"` |
 | `tool_call` (`toolName: edit`/`write`/`bash`) | `tool_call` with `tool` normalized to `edit`, `write`, or `bash` and the native `input` preserved |
 | `tool_call` for any other tool | no protocol event; adapter stays inert |
-| `turn_end` | `turn_end` (`final: false`, `usage` extracted when present) |
+| `turn_end` | `turn_end` (`final: false`, `usage` extracted when present); an `inject` decision becomes a hidden `custom_message` stage block |
 | `agent_settled` | `turn_end` (`final: true`) |
 | `session_start` | `session_start` |
 
@@ -84,9 +84,14 @@ the real hook command returns the recorded decision.
 Decisions map back as:
 - `block` -> `{ block: true, reason }` on `tool_call`; on `input` the prompt is
   handled without reaching the agent and the reason is shown to the human
+- `block` on `turn_end` -> `{ block: true, reason }`, stopping the turn with
+  the check-failure tail and stage block visible to the agent
 - `transform` -> `{ action: "transform", text }` prompt replacement
-- `inject` -> `{ action: "transform", text }` for prompts (later injected as
-  system/context text where the harness supports it)
+- `inject` on `input` -> `{ action: "transform", text }` for prompts (later
+  injected as system/context text where the harness supports it)
+- `inject` on `turn_end` -> `{ entries: [...event.entries, custom_message] }`,
+  appending the `[Loom]` stage status block to the turn's context as a hidden
+  `custom_message` with `customType: "loom-stage"`
 - `report` -> `ctx.ui.notify(text, "info")` (human screen only, never agent context;
   a final `turn_end` report is thus displayed, never injected into the agent's
   context)

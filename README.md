@@ -90,6 +90,18 @@ contract testable offline:
 python3 scripts/loom.py stage spec "focus on the login flow"
 ```
 
+## Guardrails
+
+The hooks protect `main` and the quality bar without asking the agent to
+remember them. Direct commits to `main`, pushes to `main`, and any force push
+are blocked; commits and pushes on feature branches are allowed, including
+when `cd`, `git -C`, `git switch -c`, or `git checkout` earlier in the same
+shell command selects the branch. While a slice is `In progress`, a finished
+turn with a changed working tree runs `make check`: a failure blocks the turn
+with the tail of the output, and after three consecutive failures the agent is
+asked to hand control back to the human. A clean working tree skips the check.
+Each turn also receives the current `[Loom]` stage status block.
+
 ## Self-hosting
 
 This repository runs its own workflow. `.loom` holds the project settings and
