@@ -1,6 +1,8 @@
 {
   "event": "agent_settled",
-  "native": { "aborted": false },
+  "native": {
+    "aborted": false
+  },
   "cwd": "/project",
   "setup": {
     "requirements": "Approved",
@@ -27,10 +29,10 @@
   },
   "decision": {
     "decision": "allow",
-    "report": "step  role    input output cache_read cache_write reasoning   cost\nbuild builder 12480   3902      96320        4118      1204 0.0214"
+    "report": "step  role    input output cache_read cache_write reasoning   cost turns mean_ctx\nbuild builder 12480   3902      96320        4118      1204 0.0214     1   112918"
   },
   "expected": null,
   "notifications": [
-    "step  role    input output cache_read cache_write reasoning   cost\nbuild builder 12480   3902      96320        4118      1204 0.0214"
+    "step  role    input output cache_read cache_write reasoning   cost turns mean_ctx\nbuild builder 12480   3902      96320        4118      1204 0.0214     1   112918"
   ]
 }

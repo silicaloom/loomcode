@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 from collections.abc import Mapping
@@ -12,8 +13,22 @@ from typing import Any, TextIO
 
 from loom import __version__
 from loom.backlog import BacklogError, next_slice, notes_naming, set_status, slices
+from loom.child import messages_end, usage_objects
+from loom.child import run as child_run
+from loom.child import summary as child_summary
 from loom.project import DEFAULTS, DocumentError, LoomError, Project
 from loom.protocol import Decision, Event, ProtocolError, decode_event, encode
+from loom.review import (
+    build_prompt,
+    diff_path,
+    from_events,
+    prompt_path,
+    prompt_size,
+    review_set,
+    save_review,
+    saved_review,
+    stream_path,
+)
 from loom.rules import decide
 from loom.stages import StageError, prerequisite_problem, render, stage_names
 from loom.trace import build as build_trace
@@ -24,9 +39,12 @@ from loom.usage import (
     UsageError,
     active_step,
     append,
+    context_summary,
     format_table,
     pin_step,
+    report_once,
     steps,
+    total,
 )
 
 USAGE = """\
@@ -42,11 +60,26 @@ commands:
   trace            print the requirement-to-tests report, failing on gaps
   usage            print project-wide token totals per step and role
   usage-record     record one spawned session's usage against the active step
+  review           assemble the path-only review prompt, run the reviewer, cache
+                   the review by commit, and record its token usage
+  explore          run a bounded read-only child session for one slice and print
+                   only its summary, recording the child's token usage
+  budget           print the per-step context budget as a regression line
   hook             read one protocol:1 event on stdin, print one decision
   help             show this message
 """
 
 CHECK_COMMAND = ("make", "check")
+E2E_COMMAND = ("make", "e2e")
+REVIEW_TIMEOUT = 900
+REVIEW_COMMAND_ENV = "LOOM_REVIEW_COMMAND"
+REVIEW_BASE = "main"
+EXPLORE_COMMAND_ENV = "LOOM_EXPLORE_COMMAND"
+EXPLORE_TIMEOUT = 300
+EXPLORE_LINES = 60
+EXPLORE_CHARACTERS = 2000
+EXPLORE_MARKER = ".git/loom/explore-child"
+EXPLORE_STREAM = ".git/loom/explore.jsonl"
 CHECK_TAIL_LINES = 30
 STOP_GUARD_LIMIT = 3
 STOP_GUARD_PATH = ".git/loom/stop-guard"
@@ -118,9 +151,21 @@ def _working_tree_changed(project: Project) -> bool:
 def _make_check(project: Project) -> tuple[int, str]:
     """Run the configured completion check and return its exit code and output."""
 
+    return _run_target(project, CHECK_COMMAND)
+
+
+def _make_e2e(project: Project) -> tuple[int, str]:
+    """Run the end-to-end suite and return its exit code and combined output."""
+
+    return _run_target(project, E2E_COMMAND)
+
+
+def _run_target(project: Project, command: tuple[str, ...]) -> tuple[int, str]:
+    """Run one repository command and return its exit code and combined output."""
+
     try:
         result = subprocess.run(
-            list(CHECK_COMMAND),
+            list(command),
             cwd=project.root,
             capture_output=True,
             text=True,
@@ -320,6 +365,305 @@ def _usage(project: Project) -> int:
     return 0
 
 
+def _budget(project: Project) -> int:
+    """Print the per-step context budget; a regression line that never fails a build."""
+
+    print(context_summary(steps(project)))
+    return 0
+
+
+def _git(project: Project, *args: str) -> tuple[int, str]:
+    """Run one git query in the project root and return its exit code and stdout."""
+
+    try:
+        result = subprocess.run(
+            ["git", *args],
+            cwd=project.root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError as error:
+        return 1, str(error)
+    if result.returncode != 0:
+        return result.returncode, f"{result.stdout}\n{result.stderr}".strip()
+    return 0, result.stdout.strip()
+
+
+def _head_commit(project: Project) -> str | None:
+    """The commit under review, or None when the repository has no commits yet."""
+
+    code, output = _git(project, "rev-parse", "HEAD")
+    return output if code == 0 and output else None
+
+
+def _review_diff(project: Project, slice_id: str) -> tuple[list[str], str]:
+    """The changed paths and the saved diff of `main..HEAD`, or a failure message."""
+
+    code, changed = _git(project, "diff", "--name-only", f"{REVIEW_BASE}..HEAD")
+    if code != 0:
+        return [], f"review needs a {REVIEW_BASE} branch to diff against: {changed}"
+    code, diff = _git(project, "diff", f"{REVIEW_BASE}..HEAD")
+    if code != 0:
+        return [], diff
+    path = project.file(diff_path(slice_id))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"{diff}\n" if diff else "", encoding="utf-8")
+    return [line for line in changed.splitlines() if line.strip()], ""
+
+
+def _verify_gate(project: Project, slice_id: str) -> str | None:
+    """The deterministic verification gate, skipped only while `verify` is unimplemented."""
+
+    module = Path(__file__).with_name("verify.py")
+    if not module.is_file():
+        print(
+            f"[review] loom verify is not implemented yet; self-audit {slice_id} "
+            "against a proving test for every criterion",
+            file=sys.stderr,
+        )
+        return None
+    script = Path(__file__).resolve().parents[1] / "scripts" / "loom.py"
+    code, output = _run_target(project, (sys.executable, str(script), "verify", slice_id))
+    if code == 0:
+        return None
+    return f"refusing to review {slice_id}: loom verify failed\n\n{_check_tail(output, code)}"
+
+
+def _review_gate(project: Project, slice_id: str) -> str | None:
+    """The deterministic pre-review gate: nothing reviews a red tree (R6, R8)."""
+
+    for label, runner in (("make check", _make_check), ("make e2e", _make_e2e)):
+        code, output = runner(project)
+        if code != 0:
+            return f"refusing to review {slice_id}: {label} failed\n\n{_check_tail(output, code)}"
+    return _verify_gate(project, slice_id)
+
+
+def _print_prompt(project: Project, slice_id: str, commit: str, command: str | None) -> str:
+    """Write the path-only prompt and report its declared paths and size on stderr."""
+
+    changed, problem = _review_diff(project, slice_id)
+    if problem:
+        raise LoomError(problem)
+    declarations = review_set(project, slice_id, changed)
+    prompt = build_prompt(project, slice_id, commit, declarations)
+    characters, tokens = prompt_size(prompt)
+    path = project.file(prompt_path(slice_id))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(prompt, encoding="utf-8")
+    print(
+        f"[review] {prompt_path(slice_id)}: {characters} characters, "
+        f"~{tokens} prompt tokens, {len(declarations)} declared inputs",
+        file=sys.stderr,
+    )
+    for declaration in declarations:
+        print(f"[review]   {declaration}", file=sys.stderr)
+    if command is None:
+        print(
+            f"[review] set {REVIEW_COMMAND_ENV} or pass --command to run the reviewer; "
+            f"its usage is recorded against {slice_id}",
+            file=sys.stderr,
+        )
+    return prompt
+
+
+def _review_child(project: Project, slice_id: str, prompt: str, command: str) -> int:
+    """Spawn the reviewer through the shared child boundary and cache its result."""
+
+    try:
+        argv = shlex.split(command)
+    except ValueError as error:
+        return _fail(f"reviewer command is not a valid command line: {error}")
+    if not argv:
+        return _fail("reviewer command is empty")
+    result = child_run(argv, input=prompt, cwd=str(project.root), timeout=REVIEW_TIMEOUT)
+    stream = project.file(stream_path(slice_id))
+    stream.parent.mkdir(parents=True, exist_ok=True)
+    stream.write_text(result.stdout, encoding="utf-8")
+    if result.problem:
+        return _fail(f"reviewer {result.problem}")
+    if result.status != 0:
+        return _fail(
+            f"reviewer exited {result.status}; see {stream_path(slice_id)}\n\n"
+            f"{_check_tail(result.stderr.strip(), result.status)}"
+        )
+    try:
+        text, usages = from_events(result.stdout)
+        usage = total(usages)
+    except UsageError as error:
+        return _fail(f"reviewer usage is unusable: {error}")
+    if not text:
+        return _fail(f"reviewer produced no review text; see {stream_path(slice_id)}")
+
+    commit = _head_commit(project)
+    print(f"[review] saved {save_review(project, slice_id, commit or '', text)}", file=sys.stderr)
+    if usage:
+        append(project, {"step": slice_id, "role": "reviewer", "usage": usage})
+        print(
+            format_table(row for row in steps(project) if row["step"] == slice_id),
+            file=sys.stderr,
+        )
+    print(text, end="" if text.endswith("\n") else "\n")
+    return 0
+
+
+def _review(project: Project, args: list[str]) -> int:
+    slice_id: str | None = None
+    command: str | None = os.environ.get(REVIEW_COMMAND_ENV) or None
+    fresh = False
+    prompt_only = False
+    index = 0
+    while index < len(args):
+        argument = args[index]
+        if argument == "--command":
+            if index + 1 >= len(args):
+                return _usage_error("--command requires a reviewer command")
+            command = args[index + 1]
+            index += 2
+            continue
+        if argument == "--fresh":
+            fresh = True
+            index += 1
+            continue
+        if argument == "--prompt":
+            prompt_only = True
+            index += 1
+            continue
+        if argument.startswith("-"):
+            return _usage_error(f"unknown option '{argument}'")
+        if slice_id is not None:
+            return _usage_error("review accepts exactly one slice id")
+        slice_id = argument
+        index += 1
+    if slice_id is None:
+        return _usage_error("review requires a slice id (Snn)")
+    if all(item.id != slice_id for item in slices(project)):
+        return _fail(f"{slice_id}: unknown slice")
+
+    commit = _head_commit(project)
+    if commit is None:
+        return _fail("review needs at least one commit")
+    if not fresh:
+        cached = saved_review(project, slice_id, commit)
+        if cached is not None:
+            print(f"[review] cached for commit {commit}", file=sys.stderr)
+            print(cached, end="" if cached.endswith("\n") else "\n")
+            return 0
+    problem = _review_gate(project, slice_id)
+    if problem is not None:
+        return _fail(problem)
+
+    prompt = _print_prompt(project, slice_id, commit, None if prompt_only else command)
+    if command is None or prompt_only:
+        print(prompt, end="" if prompt.endswith("\n") else "\n")
+        return 0
+    return _review_child(project, slice_id, prompt, command)
+
+
+def _explore_prompt(command: str) -> str:
+    """The fixed read-only prompt that keeps the child's findings inside its summary."""
+
+    return (
+        "You are a read-only exploration sub-session.\n\n"
+        "- Use `grep` and `find` to locate before reading; do not glob with bash.\n"
+        "- Read files with a line or byte bound and batch independent calls.\n"
+        "- Do not edit, write, create, or run mutating commands.\n"
+        "- End with a short Markdown summary of what matters. Only your final "
+        "summary reaches the main session; raw tool output is discarded.\n\n"
+        f"Task:\n{command}\n"
+    )
+
+
+def _explore_command(project: Project) -> list[str]:
+    """The configured explore command; the core never names a harness (R16)."""
+
+    configured = os.environ.get(EXPLORE_COMMAND_ENV)
+    if not configured:
+        raise LoomError(
+            f"explore needs {EXPLORE_COMMAND_ENV}: a bounded read-only child "
+            "session command (see docs/design/usage.md)"
+        )
+    try:
+        argv = shlex.split(configured)
+    except ValueError as error:
+        raise LoomError(f"{EXPLORE_COMMAND_ENV} is not a valid command line: {error}") from None
+    marker = project.file(EXPLORE_MARKER)
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(_in_progress_slice(project) or "", encoding="utf-8")
+    return argv
+
+
+def _within_explore(project: Project) -> bool:
+    """Whether this process is already the child of another explore session."""
+
+    try:
+        return project.file(EXPLORE_MARKER).is_file()
+    except LoomError:
+        return False
+
+
+def explore_path() -> str:
+    """The captured explore child stream, kept under `.git/loom` for audit."""
+
+    return EXPLORE_STREAM
+
+
+def _explore(project: Project, args: list[str]) -> int:
+    """Run one bounded read-only child session and print only its final summary."""
+
+    separator = None
+    for index, argument in enumerate(args):
+        if argument == "--":
+            separator = index
+            break
+        if argument.startswith("-"):
+            return _usage_error(f"unknown option '{argument}'")
+    if separator is None:
+        return _usage_error("explore requires '--' before the bounded prompt")
+    command = " ".join(args[separator + 1 :]).strip()
+    if not command:
+        return _usage_error("explore requires a bounded prompt after '--'")
+
+    step = _in_progress_slice(project)
+    if step is None:
+        return _fail("no slice is In progress; explore runs only while a slice is in progress")
+    if _within_explore(project):
+        return _fail(f"already inside an explore session for {step}; run one exploration at a time")
+
+    argv = _explore_command(project)
+    if not argv:
+        return _fail("explore command is empty")
+    result = child_run(
+        argv,
+        input=_explore_prompt(command),
+        cwd=str(project.root),
+        timeout=EXPLORE_TIMEOUT,
+    )
+    stream = project.file(explore_path())
+    stream.parent.mkdir(parents=True, exist_ok=True)
+    stream.write_text(result.stdout, encoding="utf-8")
+
+    usage = total(usage_objects(result.stdout))
+    if usage:
+        try:
+            append(project, {"step": step, "role": "explorer", "usage": usage})
+        except UsageError as error:
+            print(f"[explore] usage not recorded: {error}", file=sys.stderr)
+    if result.problem:
+        return _fail(f"explore {result.problem}; see {explore_path()}")
+
+    text = messages_end(
+        child_summary(result.stdout), lines=EXPLORE_LINES, characters=EXPLORE_CHARACTERS
+    )
+    print(
+        f"[explore] bounded read-only child for {step}; only its summary is shown", file=sys.stderr
+    )
+    if text:
+        print(text)
+    return result.status
+
+
 def _trace(project: Project) -> int:
     trace = build_trace(project)
     problems = trace_problems(trace)
@@ -510,6 +854,8 @@ def _turn_end(event: Event, project: Project, decision: Decision) -> Decision:
         return Decision("inject", text=stage_block)
 
     report = format_table(row for row in steps(project) if row["step"] == step)
+    if not report_once(project, step):
+        report = ""
     if guard is not None and guard.decision == "block":
         return Decision("block", reason=guard.reason, report=report)
     if guard is not None:
@@ -562,6 +908,12 @@ def main(argv: list[str] | None = None) -> int:
             return _usage(project)
         if command == "usage-record":
             return _usage_record(project, rest)
+        if command == "review":
+            return _review(project, rest)
+        if command == "explore":
+            return _explore(project, rest)
+        if command == "budget":
+            return _budget(project)
     except LoomError as error:
         return _fail(str(error))
 

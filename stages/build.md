@@ -17,11 +17,18 @@ unrequested capabilities, later-slice work, or speculative abstractions.
 - Put the requirement marker (`(R<n>)`) in each proving test's docstring.
 - Commit only the tests as the slice's red test commit.
 
+## Context-efficiency rules
+
+Context cost dominates a slice, so keep each turn small: batch independent
+tool calls in one response, locate before reading with `grep` and `find`
+(never shell globbing), and read with a line or byte bound. Route open-ended
+discovery through a bounded child and keep only its summary:
+`python3 {{PACKAGE_ROOT}}/scripts/loom.py explore -- "<question>"`.
+
 ## 2. Green implementation and batched checks
 
 - Implement production code in the same warm session; no cold-start handoff.
-- Run `make check` once per batch of changes, not after every edit.
-- Fix the whole failing batch, then run `make check` once again; run
+- Run `make check` once per batch of changes, not after every edit; run
   `make e2e` once when behavior crosses the CLI.
 - Never skip, delete, or loosen a test, lint rule, or coverage floor.
 
@@ -35,11 +42,17 @@ Do not invoke the independent reviewer until, on the final candidate commit:
 - every acceptance criterion is self-audited against a test that genuinely
   proves it.
 
-If a gate fails, report the failing check and fix it first. Never review a red tree.
+A failed gate reports the failing check. Never review a red tree.
 
 ## 4. One independent review
 
-Run exactly one independent review after the gate passes.
+Run exactly one independent review after the gate passes; the core captures
+its usage for the step totals:
+
+```sh
+LOOM_REVIEW_COMMAND="pi --mode json --no-session --no-extensions --tools read,grep,find" \
+  python3 {{PACKAGE_ROOT}}/scripts/loom.py review <Snn>
+```
 
 - Review only the final candidate commit and apply
   `{{PACKAGE_ROOT}}/docs/design/review.md`.

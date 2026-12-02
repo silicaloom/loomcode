@@ -51,7 +51,8 @@ ALLOWED_INTERNAL_IMPORTS: dict[str, set[str]] = {
     "stages": {"project"},
     "usage": {"project", "backlog"},
     "verify": {"project", "backlog", "trace"},
-    "review": {"project", "backlog", "trace"},
+    "child": set(),
+    "review": {"project", "backlog", "trace", "child"},
     "runtime": {
         "__init__",
         "project",
@@ -62,13 +63,14 @@ ALLOWED_INTERNAL_IMPORTS: dict[str, set[str]] = {
         "protocol",
         "rules",
         "verify",
+        "child",
         "review",
     },
 }
 
 LINT_RULE_BASELINE = {"E", "F", "I", "UP", "B", "SIM"}
 COVERAGE_FLOOR_BASELINE = 85
-REQUIRED_CHECK_TARGETS = {"format", "lint", "unit", "adapter", "docs", "trace"}
+REQUIRED_CHECK_TARGETS = {"format", "lint", "unit", "adapter", "docs", "trace", "budget"}
 
 
 def _module_name(path: Path) -> str:
@@ -385,6 +387,7 @@ def test_make_check_runs_every_required_surface() -> None:
         ],
         "docs": ["scripts/check-docs.py"],
         "trace": ["scripts/loom.py", "trace"],
+        "budget": ["scripts/loom.py", "budget"],
         "e2e": ["tests/e2e"],
     }
     for target, fragments in expected.items():
@@ -392,3 +395,10 @@ def test_make_check_runs_every_required_surface() -> None:
         assert body, f"Makefile target '{target}' is missing"
         for fragment in fragments:
             assert fragment in body, f"Makefile target '{target}' lost '{fragment}'"
+
+
+def test_budget_target_never_fails_on_cost() -> None:
+    """Test the budget target reports a regression line without failing (R12, R14)."""
+
+    body = "\n".join(make_target_body(MAKEFILE.read_text(encoding="utf-8"), "budget"))
+    assert "-@" in body, "the budget line must never fail make check on a cost metric"

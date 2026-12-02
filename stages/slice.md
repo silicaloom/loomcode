@@ -9,6 +9,11 @@ disable-model-invocation: true
 
 Prepare exactly one vertical slice for the build stage.
 
+Context efficiency: batch independent tool calls in one response; locate
+before reading with `grep` and `find`, never shell globbing; read with a line
+or byte bound; route open-ended discovery through
+`python3 {{PACKAGE_ROOT}}/scripts/loom.py explore -- "<question>"`.
+
 1. Run `python3 {{PACKAGE_ROOT}}/scripts/loom.py next` to read the next slice
    and the notes from completed slices.
 2. Re-read the slice section in `docs/backlog.md` and the requirements it

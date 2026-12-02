@@ -119,6 +119,39 @@ Do **not** classify any of the following as `BLOCKING`:
 - Local environment or repository-settings facts that cannot be observed from
   the declared files.
 
+## Running the review
+
+`python3 scripts/loom.py review Snn` is the deterministic shell around the
+reviewer. It never calls a model by itself:
+
+1. **Cache first.** `.git/loom/review-Snn.md` wins while its `commit:` header
+ties it to `HEAD` (R14). `--fresh` ignores it.
+2. **Gate second.** `make check`, `make e2e`, and `loom verify Snn` (once
+S09 lands) must pass; a red tree stops before any reviewer runs (R6).
+3. **Prompt third.** The four declared inputs are assembled as absolute
+paths into `.git/loom/review-Snn-prompt.md`, the slice diff is saved to
+`.git/loom/<slice>.diff`, and their size is reported. Nothing is inlined.
+4. **Reviewer fourth.** `LOOM_REVIEW_COMMAND` or `--command` names the
+session to spawn. The prompt goes to its stdin, its stdout is kept at
+`.git/loom/review-Snn.jsonl`, the final review text is cached, and the usage
+it reported is recorded with role `reviewer` against the slice step.
+
+Without a configured command, `review` prints the prompt on stdout and its
+size report on stderr, so the caller can pipe it into a fresh read-only
+session and hand back the stream. `--prompt` forces that behaviour even when
+a command is configured.
+
+Touched module designs are derived from the changed paths: a changed
+`docs/design/*.md` file, a changed `docs/protocol.md`, or a changed
+`loom/<module>.py` whose `docs/design/<module>.md` exists. The fourth declared
+input says `none (no touched module design)` when nothing matches.
+
+The event stream is read once: one usage object per `turn_end`, never from
+partial `message_update` fragments, a native `cost` object flattened to its
+numeric total, malformed lines skipped, and `agent_end` messages used as a
+fallback for an aborted run. A metric the reviewer did not report stays
+absent and renders as `n/a` in the ledger rather than an estimate.
+
 ## Prompts
 
 ### Pass 1: Initial Independent Review Prompt

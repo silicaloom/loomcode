@@ -61,13 +61,14 @@ behind it (R19). Tests exercise modules through their public interfaces.
 | `loom/backlog.py` | `Slice`, `slices(project)`, `next_slice(project)`, `set_status(project, id, status)`, `notes_naming(project, id)`, `problems(project)`, `archive(project, version)` | Slice section parsing, status validation, single-`In progress` invariant, `Notes:` validation, note carry-forward, release archiving |
 | `loom/trace.py` | `build(project)`, `problems(trace)`, `report(trace)` | Extracting `R<n>` from requirements (FR and NFR), backlog criteria `(R<n>)`, and test markers `(R<n>)` |
 | `loom/stages.py` | `stage_names()`, `get(name)`, `render(name, request)`, `prerequisite_problem(project, name)`, `prompt_problems(root)` | Stage frontmatter, line budgets, package-root substitution, prerequisite gate mapping |
-| `loom/usage.py` | `active_step(project)`, `pin_step(project, step)`, `append(project, record)`, `steps(project)`, `format_table(steps)` | `.git/loom/usage.jsonl` persistence, separated token fields, `n/a` rendering, step boundaries, finished-slice pinning |
+| `loom/usage.py` | `active_step(project)`, `pin_step(project, step)`, `unpin_step(project)`, `report_once(project, key)`, `append(project, record)`, `steps(project)`, `total(sources)`, `format_table(steps)`, `format_summary(steps)`, `context_summary(steps)` | `.git/loom/usage.jsonl` persistence, separated token fields, `n/a` rendering, turns and mean-context-per-turn budget columns, step boundaries, one-shot finished-slice pinning, one report per step |
+| `loom/child.py` | `run(argv, *, input, cwd, timeout)`, `summary(stream)`, `usage_objects(stream)`, `messages_end(text, *, characters, lines)` | The bounded child-session boundary: spawning one sub-session, reading only its final summary, extracting one usage object per completed response, and hard character/line limits |
 | `loom/protocol.py` | `PROTOCOL_VERSION`, `decode_event(text)`, `Decision`, `encode(decision)` | Event schema, tool normalization (`edit`, `write`, `bash`), validation errors, JSON serialization |
 | `loom/rules.py` | `decide(event, view) -> Decision` | Approval matching, gated-document write protection, `main`/force-push protection, stop-guard logic. Pure: no I/O, no harness, no clock |
 | `loom/verify.py` | `verify_slice(project, slice_id)` | Temporary git worktree replay of test commit (must fail), `HEAD` run (must pass), anti-weakening test/config diff check |
 | `loom/review.py` | `build_prompt(project, slice_id)`, `saved_review(project, slice_id, commit)`, `save_review(...)` | Four-path read-only review set assembly, path-only prompts, commit-keyed caching under `.git/loom/review-Snn.md`, input-size reporting |
 | `loom/deliver.py` | `deliver_slice(project, slice_id)` | Approved-review gate, PR creation/reuse, required-check watch, squash merge, branch cleanup, local `main` fast-forward, failure reporting |
-| `loom/runtime.py` | `main(argv)` — `config`, `gate`, `stage`, `next`, `set-status`, `archive`, `status`, `trace`, `usage`, `usage-record`, `hook`, `verify`, `review`, `deliver` | CLI dispatch, filesystem and git I/O, state under `.git/loom/` |
+| `loom/runtime.py` | `main(argv)` — `config`, `gate`, `stage`, `next`, `set-status`, `archive`, `status`, `trace`, `usage`, `usage-record`, `budget`, `explore`, `hook`, `verify`, `review`, `deliver` | CLI dispatch, filesystem and git I/O, state under `.git/loom/` |
 | `templates/check-docs.py` | `check(root)`, `main(argv)` | Standalone vendored document check (`--version`) runnable with no plugin installed (ADR 0004) |
 
 ### Dependency direction
@@ -84,8 +85,10 @@ Enforced by a structure test (R19):
   `runtime`, `verify`, or `review`.
 - `loom/usage.py` depends on `project`, `backlog`, and the standard library,
   never on `runtime`, `verify`, or `review`.
+- `loom/child.py` depends only on the standard library, never on `runtime`,
+  any other core module, or a harness.
 - `loom/verify.py` and `loom/review.py` depend on `project`, `backlog`, and
-  `trace`, never on `runtime`.
+  `trace` (and `review` on `child`), never on `runtime`.
 - `loom/deliver.py` depends on `project`, `backlog`, and `review`, never on
   `runtime` or any harness adapter.
 - `loom/runtime.py` wires all modules together.
@@ -137,6 +140,34 @@ See [protocol.md](protocol.md) for the complete `protocol: 1` specification
 and event/decision tables. Adapters translate native events to protocol JSON
 on stdin and surface decisions (`allow`, `block`, `transform`, `inject`, plus
 human-only `report`) back to the harness.
+
+## Context Budget and the Child-Session Boundary
+
+On this repository a slice spends ~98% of its tokens on cache-read context and
+<1% on output, so cost is driven by turn count and per-turn context size, not
+by tool schemas (R12, R14). Two mechanisms keep that visible and bounded:
+
+- **Budget accounting.** `loom/usage.py` adds `turns` and `mean_ctx` (mean of
+  `input + cache_read + cache_write` per turn) to every step and role row. The
+  mean counts only context classes every turn reported and stays `n/a` when a
+  class is unreported, so it is never an estimate. `loom budget` and the
+  `make check` `budget` target print a per-step regression line offline, and
+  it never fails a build on cost.
+- **Child sessions.** `loom/child.py` is the single boundary both `loom review`
+  and `loom explore` sit behind: it spawns one child, reads one usage object
+  per completed response, and returns only the child's final summary. Raw tool
+  output from the child never reaches the main context. `loom explore` feeds a
+  fixed read-only prompt to a bounded child (`read,grep,find` only, no
+  extensions), refuses while no slice is `In progress`, refuses to nest, prints
+  only the final summary, and passes the child's exit status through. `loom
+  review` reuses the same boundary but keys its result to a commit and never
+  truncates findings, so a review is reproduced verbatim.
+
+The core never names a harness: the explore and review child commands come
+from `LOOM_EXPLORE_COMMAND` / `LOOM_REVIEW_COMMAND`, which the adapter documents
+(R16). The declared discovery surface prefers `grep` and `find` over shell
+`glob`; the pi project settings add them to the default `read,bash,edit,write`
+tool set.
 
 ## Quality & Verification Surface
 

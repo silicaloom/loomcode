@@ -82,6 +82,17 @@ def test_no_tracked_file_names_a_legacy_third_party_workflow_product() -> None:
     assert legacy_name_violations(ROOT) == []
 
 
+def test_pi_settings_enable_structured_discovery_tools() -> None:
+    """Test the declared tool surface adds the structured discovery tools (R16)."""
+
+    settings = json.loads(PI_SETTINGS.read_text(encoding="utf-8"))
+    tools = settings["defaultTools"]
+    assert tools[:2] == ["+grep", "+find"], "grep and find must join the default surface"
+    assert all(entry.startswith(("+", "-")) for entry in tools), (
+        "additions must not replace the default read/bash/edit/write surface"
+    )
+
+
 def test_legacy_name_guard_detects_a_planted_name(tmp_path: Path) -> None:
     name = _LEGACY_NAMES[0]
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
