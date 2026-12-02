@@ -356,15 +356,34 @@ class _Worktree:
             self.directory.cleanup()
 
 
-def _proving_tests(project: Project) -> dict[str, set[str]]:
-    """The proving node ids for every requirement some test carries a marker for."""
+def _proving_tests(project: Project, changed_tests: set[str]) -> dict[str, set[str]]:
+    """The proving node ids per requirement that the slice's own tests carry.
+
+    A slice's proving test is one it introduced or changed between the red
+    commit and `HEAD`, so a pre-existing test that merely shares a requirement
+    marker never stands in for a criterion the slice must prove.
+    """
 
     tests_for: dict[str, set[str]] = {}
     trace = build_trace(project)
     for test in trace.tests:
+        path = test.id.split("::", 1)[0]
+        if path not in changed_tests:
+            continue
         for marker in test.requirements:
             tests_for.setdefault(marker, set()).add(test.id)
     return tests_for
+
+
+def _changed_test_files(project: Project, red: str, head: str) -> set[str]:
+    """Test files the slice introduced at its red commit or touched since."""
+
+    base = f"{red}^"
+    if _git(project, "rev-parse", "--verify", "--quiet", base)[0] != 0:
+        empty = _git(project, "hash-object", "-t", "tree", "/dev/null")[1]
+        base = empty if empty else red
+    changes = _changes(project, base, head)
+    return {path for path, status in changes if path.startswith("tests/") and status != "D"}
 
 
 def verify_slice(project: Project, slice_id: str, *, test_commit: str | None = None) -> Result:
@@ -378,7 +397,11 @@ def verify_slice(project: Project, slice_id: str, *, test_commit: str | None = N
 
     problems: list[str] = list(_anti_weakening(project, red, head))
     criteria = _criteria(project, slice_id)
-    tests_for = _proving_tests(project)
+    try:
+        changed = _changed_test_files(project, red, head)
+    except VerifyError as error:
+        return Result(slice_id, (), (str(error),))
+    tests_for = _proving_tests(project, changed)
     node_ids = _all_node_ids(tests_for)
 
     try:
@@ -396,21 +419,22 @@ def verify_slice(project: Project, slice_id: str, *, test_commit: str | None = N
             verdicts.append(Verdict(slice_id, text, requirement, None, False, False))
             problems.append(f"verify {slice_id}: no proving test for '{text}'")
             continue
-        node_id = node_ids[0]
-        red_ok = node_id not in red_run.passing
-        green_ok = node_id in green_run.passing
-        verdicts.append(Verdict(slice_id, text, requirement, node_id, red_ok, green_ok))
-        if not (red_ok and green_ok):
-            if red_ok and not green_ok:
-                problems.append(
-                    f"verify {slice_id}: {node_id} passes at the test commit but fails at "
-                    f"HEAD: '{text}'"
-                )
-            elif not red_ok:
-                problems.append(
-                    f"verify {slice_id}: {node_id} did not fail at the test commit "
-                    f"(it was not red-first): '{text}'"
-                )
+        proving = sorted(node_ids)
+        red_ok = all(node not in red_run.passing for node in proving)
+        green_ok = all(node in green_run.passing for node in proving)
+        verdicts.append(Verdict(slice_id, text, requirement, proving[0], red_ok, green_ok))
+        if not red_ok:
+            already = ", ".join(node for node in proving if node in red_run.passing)
+            problems.append(
+                f"verify {slice_id}: {already} did not fail at the test commit "
+                f"(it was not red-first): '{text}'"
+            )
+        elif not green_ok:
+            failing = ", ".join(node for node in proving if node not in green_run.passing)
+            problems.append(
+                f"verify {slice_id}: {failing} passes at the test commit but fails at "
+                f"HEAD: '{text}'"
+            )
     return Result(slice_id, tuple(verdicts), tuple(problems))
 
 
