@@ -39,10 +39,11 @@ class VerifyError(LoomError):
 
 @dataclass(frozen=True)
 class TestRun:
-    """The passing and failing test node ids of one pytest run."""
+    """The passing, failing, and erroring test node ids of one pytest run."""
 
-    passing: tuple[str, ...]
-    failing: tuple[str, ...]
+    passing: tuple[str, ...] = ()
+    failing: tuple[str, ...] = ()
+    errors: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -210,41 +211,31 @@ def record_test_commit(project: Project, slice_id: str, commit: str) -> str:
 def _pytest(
     worktree: Path, node_ids: Iterable[str], environ: Mapping[str, str] | None = None
 ) -> TestRun:
-    """Run pytest verbosely at one node id per call, collecting node results."""
+    """Run pytest for every node id in one process and read each node's outcome.
 
-    passing: list[str] = []
-    failing: list[str] = []
-    for node_id in node_ids:
-        try:
-            result = subprocess.run(
-                [
-                    "python3",
-                    "-m",
-                    "pytest",
-                    "-q",
-                    "-p",
-                    "no:cacheprovider",
-                    "-v",
-                    node_id,
-                ],
-                cwd=worktree,
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=COMMIT_TIMEOUT,
-                env=dict(environ) if environ is not None else None,
-            )
-        except (OSError, subprocess.SubprocessError):
-            failing.append(node_id)
-            continue
-        passed, failed = parse_test_ids(f"{result.stdout}\n{result.stderr}")
-        if node_id in failed:
-            failing.append(node_id)
-        elif result.returncode == 0 and (node_id in passed or not failed):
-            passing.append(node_id)
-        else:
-            failing.append(node_id)
-    return TestRun(tuple(passing), tuple(failing))
+    A node that is neither reported PASSED nor FAILED (a collection error,
+    a missing module, an uncollected id) is recorded as *error*, so a caller
+    can never mistake "the test never ran" for "the test failed".
+    """
+
+    nodes = list(node_ids)
+    if not nodes:
+        return TestRun()
+    try:
+        result = subprocess.run(
+            ["python3", "-m", "pytest", "-p", "no:cacheprovider", "-v", *nodes],
+            cwd=worktree,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=COMMIT_TIMEOUT,
+            env=dict(environ) if environ is not None else None,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return TestRun(errors=tuple(nodes))
+    passed, failed = parse_test_ids(f"{result.stdout}\n{result.stderr}")
+    errors = tuple(sorted(set(nodes) - set(passed) - set(failed)))
+    return TestRun(passing=passed, failing=failed, errors=errors)
 
 
 def _changes(project: Project, base: str, target: str) -> list[tuple[str, str]]:
@@ -474,22 +465,21 @@ def verify_slice(
         proving = _select_proving(candidates, red_run, green_run)
         if not proving:
             verdicts.append(Verdict(slice_id, text, requirement, None, False, False))
-            already = ", ".join(sorted(node for node in candidates if node in red_run.passing))
-            failing = ", ".join(
-                sorted(node for node in candidates if node not in green_run.passing)
-            )
-            if already and failing:
-                problems.append(
-                    f"verify {slice_id}: {already} passed at the test commit and {failing} "
-                    f"fails at HEAD: '{text}'"
+            already = sorted(node for node in candidates if node in red_run.passing)
+            uncollected = sorted(node for node in candidates if node in red_run.errors)
+            lost = sorted(node for node in candidates if node not in green_run.passing)
+            parts: list[str] = []
+            if already:
+                parts.append(f"{', '.join(already)} passed at the test commit")
+            if uncollected:
+                parts.append(
+                    f"{', '.join(uncollected)} never ran at the test commit "
+                    "(collection error, not a red failure)"
                 )
-            elif already:
-                problems.append(
-                    f"verify {slice_id}: {already} did not fail at the test commit "
-                    f"(it was not red-first): '{text}'"
-                )
-            elif failing:
-                problems.append(f"verify {slice_id}: {failing} fails at HEAD: '{text}'")
+            if lost:
+                parts.append(f"{', '.join(lost)} does not pass at HEAD")
+            if parts:
+                problems.append(f"verify {slice_id}: " + "; ".join(parts) + f": '{text}'")
             else:
                 problems.append(f"verify {slice_id}: no proving test for '{text}'")
             continue
@@ -499,14 +489,15 @@ def verify_slice(
 
 
 def _select_proving(candidates: set[str], red_run: TestRun, green_run: TestRun) -> list[str]:
-    """The slice's own tests for a requirement that went red at the test commit.
+    """The slice's own tests for a requirement that genuinely failed at the test commit.
 
-    A test that already passed there cannot prove red-before-green, so it is
-    dropped rather than standing in for a criterion it never exercised. When
-    several tests went red, every one of them must also pass at `HEAD`.
+    Only a *reported failure* proves red-before-green. A test that passed, or
+    one that never collected (a `ModuleNotFoundError`, a collection error, an
+    uncollected id), proves nothing, so neither stands in for a criterion, and
+    when several tests failed every one of them must also pass at `HEAD`.
     """
 
-    red_first = sorted(node for node in candidates if node not in red_run.passing)
+    red_first = sorted(node for node in candidates if node in red_run.failing)
     return [node for node in red_first if node in green_run.passing]
 
 

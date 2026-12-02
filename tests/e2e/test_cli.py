@@ -713,6 +713,7 @@ def write_verify_project(root: Path) -> None:
         '    """Done (R1)."""\n    assert value() == 1\n',
         encoding="utf-8",
     )
+    (root / "v_one.py").write_text("def value() -> int:\n    return 2\n", encoding="utf-8")
     (root / "Makefile").write_text(
         "COVERAGE_FLOOR ?= 85\ncheck:\n\t@true\n\ne2e:\n\t@true\n", encoding="utf-8"
     )

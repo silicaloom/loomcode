@@ -72,10 +72,10 @@ without failing.
 `loom verify Snn [--test-commit <sha>] [--record]` prints one block per
 criterion (`red: pass, green: pass` plus its proving test) and exits 1 with
 every problem on stderr when anything is unproven or weakened. With `--record`
-it first writes the test commit marker. It runs zero model calls and touches
-no network: `make check`, `make e2e`, and the temporary worktree are all
-local subprocesses (R15), so the gate is cheap enough to run before the
-model-based review (R14).
+it first writes the test commit marker. It runs zero model calls and touches no network: it invokes only `git` and
+`python3 -m pytest` locally (R15), so the gate is cheap enough to run before
+the model-based review (R14). `loom review` runs `make check` and `make e2e`
+itself and then calls `verify` as its second gate.
 
 `loom review` calls `verify` as its second gate: a red tree reports the
 failing check and never reaches the reviewer.

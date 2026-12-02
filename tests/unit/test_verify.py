@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import socket
 import subprocess
 from pathlib import Path
 
@@ -54,6 +55,7 @@ def write_project(root: Path, backlog: str, *, test_docstrings: str = "Done (R1)
         encoding="utf-8",
     )
     (root / "Makefile").write_text("check:\n\t@true\n\ne2e:\n\t@true\n", encoding="utf-8")
+    (root / "v_one.py").write_text("def value() -> int:\n    return 2\n", encoding="utf-8")
 
 
 def red_backlog() -> str:
@@ -61,7 +63,7 @@ def red_backlog() -> str:
 
 
 def implement(root: Path) -> None:
-    """The green implementation of `v_one`, imported by the red test."""
+    """The green implementation: `v_one` stops returning 2, so the red test now passes."""
 
     (root / "v_one.py").write_text("def value() -> int:\n    return 1\n", encoding="utf-8")
 
@@ -160,7 +162,41 @@ def test_verify_fails_when_a_test_passes_at_the_red_commit(tmp_path: Path) -> No
     result = verify_slice(project, "S01", test_commit=red)
     assert not result.ok
     assert "It works. (R1)" in " ".join(result.problems)
-    assert "red" in " ".join(result.problems)
+    assert "passed at the test commit" in " ".join(result.problems)
+
+
+def test_verify_run_separates_failures_from_collection_errors(tmp_path: Path) -> None:
+    """Test a pytest run records a never-collected node as an error (R5)."""
+
+    from loom.verify import _pytest
+
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests/test_gone.py").write_text(
+        'import missing_module\n\n\ndef test_gone() -> None:\n    """Done (R1)."""\n',
+        encoding="utf-8",
+    )
+    run = _pytest(tmp_path, ("tests/test_gone.py::test_gone",))
+    assert run.errors == ("tests/test_gone.py::test_gone",)
+    assert run.failing == ()
+
+
+def test_a_collection_error_is_never_a_red_failure(tmp_path: Path) -> None:
+    """Test a never-collected test is reported as an error, not a red failure (R5)."""
+
+    write_project(tmp_path, red_backlog(), test_docstrings="Done (R1)")
+    (tmp_path / "tests/test_one.py").write_text(
+        'import missing_module\n\n\ndef test_one() -> None:\n    """Done (R1)."""\n'
+        "    missing_module.value()\n",
+        encoding="utf-8",
+    )
+    project = Project(tmp_path)
+    red = commit(tmp_path, "red")
+    implement(tmp_path)
+    commit(tmp_path, "green")
+
+    result = verify_slice(project, "S01", test_commit=red)
+    assert not result.ok
+    assert "never ran at the test commit" in " ".join(result.problems)
 
 
 def test_verify_rejects_a_test_deleted_between_red_and_head(tmp_path: Path) -> None:
@@ -210,17 +246,30 @@ def test_verify_rejects_a_removed_lint_rule(tmp_path: Path) -> None:
 
 
 def test_verify_completes_offline_with_zero_model_calls(tmp_path: Path, monkeypatch) -> None:
-    """Test verify runs deterministically without spawning a model session (R15)."""
+    """Test verify runs with no network access and no model session spawned (R15)."""
 
     write_project(tmp_path, red_backlog(), test_docstrings="Done (R1)")
-    monkeypatch.setenv("LOOM_REVIEW_COMMAND", "false")
-    monkeypatch.setenv("LOOM_EXPLORE_COMMAND", "false")
     project = Project(tmp_path)
     red = commit(tmp_path, "red")
     implement(tmp_path)
     commit(tmp_path, "green")
-    result = verify_slice(project, "S01", test_commit=red)
+    sentinel = tmp_path / "child-ran"
+    environ = {
+        **os.environ,
+        "LOOM_REVIEW_COMMAND": f"touch {sentinel}",
+        "LOOM_EXPLORE_COMMAND": f"touch {sentinel}",
+    }
+    socket_attempts: list[object] = []
+
+    def refuse_socket(*args: object, **kwargs: object) -> object:
+        socket_attempts.append(args)
+        raise AssertionError("verify must not open a network socket")
+
+    monkeypatch.setattr(socket, "socket", refuse_socket)
+    result = verify_slice(project, "S01", test_commit=red, environ=environ)
     assert result.ok
+    assert socket_attempts == []
+    assert not sentinel.exists()
 
 
 def test_verify_runs_purely_before_any_model_review(tmp_path: Path) -> None:
@@ -233,8 +282,11 @@ def test_verify_runs_purely_before_any_model_review(tmp_path: Path) -> None:
     commit(tmp_path, "green")
     sentinel = tmp_path / "child-ran"
     failing = f"touch {sentinel}"
-    commands = {"LOOM_REVIEW_COMMAND": failing, "LOOM_EXPLORE_COMMAND": failing}
-    environ = {**os.environ, **commands}
+    environ = {
+        **os.environ,
+        "LOOM_REVIEW_COMMAND": failing,
+        "LOOM_EXPLORE_COMMAND": failing,
+    }
 
     result = verify_slice(project, "S01", test_commit=red, environ=environ)
     assert result.ok
