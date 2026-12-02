@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -223,16 +224,61 @@ def test_verify_completes_offline_with_zero_model_calls(tmp_path: Path, monkeypa
 
 
 def test_verify_runs_purely_before_any_model_review(tmp_path: Path) -> None:
-    """Test verify never invokes a reviewer; it only runs deterministic commands (R14)."""
+    """Test verify never spawns a reviewer or explorer; only deterministic checks (R14)."""
+
+    write_project(tmp_path, red_backlog(), test_docstrings="Done (R1)")
+    project = Project(tmp_path)
+    red = commit(tmp_path, "red")
+    implement(tmp_path)
+    commit(tmp_path, "green")
+    sentinel = tmp_path / "child-ran"
+    failing = f"touch {sentinel}"
+    commands = {"LOOM_REVIEW_COMMAND": failing, "LOOM_EXPLORE_COMMAND": failing}
+    environ = {**os.environ, **commands}
+
+    result = verify_slice(project, "S01", test_commit=red, environ=environ)
+    assert result.ok
+    assert not sentinel.exists()
+
+
+def test_verify_rejects_a_skipped_proving_test(tmp_path: Path) -> None:
+    """Test verify fails if a proving test was skipped since the red commit (R6)."""
 
     write_project(tmp_path, red_backlog())
     project = Project(tmp_path)
-    commit(tmp_path, "red")
+    red = commit(tmp_path, "red")
     (tmp_path / "tests/test_one.py").write_text(
-        'def test_one() -> None:\n    """Done (R1)."""\n    assert 1 == 1\n    x\n',
+        'import pytest\n\n\n@pytest.mark.skip(reason="later")\n'
+        'def test_one() -> None:\n    """Done (R1)."""\n    assert value() == 1\n',
         encoding="utf-8",
     )
-    commit(tmp_path, "green")
-    result = verify_slice(project, "S01", test_commit="HEAD~1")
-    assert result.exit_code != 2
-    assert "review" not in " ".join(result.problems).lower()
+    implement(tmp_path)
+    commit(tmp_path, "skip the test")
+
+    result = verify_slice(project, "S01", test_commit=red)
+    assert not result.ok
+    assert any("skipped" in problem for problem in result.problems)
+
+
+def test_verify_rejects_a_loosened_proving_test(tmp_path: Path) -> None:
+    """Test verify fails if a proving test lost an assertion since the red commit (R6)."""
+
+    write_project(tmp_path, red_backlog(), test_docstrings="Done (R1)")
+    (tmp_path / "tests/test_one.py").write_text(
+        'from v_one import value\n\n\ndef test_one() -> None:\n    """Done (R1)."""\n'
+        "    assert value() == 1\n    assert value() + 1 == 2\n",
+        encoding="utf-8",
+    )
+    project = Project(tmp_path)
+    red = commit(tmp_path, "red")
+    (tmp_path / "tests/test_one.py").write_text(
+        'from v_one import value\n\n\ndef test_one() -> None:\n    """Done (R1)."""\n'
+        "    assert value() == 1\n",
+        encoding="utf-8",
+    )
+    implement(tmp_path)
+    commit(tmp_path, "loosen the test")
+
+    result = verify_slice(project, "S01", test_commit=red)
+    assert not result.ok
+    assert any("loosened" in problem for problem in result.problems)

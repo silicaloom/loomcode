@@ -8,11 +8,12 @@ network; every check is a local subprocess.
 
 from __future__ import annotations
 
+import ast
 import re
 import subprocess
 import tempfile
 import tomllib
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -23,7 +24,6 @@ from loom.trace import build as build_trace
 MARKER = ".git/loom/verify"
 MAKEFILE = "Makefile"
 PYPROJECT = "pyproject.toml"
-LINT_BASELINE = {"E", "F", "I", "UP", "B", "SIM"}
 COVERAGE_FLOOR_RE = re.compile(r"COVERAGE_FLOOR\s*[?:]?=\s*(\d+)")
 RESULT_RE = re.compile(r"(?P<id>[^\s:]+(?:::[^\s:]+)+) (?P<outcome>PASSED|FAILED|ERROR)")
 COMMIT_TIMEOUT = 600
@@ -207,7 +207,9 @@ def record_test_commit(project: Project, slice_id: str, commit: str) -> str:
     return f"{MARKER} {slice_id}={commit}"
 
 
-def _pytest(worktree: Path, node_ids: Iterable[str]) -> TestRun:
+def _pytest(
+    worktree: Path, node_ids: Iterable[str], environ: Mapping[str, str] | None = None
+) -> TestRun:
     """Run pytest verbosely at one node id per call, collecting node results."""
 
     passing: list[str] = []
@@ -230,6 +232,7 @@ def _pytest(worktree: Path, node_ids: Iterable[str]) -> TestRun:
                 text=True,
                 check=False,
                 timeout=COMMIT_TIMEOUT,
+                env=dict(environ) if environ is not None else None,
             )
         except (OSError, subprocess.SubprocessError):
             failing.append(node_id)
@@ -256,19 +259,58 @@ def _changes(project: Project, base: str, target: str) -> list[tuple[str, str]]:
     return changes
 
 
-def _test_files(changes: Iterable[tuple[str, str]]) -> set[str]:
-    return {path for path, _status in changes if path.startswith("tests/")}
+def _deleted_tests(changes: Iterable[tuple[str, str]]) -> str | None:
+    """The first test file deleted between the test commit and `HEAD`, or None."""
 
-
-def _deleted_tests(project: Project, changes: Iterable[tuple[str, str]], tests: Iterable[str]):
     for path, status in changes:
-        if status == "D":
+        if status == "D" and path.startswith("tests/"):
             return f"verify: {path} was deleted between the test commit and HEAD"
-    for node_id in tests:
-        path = node_id.split("::", 1)[0]
-        for changed, status in changes:
-            if changed == path and status == "D":
-                return f"verify: {node_id} was deleted between the test commit and HEAD"
+    return None
+
+
+SKIP_RE = re.compile(r"\b(skip(if)?|xfail)\b")
+_ASSERT_RE = re.compile(r"\bassert\b")
+
+
+def _test_source(project: Project, commit: str, node_id: str) -> tuple[str, str] | None:
+    """The function body and decorators of one test at one commit, or None."""
+
+    path, _, function = node_id.partition("::")
+    if not function or path.count("::"):
+        return None
+    text = _at(project, commit, path)
+    if text is None:
+        return None
+    try:
+        tree = ast.parse(text, filename=path)
+    except SyntaxError:
+        return None
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == function:
+            decorators = "".join(ast.unparse(item) for item in node.decorator_list)
+            body = ast.unparse(node)
+            return decorators, body
+    return None
+
+
+def _loosened(project: Project, red: str, head: str, node_id: str) -> str | None:
+    """Whether a proving test was skipped or had assertions removed since the red commit."""
+
+    before = _test_source(project, red, node_id)
+    after = _test_source(project, head, node_id)
+    if before is None or after is None:
+        return None
+    red_decorators, red_body = before
+    head_decorators, head_body = after
+    if not SKIP_RE.search(red_decorators) and SKIP_RE.search(head_decorators):
+        return f"verify: {node_id} was skipped (skip or xfail added) since the test commit"
+    red_asserts = len(_ASSERT_RE.findall(red_body))
+    head_asserts = len(_ASSERT_RE.findall(head_body))
+    if head_asserts < red_asserts:
+        return (
+            f"verify: {node_id} was loosened since the test commit "
+            f"({red_asserts} assertion(s) became {head_asserts})"
+        )
     return None
 
 
@@ -304,16 +346,20 @@ def _anti_weakening(project: Project, red: str, head: str) -> list[str]:
     changes = _changes(project, red, head)
     problems: list[str] = []
 
-    deleted = _deleted_tests(project, changes, ())
+    deleted = _deleted_tests(changes)
     if deleted is not None:
         problems.append(deleted)
 
     with _Worktree(project, red) as red_tree:
         red_tests = {test.id for test in build_trace(Project(red_tree)).tests}
     head_tests = {test.id for test in build_trace(project).tests}
-    for node_id in sorted(red_tests - head_tests):
-        if not any(problem.endswith(node_id) for problem in problems):
+    for node_id in sorted(red_tests):
+        if node_id not in head_tests:
             problems.append(f"verify: {node_id} was deleted between the test commit and HEAD")
+            continue
+        loosened = _loosened(project, red, head, node_id)
+        if loosened is not None:
+            problems.append(loosened)
 
     red_rules = _lint_rules(_at(project, red, PYPROJECT))
     current_rules = _lint_rules(_at(project, head, PYPROJECT))
@@ -386,7 +432,13 @@ def _changed_test_files(project: Project, red: str, head: str) -> set[str]:
     return {path for path, status in changes if path.startswith("tests/") and status != "D"}
 
 
-def verify_slice(project: Project, slice_id: str, *, test_commit: str | None = None) -> Result:
+def verify_slice(
+    project: Project,
+    slice_id: str,
+    *,
+    test_commit: str | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> Result:
     """Prove red-before-green per criterion and that checks were not weakened."""
 
     try:
@@ -406,19 +458,14 @@ def verify_slice(project: Project, slice_id: str, *, test_commit: str | None = N
 
     try:
         with _Worktree(project, red) as red_tree:
-            red_run = _pytest(red_tree, node_ids)
+            red_run = _pytest(red_tree, node_ids, environ)
         with _Worktree(project, head) as head_tree:
-            green_run = _pytest(head_tree, node_ids)
+            green_run = _pytest(head_tree, node_ids, environ)
     except VerifyError as error:
         return Result(slice_id, (), (str(error),))
 
     verdicts: list[Verdict] = []
     for text, requirement in criteria:
-        node_ids = sorted(tests_for.get(requirement, set())) if requirement else []
-        if not node_ids:
-            verdicts.append(Verdict(slice_id, text, requirement, None, False, False))
-            problems.append(f"verify {slice_id}: no proving test for '{text}'")
-            continue
         candidates = tests_for.get(requirement, set()) if requirement else set()
         proving = _select_proving(candidates, red_run, green_run)
         if not proving:

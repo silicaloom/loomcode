@@ -48,9 +48,12 @@ so a summary never becomes a test id.
 
 Between the test commit and `HEAD`, `_anti_weakening` fails when:
 
-- a test file or test function present at the test commit is gone at `HEAD`
-  (the trace of the checked-out test commit is compared with the trace at
-  `HEAD`), so a deleted or skipped test is caught;
+- a test file present at the test commit is gone at `HEAD`, or a test
+  function present there is gone at `HEAD` (the trace of the checked-out test
+  commit is compared with the trace at `HEAD`);
+- a proving test was **skipped** (`skip`/`skipif`/`xfail` added to its
+  decorators) or **loosened** (its `assert` count dropped) between the test
+  commit and `HEAD`, compared function by function with `ast`;
 - the selected `ruff` lint rules shrank (the rule set at the test commit is
   compared with `HEAD`, not a fixed baseline, so a repository may start
   smaller but never get smaller during a slice);

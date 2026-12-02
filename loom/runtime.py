@@ -698,7 +698,10 @@ def _verify(project: Project, args: list[str]) -> int:
         if remember:
             if test_commit is None:
                 return _usage_error("--record requires --test-commit <sha>")
-            recorded = record_test_commit(project, slice_id, test_commit)
+            try:
+                recorded = record_test_commit(project, slice_id, test_commit)
+            except OSError as error:
+                return _fail(f"cannot record the test commit: {error}")
             print(f"[verify] recorded {recorded}", file=sys.stderr)
         result = verify_slice(project, slice_id, test_commit=test_commit)
     except VerifyError as error:
