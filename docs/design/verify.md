@@ -21,9 +21,11 @@ acceptance criteria from `backlog.slices`, the `(R<n>)` markers every proving
 test carries from `trace.build`, and runs pytest twice in a temporary
 `git worktree` (`git worktree add --detach`), removed on exit:
 
-1. **Red.** At the test commit the proving test for each criterion must not
-   pass. A criterion whose test already passed there is reported as not
-   red-first, naming the criterion.
+1. **Red.** At the test commit the proving test for each criterion must
+   genuinely fail: pytest reports PASSED or FAILED, or the test's own file
+   cannot import yet (the normal red state for a slice that adds a new
+   module, reported as `ERROR <file>`). A test that passed there, or a node
+   pytest never collected at all, proves nothing and is reported by name.
 2. **Green.** At `HEAD` the same test must pass. A test that fails at `HEAD`
    is reported as such, naming the criterion.
 
@@ -42,7 +44,11 @@ there are no problems and every verdict is red-and-green.
 
 `parse_test_ids` reads one passing or failing node id per pytest line,
 tolerating pytest's absolute-path prefix, and ignores the trailing count line
-so a summary never becomes a test id.
+so a summary never becomes a test id. `TestRun` keeps three outcomes apart —
+`passing`, `failing`, and `errored` (the test's own module failed to import) —
+plus `errors` for a node pytest never collected; only `failing` and `errored`
+prove a red state, so "the test never ran" can never be read as "the test
+failed".
 
 ## Anti-weakening
 
