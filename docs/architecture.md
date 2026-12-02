@@ -24,6 +24,19 @@ the core inspects the project's plain-text files and prints **one protocol
 decision**, and the adapter surfaces that decision natively. The core never
 imports, names, detects, or guesses a harness.
 
+## Terminology: slice delivery vs release
+
+- **Slice delivery** (`loom deliver Snn`, R20): the per-slice pre-merge path.
+  It pushes the slice branch, opens or reuses one pull request, waits for the
+  required CI checks, squash-merges into `main`, deletes the slice branch,
+  and fast-forwards the local checkout. It does not cut a version.
+- **Release** (the `release` stage, R11): the versioned release cut. It
+  updates `CHANGELOG.md`, archives completed slices, tags an annotated
+  `vX.Y.Z`, and stops for human acceptance.
+- **Release report**: the human-approved `docs/releases/vX.Y.Z.md` artifact
+  produced by a release. It maps requirements to results and proving tests;
+  it is not a pull-request delivery log.
+
 ## Stack
 
 | Concern | Choice | Why |
@@ -33,7 +46,7 @@ imports, names, detects, or guesses a harness.
 | First adapter | TypeScript pi package (`adapters/pi/`) | Loaded natively by pi with no extra runtime packages (R13, ADR 0002) |
 | Harness seam | Versioned JSON protocol (`protocol: 1`) | Thin adapters; workflow rules live and are tested once (R16, ADR 0002) |
 | Build & review model | Warm-session red-before-green TDD + deterministic verification + 1 fresh read-only reviewer | Eliminates multi-subagent cold-start latency while preserving independent pre-merge review (R5, R8, R14, ADR 0003) |
-| Delivery | `loom deliver` after an approved review and green required checks | One automated path to `main` without a separate human review per slice (R8, R20) |
+| Slice delivery | `loom deliver` after an approved review and green required checks | One automated path to `main` without a separate human review per slice (R8, R20) |
 | Dev tooling | `pytest`, `ruff`, `node --test`, via `Makefile` | Fast offline checks; zero runtime dependencies (R15) |
 | CI | GitHub Actions, required jobs `check` and `e2e` | Same entry points locally and in CI (R6, R15) |
 
@@ -106,7 +119,7 @@ serial handoff chain with two roles and deterministic tooling:
    - Returns `VERDICT` (`approved` or `changes_requested`) with blocking and
      minor findings. Cached under `.git/loom/review-Snn.md` keyed by commit
      SHA so a resumed slice never re-reviews an unchanged commit (R14).
-4. **Delivery (`loom deliver Snn` — after an approved review and green CI):**
+4. **Slice delivery (`loom deliver Snn` — after an approved review and green CI):**
    - Refuses unless the cached review for `HEAD` is approved, `make check`
      and `make e2e` pass, the working tree is clean, and the current branch is
      a feature branch.
@@ -115,8 +128,8 @@ serial handoff chain with two roles and deterministic tooling:
      into `main`, deletes the slice branch, and fast-forwards local `main`.
    - A failed check, conflict, or unapproved review leaves the PR unmerged and
      reports the failure. It never force-pushes or bypasses required checks;
-     the human-only gates for requirements, design/backlog, and delivery remain
-     (R9, R20).
+     the human-only gates for requirements, design/backlog, and release
+     acceptance remain (R9, R20).
 
 ## Protocol
 
@@ -147,7 +160,7 @@ A repository adopting `loom` stores its plain-text state at fixed paths
 - `docs/backlog.md` — gated
 - `docs/adr/`, `docs/design/` — architectural decisions and module designs
 - `docs/backlog/vX.Y.Z.md` — archived slices per release
-- `docs/delivery/vX.Y.Z.md` — gated delivery report per release
+- `docs/releases/vX.Y.Z.md` — gated release report per release
 - `CHANGELOG.md` — release history
 - `scripts/check-docs.py` — vendored standalone document checker
 - `.git/loom/` — local ephemeral state (usage ledger, active-step pin, cached

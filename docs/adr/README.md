@@ -20,3 +20,8 @@ human approved the decision and the code and documents may rely on it;
 An agent may set `Proposed`, `Superseded`, or `Deprecated`. Only an explicit
 human approval sets `Accepted`. ADRs 0001-0006 predate this convention and
 are recorded as `Accepted` because they were merged as accepted decisions.
+
+Terminology note: ADR 0007 and older text call the release artifact a
+**delivery report**. That artifact is now the **release report** at
+`docs/releases/vX.Y.Z.md`; **delivery** alone means per-slice pre-merge
+delivery (`loom deliver`, R20/S10).

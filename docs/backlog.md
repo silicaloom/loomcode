@@ -393,7 +393,7 @@ Acceptance criteria:
 - Verification runs purely deterministically before any model-based review,
   avoiding model cost on mechanical checks. (R14)
 
-## S10: One independent read-only review and automated delivery per slice
+## S10: One independent read-only review and automated slice delivery
 
 Status: Todo
 
@@ -414,9 +414,9 @@ Acceptance criteria:
 - The pi adapter executes the reviewer in a fresh read-only context, records
   its token usage against the slice step, and never blocks native subagent
   or child-session tool calls. (R16)
-- Delivery refuses to open a pull request while the review file is missing
-  or while blocking findings remain unaddressed; the PR description accounts
-  for every blocking finding. (R8)
+- Slice delivery refuses to open a pull request while the review file is
+  missing or while blocking findings remain unaddressed; the PR description
+  accounts for every blocking finding. (R8)
 - Independent review token usage is included in the slice's step totals and
   `loom usage` output. (R12)
 - `python3 scripts/loom.py deliver Snn` refuses unless the cached review for
@@ -426,16 +426,16 @@ Acceptance criteria:
   waits for required CI checks, squash-merges into `main`, deletes the slice
   branch, and fast-forwards local `main`. (R20)
 - A failed required check, merge conflict, or unapproved review leaves the
-  pull request unmerged and reports the failure; delivery never force-pushes
-  or bypasses required checks. (R9, R20)
+  pull request unmerged and reports the failure; slice delivery never
+  force-pushes or bypasses required checks. (R9, R20)
 - No separate human review of each slice is required; the cached independent
   review is the per-slice review gate, while requirements, design/backlog,
-  and delivery keep their human-only gates. (R2, R20)
-- Delivery is proved end to end with a fake `gh`/`git` runner that records
-  every command and exercises success, failed checks, conflicts, and an
+  and release acceptance keep their human-only gates. (R2, R20)
+- Slice delivery is proved end to end with a fake `gh`/`git` runner that
+  records every command and exercises success, failed checks, conflicts, and an
   unapproved review offline. (R15, R20)
 
-## S11: Defect triage and accepted release delivery
+## S11: Defect triage and accepted release cut
 
 Status: Todo
 
@@ -454,21 +454,21 @@ Acceptance criteria:
   every `docs/backlog/*.md`, so a requirement served only by an archived
   slice still passes offline with no model calls. (R4, R15)
 - `stages/release.md` describes the release cut — confirm every slice
-  `Done`, archive, tag, delivery report, acceptance gate — and no longer
+  `Done`, archive, tag, release report, acceptance gate — and no longer
   promises a between-releases state pointing only to `spec`. (R11)
 - `docs/architecture.md` and `docs/design/backlog.md` describe `archive`, the
   empty `Draft` backlog, and archive-aware `trace`. (R11, R18)
 - `release` updates `CHANGELOG.md`, creates an annotated `vX.Y.Z` tag on the
   release commit, advances to the next patch version on failed deploy rather
-  than moving an existing tag, and generates `docs/delivery/vX.Y.Z.md`
+  than moving an existing tag, and generates `docs/releases/vX.Y.Z.md`
   mapping every requirement to its result, proving tests, known limits,
-  release token totals, and the version in which it was delivered. (R11)
-- Accepting the delivery report closes the release without rewriting or
+  release token totals, and the version in which it was released. (R11)
+- Accepting the release report closes the release without rewriting or
   reopening requirements or architecture, which stay `Approved`; the new
   backlog stays `Draft`, so `loom status` reports `design` and `loom next`
   reports no slices planned. (R2, R11)
 - An end-to-end test takes a fresh project from `spec` to an accepted
-  `v0.1.0` delivery with every gate approved by the human, every requirement
+  `v0.1.0` release with every gate approved by the human, every requirement
   proved by a passing test, per-step token usage reported, the released
   slices archived under `docs/backlog/v0.1.0.md`, and a new `Draft` backlog
   left for the next version. (R13)

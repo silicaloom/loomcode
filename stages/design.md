@@ -20,7 +20,7 @@ Do not write production code in this stage.
    testable increment that stays inside the approved requirements.
    - Every requirement is served by at least one slice.
    - Every acceptance criterion ends with the `(R<n>)` marker it serves.
-   - Slices are ordered so each can be delivered and proved end to end.
+   - Slices are ordered so each can be merged and proved end to end.
 5. Add module designs under `docs/design/` only when a module needs detail
    beyond `docs/architecture.md`. Keep the documents plain text.
 6. Leave both documents `Status: Draft`; only the human approves them with

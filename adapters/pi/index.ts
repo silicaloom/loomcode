@@ -36,7 +36,7 @@ const STAGE_COMMANDS = [
   ["slice", "Select and confirm one vertical slice before implementation"],
   ["build", "Implement one slice with red-before-green TDD and one review"],
   ["fix", "Triage reported issues and add prioritized fix slices"],
-  ["release", "Prepare a versioned release and its human-approved delivery report"],
+  ["release", "Prepare a versioned release and its human-approved release report"],
 ] as const;
 
 export type ProtocolEvent =

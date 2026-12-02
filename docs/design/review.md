@@ -35,7 +35,7 @@ high-signal while preventing multi-round nitpick loops (R8, R14).
         |
         +--> VERDICT: approved (0 blocking findings)
         |      HARD STOP. Record any useful minor notes in the slice's
-        |      `Notes:` subsection and proceed to delivery. Do NOT modify
+        |      `Notes:` subsection and proceed to slice delivery. Do NOT modify
         |      code for minor findings and do NOT re-run review.
         |
         +--> VERDICT: changes_requested (>= 1 blocking findings)
@@ -56,7 +56,7 @@ high-signal while preventing multi-round nitpick loops (R8, R14).
         |
         +--> VERDICT: approved
         |      HARD STOP. Update `.git/loom/review-Snn.md` for `HEAD` and
-        |      proceed to delivery.
+        |      proceed to slice delivery.
         |
         +--> VERDICT: escalate_to_human
                HARD STOP. Stop the automated loop and ask the human to

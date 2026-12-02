@@ -1,9 +1,13 @@
-# Automated Pre-Merge Delivery
+# Automated Pre-Merge Slice Delivery
 
-Design for `loom/deliver.py` and `loom deliver Snn` (S10, R20). The command is
-the only automated path from an approved slice branch to `main`: it opens a
-pull request, waits for the required checks, squash-merges, deletes the slice
-branch, and fast-forwards the local `main` checkout.
+Design for `loom/deliver.py` and `loom deliver Snn` (S10, R20). This document
+covers **slice delivery** only: the automated path from an approved slice
+branch to `main`. The versioned `release` cut and its human-approved release
+report are separate (R11/S11); `loom deliver` never tags, archives, or cuts a
+release.
+
+The command opens a pull request, waits for the required checks, squash-merges,
+deletes the slice branch, and fast-forwards the local `main` checkout.
 
 ## Preconditions
 
@@ -17,7 +21,7 @@ all of these hold:
 - `make check` and `make e2e` pass at `HEAD`;
 - the slice is `Done` in the backlog and its `Notes:` subsection exists.
 
-Refusal names the failed precondition and exits non-zero. Delivery never
+Refusal names the failed precondition and exits non-zero. Slice delivery never
 bypasses a failed precondition, force-pushes, or merges with unresolved
 blocking findings.
 
@@ -35,7 +39,7 @@ blocking findings.
    `git merge --ff-only origin/main`, and delete the local slice branch.
 
 Every step is reported to the human. A non-zero exit from any step stops
-delivery immediately, leaves the pull request unmerged when the failure is
+slice delivery immediately, leaves the pull request unmerged when the failure is
 before the merge, and prints the failing command plus the tail of its output.
 Checks that fail after merge are reported as a post-merge regression, not
 hidden.
@@ -51,12 +55,13 @@ replace it with fake `git`/`gh` executables and make no network calls (R15).
 ## Failure and idempotency
 
 - A failed required check or merge conflict leaves the branch and PR in place
-  for a later retry; delivery never force-pushes or rewrites the branch.
+  for a later retry; slice delivery never force-pushes or rewrites the branch.
 - An unapproved or stale review stops before the push.
 - A branch with no pull request is created once; an existing open PR is reused
   rather than duplicated.
-- Delivery does not mark the slice `Done` or add `Notes:`; those remain the
-  build stage's completion responsibilities before delivery is allowed.
+- Slice delivery does not mark the slice `Done` or add `Notes:`; those remain
+  the build stage's completion responsibilities before slice delivery is
+  allowed.
 
 ## Tests
 

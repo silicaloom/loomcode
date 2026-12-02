@@ -221,7 +221,7 @@ def problems(trace: Trace) -> list[str]:
 
 
 def report(trace: Trace) -> str:
-    """The requirement-to-tests report the delivery report and human read."""
+    """The requirement-to-tests report the release report and human read."""
 
     lines = ["Requirement-to-tests report"]
     for requirement in trace.requirements:
