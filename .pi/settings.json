@@ -1,3 +1,4 @@
 {
-  "packages": ["../adapters/pi"]
+  "packages": ["../adapters/pi"],
+  "defaultTools": ["+grep", "+find"]
 }

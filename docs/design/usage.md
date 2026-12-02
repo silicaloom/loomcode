@@ -38,9 +38,40 @@ only when every record in the group reported that metric; otherwise the total
 is `None` and renders as `n/a`. This is honest reporting, not an estimate from
 partial data.
 
+`total(sources)` applies the same rule across a spawned reviewer's per
+turn usage objects: it sums only the fields every response reported, so the
+reviewer's recorded totals are read from its event stream, never estimated.
+
 `format_table(rows)` renders role rows, a step `total` row when a step has more
 than one role, and a project-wide `all/total` row when more than one step
 exists. It returns `No usage recorded.` when the ledger is empty.
+
+## Context budget
+
+Two derived columns make per-slice context cost visible (R12, R14):
+
+- `turns` is the number of records in the `(step, role)` group.
+- `mean_ctx` is the mean per-turn context: `input + cache_read + cache_write`.
+  It sums only the context classes every turn in the group reported, so a
+  class nobody reported is left out rather than counted as zero, and the
+  column is `n/a` when no context class was reported. It is never an
+  estimate.
+
+`format_summary(rows)` renders the compact per-step budget,
+`context_summary(rows)` prefixes it with the offline regression heading, and
+`python3 scripts/loom.py budget` prints it. `make check` runs the `budget`
+target, whose recipe starts with `-@` so a cost regression is visible without
+failing the build.
+
+## Child-session usage
+
+A bounded child session (`loom explore`) or an independent reviewer
+(`loom review`) reports usage through the shared `loom/child.py` boundary:
+`usage_objects(stream)` returns one usage object per completed response, never
+from partial fragments. `total(sources)` then sums only the fields every
+object reported, and the result is recorded with role `explorer` or `reviewer`
+against the slice step. The child's raw tool output is kept under `.git/loom/`
+for audit but never enters the recorded usage or the main context.
 
 ## Commands
 

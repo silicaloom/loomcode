@@ -204,3 +204,32 @@ def test_prompt_guard_detects_an_over_budget_prompt(tmp_path: Path) -> None:
     problems = stages.prompt_problems(tmp_path)
 
     assert any("line budget" in problem for problem in problems)
+
+
+CONTEXT_RULES = (
+    "batch",
+    "locate before reading",
+    "line or byte bound",
+    "grep",
+    "find",
+    "explore",
+)
+
+
+def test_every_stage_prompt_names_the_context_efficiency_rules() -> None:
+    """Test every stage prompt names the context-efficiency rules (R14)."""
+
+    for name in stages.stage_names():
+        text = " ".join(body(name).split()).lower()
+        for rule in CONTEXT_RULES:
+            assert rule in text, f"{name}.md does not name the '{rule}' rule"
+        assert "glob" in text, f"{name}.md does not prefer find/grep over shell globbing"
+
+
+def test_spec_prompt_points_to_the_bounded_explore_helper() -> None:
+    """Test the prompts route discovery through the bounded explore helper (R14)."""
+
+    for name in stages.stage_names():
+        text = " ".join(body(name).split())
+        assert "loom.py explore" in text, f"{name}.md never names the explore helper"
+        assert "{{PACKAGE_ROOT}}/scripts/loom.py explore" in text

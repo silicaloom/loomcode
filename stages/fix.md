@@ -9,6 +9,11 @@ disable-model-invocation: true
 
 Classify each reported issue before changing the backlog.
 
+Context efficiency: batch independent tool calls in one response; locate
+before reading with `grep` and `find`, never shell globbing; read with a line
+or byte bound; route open-ended discovery through
+`python3 {{PACKAGE_ROOT}}/scripts/loom.py explore -- "<question>"`.
+
 1. Read the issue and the approved requirements.
 2. Classify it as one of:
    - a defect against an approved requirement;

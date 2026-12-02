@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from loom.backlog import slices
@@ -11,6 +11,8 @@ from loom.project import LoomError, Project
 
 TOKEN_FIELDS = ("input", "output", "cache_read", "cache_write", "reasoning")
 FIELDS = (*TOKEN_FIELDS, "cost")
+CONTEXT_FIELDS = ("input", "cache_read", "cache_write")
+BUDGET_COLUMNS = ("turns", "mean_ctx")
 LEDGER_PATH = ".git/loom/usage.jsonl"
 PIN_PATH = ".git/loom/active-step"
 DEFAULT_ROLE = "builder"
@@ -183,6 +185,19 @@ def _sum(field: str, values: list[int | float]) -> int | float:
     return int(sum(values))
 
 
+def total(sources: Iterable[Mapping[str, Any]]) -> dict[str, int | float]:
+    """Sum the fields every usage object reports; a field any one omitted stays absent."""
+
+    usages = [_clean_usage(source) for source in sources]
+    totals: dict[str, int | float] = {}
+    for field in FIELDS:
+        values = [usage.get(field) for usage in usages]
+        if not values or any(value is None for value in values):
+            continue
+        totals[field] = _sum(field, values)  # type: ignore[arg-type]
+    return totals
+
+
 def _aggregate(rows: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     rows = list(rows)
     totals: dict[str, Any] = {}
@@ -225,8 +240,21 @@ def steps(project: Project) -> list[dict[str, Any]]:
                     reported,  # type: ignore[arg-type]
                 )
             )
+        row["turns"] = len(values["input"])
+        row["mean_ctx"] = _mean_context(values)
         rows.append(row)
     return rows
+
+
+def _mean_context(values: Mapping[str, Sequence[int | float | None]]) -> int | None:
+    """Mean per-turn context (input + cache read + cache write) over reported classes."""
+
+    context = [values[field] for field in CONTEXT_FIELDS]
+    reported = [column for column in context if not any(value is None for value in column)]
+    turns = len(context[0])  # type: ignore[arg-type]
+    if turns == 0 or not reported:
+        return None
+    return int(sum(sum(column) for column in reported) / turns)  # type: ignore[arg-type]
 
 
 def _format_value(field: str, value: object) -> str:
@@ -258,15 +286,15 @@ def format_table(rows: Iterable[Mapping[str, Any]]) -> str:
     table: list[tuple[str, str, dict[str, Any]]] = []
     for step, step_rows in grouped.items():
         for row in step_rows:
-            table.append((step, str(row["role"]), {field: row.get(field) for field in FIELDS}))
+            table.append((step, str(row["role"]), _budget_values(row)))
         if len(step_rows) > 1:
-            table.append((step, "total", _aggregate(step_rows)))
+            table.append((step, "total", _aggregate_budget(step_rows)))
     if len(grouped) > 1:
-        table.append(("all", "total", _aggregate(rows)))
+        table.append(("all", "total", _aggregate_budget(rows)))
 
-    header = ["step", "role", *FIELDS]
+    header = ["step", "role", *COLUMNS]
     body = [
-        [step, role, *(_format_value(field, values.get(field)) for field in FIELDS)]
+        [step, role, *(_format_value(field, values.get(field)) for field in COLUMNS)]
         for step, role, values in table
     ]
     widths = [
@@ -274,3 +302,56 @@ def format_table(rows: Iterable[Mapping[str, Any]]) -> str:
     ]
     lines = [_render(header, widths), *(_render(row, widths) for row in body)]
     return "\n".join(lines)
+
+
+COLUMNS = (*FIELDS, *BUDGET_COLUMNS)
+
+
+def _budget_values(row: Mapping[str, Any]) -> dict[str, Any]:
+    return {field: row.get(field) for field in COLUMNS}
+
+
+def _aggregate_budget(rows: list[Mapping[str, Any]]) -> dict[str, Any]:
+    values = _aggregate(rows)
+    means = [row.get("mean_ctx") for row in rows]
+    weights = [row.get("turns") or 0 for row in rows]
+    values["turns"] = sum(weights)
+    if any(mean is None for mean in means) or not sum(weights):
+        values["mean_ctx"] = None
+        return values
+    weighted = sum(int(mean) * int(weight) for mean, weight in zip(means, weights, strict=True))
+    values["mean_ctx"] = int(weighted / sum(weights))
+    return values
+
+
+def format_summary(rows: Iterable[Mapping[str, Any]]) -> str:
+    """A compact per-step context budget: turns and mean context per turn, by step."""
+
+    rows = list(rows)
+    if not rows:
+        return "no usage recorded."
+    steps_: list[str] = []
+    totals: dict[str, list[Mapping[str, Any]]] = {}
+    for row in rows:
+        step = str(row["step"])
+        if step not in totals:
+            steps_.append(step)
+            totals[step] = []
+        totals[step].append(row)
+
+    header = ["step", "turns", "mean_ctx"]
+    body = [
+        [step, *(_format_value(column, values.get(column)) for column in BUDGET_COLUMNS)]
+        for step, values in ((step, _aggregate_budget(totals[step])) for step in steps_)
+    ]
+    widths = [
+        max(len(header[index]), *(len(row[index]) for row in body)) for index in range(len(header))
+    ]
+    lines = [_render(header, widths), *(_render(row, widths) for row in body)]
+    return "\n".join(lines)
+
+
+def context_summary(rows: Iterable[Mapping[str, Any]]) -> str:
+    """The `make check` regression line for per-slice context cost, never a gate."""
+
+    return f"context budget per step (offline, no model call):\n{format_summary(rows)}"

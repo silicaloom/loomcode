@@ -14,9 +14,11 @@ from loom.usage import (
     UsageError,
     active_step,
     append,
+    context_summary,
     format_table,
     pin_step,
     steps,
+    total,
 )
 
 SETTINGS = "language: English\nci: yes\nstop-after-slice: yes\n"
@@ -236,6 +238,8 @@ def test_steps_totals_each_step_and_role_without_estimating(tmp_path: Path) -> N
         "cache_write": None,
         "reasoning": 3,
         "cost": 0.5,
+        "turns": 1,
+        "mean_ctx": 10,
     }
     assert rows[1] == {
         "step": "S02",
@@ -246,6 +250,8 @@ def test_steps_totals_each_step_and_role_without_estimating(tmp_path: Path) -> N
         "cache_write": 0,
         "reasoning": None,
         "cost": None,
+        "turns": 1,
+        "mean_ctx": 120,
     }
 
 
@@ -280,14 +286,12 @@ def test_format_table_shows_each_reported_metric_and_n_a_for_unreported(tmp_path
             "usage": {"input": 10, "output": 5, "reasoning": 3},
         },
     )
-    rows = steps(project)
-    table = format_table(rows)
-    assert table.splitlines()[0] == (
-        "step role    input output cache_read cache_write reasoning cost"
-    )
-    assert table.splitlines()[1] == (
-        "S02  builder    10      5        n/a         n/a         3  n/a"
-    )
+    table = format_table(steps(project))
+    header = table.splitlines()[0].split()
+    row = table.splitlines()[1].split()
+    token_columns = ["step", "role", *FIELDS]
+    assert header[: len(token_columns)] == token_columns
+    assert row[: len(token_columns)] == ["S02", "builder", "10", "5", "n/a", "n/a", "3", "n/a"]
 
 
 def test_format_table_never_adds_reasoning_to_output(tmp_path: Path) -> None:
@@ -338,14 +342,9 @@ def test_format_table_renders_a_zero_that_was_reported_as_zero(tmp_path: Path) -
             },
         },
     )
-    assert format_table(steps(project)).splitlines()[1].split()[-6:] == [
-        "0",
-        "0",
-        "0",
-        "0",
-        "0",
-        "0",
-    ]
+    row = format_table(steps(project)).splitlines()[1].split()
+    token_columns = ["step", "role", *FIELDS]
+    assert row[: len(token_columns)] == ["S02", "builder", *(["0"] * len(FIELDS))]
 
 
 def test_format_table_is_empty_without_usage() -> None:
@@ -356,3 +355,127 @@ def test_the_ledger_keeps_the_six_separated_fields(tmp_path: Path) -> None:
     project = make_project(tmp_path)
     append(project, {"usage": COMPLETE})
     assert set(ledger(project)[0]) == {"step", "role", *FIELDS}
+
+
+def test_total_sums_every_field_that_all_sources_report() -> None:
+    """Test summed reviewer usage stays honest when a field is missing (R12)."""
+
+    assert total([COMPLETE, COMPLETE]) == {
+        "input": 2 * COMPLETE["input"],
+        "output": 2 * COMPLETE["output"],
+        "cache_read": 2 * COMPLETE["cache_read"],
+        "cache_write": 2 * COMPLETE["cache_write"],
+        "reasoning": 2 * COMPLETE["reasoning"],
+        "cost": pytest.approx(2 * COMPLETE["cost"]),
+    }
+
+
+def test_total_omits_a_field_that_any_source_omitted() -> None:
+    assert total([COMPLETE, {"input": 1}]) == {"input": COMPLETE["input"] + 1}
+
+
+def test_total_of_no_sources_is_empty() -> None:
+    assert total([]) == {}
+
+
+def test_total_rejects_an_unusable_value() -> None:
+    with pytest.raises(UsageError):
+        total([{"input": -1}])
+
+
+def test_format_table_reports_turn_count_and_mean_context_per_turn(tmp_path: Path) -> None:
+    """Test the table reports turns and mean context per turn (R12, R14)."""
+
+    project = make_project(tmp_path)
+    append(
+        project,
+        {
+            "step": "S02",
+            "role": "builder",
+            "usage": {"input": 100, "output": 10, "cache_read": 700, "cache_write": 200},
+        },
+    )
+    append(
+        project,
+        {
+            "step": "S02",
+            "role": "builder",
+            "usage": {"input": 200, "output": 20, "cache_read": 900, "cache_write": 0},
+        },
+    )
+    header = format_table(steps(project)).splitlines()[0].split()
+    row = format_table(steps(project)).splitlines()[1].split()
+    assert header[-2:] == ["turns", "mean_ctx"]
+    assert row[-2:] == ["2", "1050"]
+
+
+def test_the_mean_context_is_not_estimated_when_a_class_is_unreported(tmp_path: Path) -> None:
+    """Test an unreported context class never produces an estimated mean (R12)."""
+
+    project = make_project(tmp_path)
+    append(project, {"step": "S02", "role": "builder", "usage": {"input": 100}})
+    append(project, {"step": "S02", "role": "builder", "usage": {"cache_read": 900}})
+    row = format_table(steps(project)).splitlines()[1].split()
+    assert row[-2:] == ["2", "n/a"]
+
+
+def test_the_mean_context_never_counts_split_classes_twice(tmp_path: Path) -> None:
+    """Test one turn's input and cache read stay separate inputs to the mean (R12)."""
+
+    project = make_project(tmp_path)
+    append(
+        project,
+        {"step": "S02", "role": "builder", "usage": {"input": 50, "cache_read": 450}},
+    )
+    append(
+        project,
+        {"step": "S02", "role": "builder", "usage": {"input": 50, "cache_read": 450}},
+    )
+    assert format_table(steps(project)).splitlines()[1].split()[-2:] == ["2", "500"]
+
+
+def test_context_summary_reports_the_mean_context_per_turn(tmp_path: Path) -> None:
+    """Test the regression line reports a titled context budget (R12, R14)."""
+
+    project = make_project(tmp_path)
+    append(project, {"step": "S01", "role": "builder", "usage": COMPLETE})
+    append(project, {"step": "S02", "role": "builder", "usage": COMPLETE})
+    summary = context_summary(steps(project))
+    lines = summary.splitlines()
+    assert lines[0].startswith("context budget")
+    assert "offline" in lines[0]
+    assert lines[1].split() == ["step", "turns", "mean_ctx"]
+    assert lines[2].split()[:2] == ["S01", "1"]
+    assert lines[3].split()[:2] == ["S02", "1"]
+    assert lines[2].split()[2] == "112918"  # 12480 + 96320 + 4118
+
+
+def test_context_summary_reports_no_usage_without_a_ledger() -> None:
+    summary = context_summary([])
+    assert summary.splitlines()[0].startswith("context budget")
+    assert summary.splitlines()[-1] == "no usage recorded."
+
+
+def test_the_step_total_row_aggregates_the_context_budget_weighted_by_turns(
+    tmp_path: Path,
+) -> None:
+    """Test the step total row reports a weighted mean down to n/a (R12)."""
+
+    project = make_project(tmp_path)
+    for _ in range(2):
+        append(project, {"step": "S02", "role": "builder", "usage": {"input": 100}})
+    append(project, {"step": "S02", "role": "reviewer", "usage": {"output": 5}})
+    total_row = format_table(steps(project)).splitlines()[-1].split()
+    # 2 builder turns reported context (mean 100), the reviewer reported none.
+    assert total_row[0:2] == ["S02", "total"]
+    assert total_row[-2:] == ["3", "n/a"]
+
+
+def test_a_step_total_mean_context_is_weighted_across_roles(tmp_path: Path) -> None:
+    project = make_project(tmp_path)
+    append(project, {"step": "S02", "role": "builder", "usage": {"input": 100}})
+    append(project, {"step": "S02", "role": "builder", "usage": {"input": 300}})
+    for _ in range(2):
+        append(project, {"step": "S02", "role": "reviewer", "usage": {"input": 0}})
+    total_row = format_table(steps(project)).splitlines()[-1].split()
+    assert total_row[-2:] == ["4", "100"]

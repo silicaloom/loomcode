@@ -67,7 +67,7 @@ function project(root: string): void {
   }
 }
 
-test("the pi package registers /loom:status, six stage commands, and its event hooks", () => {
+test("the pi package registers /loom:status, the five stage commands, /loom:explore, hooks", () => {
   const { pi, commands, handlers } = fakeApi();
   loom(pi);
 
@@ -75,15 +75,16 @@ test("the pi package registers /loom:status, six stage commands, and its event h
     "loom:status",
     "loom:spec",
     "loom:design",
-    "loom:slice",
     "loom:build",
     "loom:fix",
     "loom:release",
+    "loom:explore",
   ]);
   assert.match(commands.get("loom:status")!.description, /stage and gate/);
-  for (const stage of ["spec", "design", "slice", "build", "fix", "release"]) {
+  for (const stage of ["spec", "design", "build", "fix", "release"]) {
     assert.ok(commands.get(`loom:${stage}`)!.description.length > 0, stage);
   }
+  assert.match(commands.get("loom:explore")!.description, /read-only child/);
   assert.deepEqual([...handlers.keys()], [
     "input",
     "tool_call",
@@ -269,7 +270,7 @@ test("/loom:status drives the registered handler through the real core", async (
   }
 });
 
-const STAGES = ["spec", "design", "slice", "build", "fix", "release"] as const;
+const STAGES = ["spec", "design", "build", "fix", "release"] as const;
 
 test("every stage command runs the core and injects the returned prompt", async () => {
   const { pi, commands, sent } = fakeApi();
@@ -404,4 +405,52 @@ test("/loom:spec injects the real stage prompt with package root and free text",
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("the declared reviewer and explorer commands use the preferred tool surface", async () => {
+  const { reviewerCommand, exploreCommand } = await import("./index.ts");
+  const surface = "read,grep,find";
+
+  for (const command of [reviewerCommand(), exploreCommand()]) {
+    assert.match(command, /--no-session/);
+    assert.match(command, /--no-extensions/);
+    assert.ok(command.includes(`--tools ${surface}`), command);
+    assert.ok(!command.includes("edit"), command);
+    assert.ok(!command.includes(" write"), command);
+  }
+});
+
+test("/loom:explore runs the bounded helper through the core", async () => {
+  const { pi, commands } = fakeApi();
+  const calls: string[][] = [];
+  const notifications: { text: string; level?: string }[] = [];
+  loom(pi, {
+    runCore: async (args) => {
+      calls.push(args);
+      return { ok: true, code: 0, stdout: "SUMMARY", stderr: "read-only" };
+    },
+  });
+
+  await commands.get("loom:explore")!.handler("where is the ledger", {
+    cwd: "/tmp/project",
+    isIdle: () => true,
+    ui: { notify: (text, level) => notifications.push({ text, level }) },
+  });
+
+  assert.deepEqual(calls, [["explore", "--", "where is the ledger"]]);
+  assert.equal(notifications[0].text, "SUMMARY");
+});
+
+test("/loom:explore refuses while the agent is busy", async () => {
+  const { pi, commands } = fakeApi();
+  const notifications: { text: string; level?: string }[] = [];
+  loom(pi, { runCore: async () => ({ ok: true, code: 0, stdout: "", stderr: "" }) });
+
+  await commands.get("loom:explore")!.handler("find", {
+    cwd: "/tmp/project",
+    isIdle: () => false,
+    ui: { notify: (text, level) => notifications.push({ text, level }) },
+  });
+
+  assert.match(notifications[0].text, /wait for it to settle/);
 });

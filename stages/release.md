@@ -10,6 +10,11 @@ disable-model-invocation: true
 Prepare one versioned release for human acceptance. The human, never an
 agent, approves the release report.
 
+Context efficiency: batch independent tool calls in one response; locate
+before reading with `grep` and `find`, never shell globbing; read with a line
+or byte bound; route open-ended discovery through
+`python3 {{PACKAGE_ROOT}}/scripts/loom.py explore -- "<question>"`.
+
 1. Confirm every slice for this version is `Done`.
 2. Update `CHANGELOG.md` with the user-visible changes and the version.
 3. Archive completed slices to `docs/backlog/vX.Y.Z.md` (the `archive` command,

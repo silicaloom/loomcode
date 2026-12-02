@@ -10,14 +10,18 @@ disable-model-invocation: true
 Turn the human's request into approved, testable requirements. Do not write
 design, code, or backlog slices in this stage.
 
+Context efficiency: batch independent tool calls in one response; locate
+before reading with `grep` and `find`, never shell globbing; read with a line
+or byte bound; route open-ended discovery through
+`python3 {{PACKAGE_ROOT}}/scripts/loom.py explore -- "<question>"`.
+
 1. Read `docs/requirements.md` and any decisions it already records.
 2. Ask clarifying questions before rewriting the document. Ask one focused
    question at a time, and every question must offer concrete options with the
    recommended default first, for example:
    - Option A (recommended): ...
    - Option B: ...
-   Explain the trade-off briefly, then record the human's answer.
-3. Propose the functional and non-functional quality bars the request needs.
+   Explain the trade-off briefly, then record the human's answer.3. Propose the functional and non-functional quality bars the request needs.
    Ask the human to accept or decline each bar.
 4. Rewrite `docs/requirements.md` while it is `Draft`:
    - Functional requirements state user-visible behavior as

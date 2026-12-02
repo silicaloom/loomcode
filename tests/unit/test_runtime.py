@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import io
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 from loom.runtime import USAGE, main
@@ -811,3 +813,548 @@ def test_hook_blocks_a_bash_commit_on_main_through_the_project_view(
     body = json.loads(capsys.readouterr().out)
     assert body["decision"] == "block"
     assert "main" in body["reason"]
+
+
+GIT_IDENTITY = ("-c", "user.email=loom@example.com", "-c", "user.name=Loom")
+
+
+def git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, check=False)
+
+
+def committed_project(root: Path) -> str:
+    """A git project with `main`, a `slice/S01` branch, and one slice change."""
+
+    make_project(root)
+    (root / "docs/design").mkdir(parents=True, exist_ok=True)
+    (root / "docs/design/usage.md").write_text("# Usage\n", encoding="utf-8")
+    (root / "docs/backlog.md").write_text(
+        "# Backlog\n\nStatus: Approved\n\n## S01: Demo slice\n\nStatus: Todo\n\n"
+        "Acceptance criteria:\n- x\n",
+        encoding="utf-8",
+    )
+    (root / "Makefile").write_text("check:\n\t@echo ok\ne2e:\n\t@echo ok\n", encoding="utf-8")
+    assert git(root, "init", "-q", "-b", "main").returncode == 0
+    assert git(root, "add", ".").returncode == 0
+    assert git(root, *GIT_IDENTITY, "commit", "-qm", "base").returncode == 0
+    assert git(root, "checkout", "-q", "-b", "slice/S01").returncode == 0
+    (root / "module.py").write_text("x = 1\n", encoding="utf-8")
+    (root / "loom").mkdir(exist_ok=True)
+    (root / "loom/usage.py").write_text("y = 2\n", encoding="utf-8")
+    assert git(root, "add", ".").returncode == 0
+    assert git(root, *GIT_IDENTITY, "commit", "-qm", "work").returncode == 0
+    return git(root, "rev-parse", "HEAD").stdout.strip()
+
+
+def reviewer_script(root: Path, usage: object, text: str, exit_code: int = 0) -> Path:
+    """A stand-in reviewer that reads the prompt stream and prints JSONL events."""
+
+    script = root / "reviewer.py"
+    events = [
+        {"type": "turn_start"},
+        {
+            "type": "turn_end",
+            "message": {
+                "role": "assistant",
+                "usage": usage,
+                "content": [{"type": "text", "text": text}],
+            },
+        },
+    ]
+    script.write_text(
+        "import json, sys\n"
+        "prompt = sys.stdin.read()\n"
+        "assert prompt\n"
+        f"events = {events!r}\n"
+        "for event in events:\n"
+        "    print(json.dumps(event))\n"
+        f"raise SystemExit({exit_code})\n",
+        encoding="utf-8",
+    )
+    return script
+
+
+def review_command(script: Path) -> str:
+    return f"{sys.executable} {script}"
+
+
+def passing_gate(monkeypatch) -> None:
+    monkeypatch.setattr("loom.runtime._make_check", lambda project: (0, "ok"))
+    monkeypatch.setattr("loom.runtime._make_e2e", lambda project: (0, "ok"))
+
+
+REVIEW_USAGE = {
+    "input": 1200,
+    "output": 400,
+    "cacheRead": 9000,
+    "cacheWrite": 0,
+    "reasoning": 150,
+    "cost": {"total": 0},
+}
+
+
+def test_review_help_is_listed(capsys) -> None:
+    assert main(["help"]) == 0
+    assert "review" in capsys.readouterr().out
+
+
+def test_review_writes_the_path_only_prompt_and_declared_inputs(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Test the prompt names declared paths and reports its size (R8)."""
+
+    commit = committed_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("LOOM_REVIEW_COMMAND", raising=False)
+    passing_gate(monkeypatch)
+
+    assert main(["review", "S01"]) == 0
+    out, err = capsys.readouterr()
+    assert "MISSING_CONTEXT: <path>" in out
+    assert f"commit: {commit}" in out
+    assert "declared inputs" in err
+    assert str(tmp_path / "docs/design/usage.md") in err
+    assert (tmp_path / ".git/loom/review-S01-prompt.md").is_file()
+    assert (tmp_path / ".git/loom/s01.diff").is_file()
+    assert "module.py" in (tmp_path / ".git/loom/s01.diff").read_text(encoding="utf-8")
+
+
+def test_review_records_reviewer_usage_against_the_slice(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Test reviewer token usage lands in the slice's step totals (R12)."""
+
+    commit = committed_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("LOOM_REVIEW_COMMAND", raising=False)
+    passing_gate(monkeypatch)
+    script = reviewer_script(tmp_path, REVIEW_USAGE, "VERDICT: approved\n")
+
+    assert main(["review", "S01", "--command", review_command(script)]) == 0
+    out, err = capsys.readouterr()
+    assert out.strip() == "VERDICT: approved"
+    assert "reviewer" in err
+
+    ledger = [
+        json.loads(line)
+        for line in (tmp_path / ".git/loom/usage.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    record = ledger[-1]
+    assert (record["step"], record["role"]) == ("S01", "reviewer")
+    assert (record["input"], record["output"], record["cache_read"]) == (1200, 400, 9000)
+    assert record["reasoning"] == 150
+    assert record["cost"] == 0
+
+    cached = (tmp_path / ".git/loom/review-S01.md").read_text(encoding="utf-8")
+    assert cached.startswith(f"commit: {commit}")
+    assert "VERDICT: approved" in cached
+    assert (tmp_path / ".git/loom/review-S01.jsonl").is_file()
+
+    assert main(["usage"]) == 0
+    assert "reviewer" in capsys.readouterr().out
+
+
+def test_review_reuses_the_cached_review_for_the_same_commit(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Test a resumed slice never re-reviews an unchanged commit (R14)."""
+
+    commit = committed_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    path = tmp_path / ".git/loom/review-S01.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"commit: {commit}\n\nVERDICT: approved\n", encoding="utf-8")
+    monkeypatch.setattr(
+        "loom.runtime._review_gate", lambda project, slice_id: "the gate must not run"
+    )
+
+    assert main(["review", "S01"]) == 0
+    out, err = capsys.readouterr()
+    assert out == f"commit: {commit}\n\nVERDICT: approved\n"
+    assert "cached" in err
+
+
+def test_review_reruns_when_the_commit_moves(tmp_path: Path, monkeypatch, capsys) -> None:
+    """Test a cached review for another commit is never reused (R14)."""
+
+    commit = committed_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("LOOM_REVIEW_COMMAND", raising=False)
+    passing_gate(monkeypatch)
+    path = tmp_path / ".git/loom/review-S01.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("commit: " + "f" * 40 + "\n\nVERDICT: approved\n", encoding="utf-8")
+    script = reviewer_script(tmp_path, REVIEW_USAGE, "VERDICT: approved\n")
+
+    assert main(["review", "S01", "--command", review_command(script)]) == 0
+    assert path.read_text(encoding="utf-8").startswith(f"commit: {commit}")
+
+
+def test_review_refuses_to_review_a_red_tree(tmp_path: Path, monkeypatch, capsys) -> None:
+    """Test a failing check stops the review before any model call (R6, R8)."""
+
+    committed_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("loom.runtime._make_check", lambda project: (1, "boom: assertion failed"))
+    script = reviewer_script(tmp_path, REVIEW_USAGE, "VERDICT: approved\n")
+
+    assert main(["review", "S01", "--command", review_command(script)]) == 1
+    err = capsys.readouterr().err
+    assert "make check failed" in err
+    assert "boom: assertion failed" in err
+    assert not (tmp_path / ".git/loom/review-S01.md").exists()
+    assert not (tmp_path / ".git/loom/usage.jsonl").exists()
+
+
+def test_review_refuses_when_the_end_to_end_suite_fails(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    committed_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("loom.runtime._make_check", lambda project: (0, "ok"))
+    monkeypatch.setattr("loom.runtime._make_e2e", lambda project: (1, "e2e broke"))
+    script = reviewer_script(tmp_path, REVIEW_USAGE, "VERDICT: approved\n")
+
+    assert main(["review", "S01", "--command", review_command(script)]) == 1
+    err = capsys.readouterr().err
+    assert "make e2e failed" in err
+    assert "e2e broke" in err
+
+
+def test_review_notes_the_missing_deterministic_verification(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    committed_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("LOOM_REVIEW_COMMAND", raising=False)
+    passing_gate(monkeypatch)
+
+    assert main(["review", "S01"]) == 0
+    assert "loom verify is not implemented yet" in capsys.readouterr().err
+
+
+def test_review_prompt_only_never_runs_the_reviewer(tmp_path: Path, monkeypatch, capsys) -> None:
+    commit = committed_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("LOOM_REVIEW_COMMAND", "false")
+    passing_gate(monkeypatch)
+
+    assert main(["review", "S01", "--prompt"]) == 0
+    out = capsys.readouterr().out
+    assert f"commit: {commit}" in out
+    assert not (tmp_path / ".git/loom/review-S01.jsonl").exists()
+    assert not (tmp_path / ".git/loom/usage.jsonl").exists()
+
+
+def test_review_runs_the_configured_environment_command(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Test the reviewer command can come from the environment, not the core (R13)."""
+
+    committed_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    passing_gate(monkeypatch)
+    script = reviewer_script(tmp_path, REVIEW_USAGE, "VERDICT: approved\n")
+    monkeypatch.setenv("LOOM_REVIEW_COMMAND", review_command(script))
+
+    assert main(["review", "S01"]) == 0
+    assert "VERDICT: approved" in capsys.readouterr().out
+
+
+def test_review_reports_a_failing_reviewer_and_keeps_the_stream(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    committed_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    passing_gate(monkeypatch)
+    script = reviewer_script(tmp_path, REVIEW_USAGE, "VERDICT: approved\n", exit_code=1)
+
+    assert main(["review", "S01", "--command", review_command(script)]) == 1
+    err = capsys.readouterr().err
+    assert "reviewer exited 1" in err
+    assert (tmp_path / ".git/loom/review-S01.jsonl").is_file()
+    assert not (tmp_path / ".git/loom/review-S01.md").exists()
+
+
+def test_review_reports_a_reviewer_that_produces_no_text(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    committed_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    passing_gate(monkeypatch)
+    script = reviewer_script(tmp_path, REVIEW_USAGE, "")
+
+    assert main(["review", "S01", "--command", review_command(script)]) == 1
+    assert "produced no review text" in capsys.readouterr().err
+    assert not (tmp_path / ".git/loom/review-S01.md").exists()
+
+
+def test_review_rejects_unusable_reviewer_usage(tmp_path: Path, monkeypatch, capsys) -> None:
+    committed_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    passing_gate(monkeypatch)
+    script = reviewer_script(tmp_path, {"input": -1}, "VERDICT: approved\n")
+
+    assert main(["review", "S01", "--command", review_command(script)]) == 1
+    assert "usage is unusable" in capsys.readouterr().err
+
+
+def test_review_reports_a_command_that_cannot_start(tmp_path: Path, monkeypatch, capsys) -> None:
+    committed_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    passing_gate(monkeypatch)
+
+    assert main(["review", "S01", "--command", str(tmp_path / "missing-binary")]) == 1
+    assert "could not run" in capsys.readouterr().err
+
+
+def test_review_rejects_an_empty_or_malformed_command(tmp_path: Path, monkeypatch, capsys) -> None:
+    committed_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    passing_gate(monkeypatch)
+
+    assert main(["review", "S01", "--command", "  "]) == 1
+    assert "is empty" in capsys.readouterr().err
+    assert main(["review", "S01", "--command", 'echo "unbalanced']) == 1
+    assert "not a valid command line" in capsys.readouterr().err
+
+
+def test_review_reports_the_slice_and_option_problems(tmp_path: Path, monkeypatch, capsys) -> None:
+    committed_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+
+    assert main(["review"]) == 2
+    assert "requires a slice id" in capsys.readouterr().err
+    assert main(["review", "S01", "S02"]) == 2
+    assert "exactly one slice id" in capsys.readouterr().err
+    assert main(["review", "--bogus", "S01"]) == 2
+    assert "unknown option" in capsys.readouterr().err
+    assert main(["review", "S99"]) == 1
+    assert "unknown slice" in capsys.readouterr().err
+    assert main(["review", "S01", "--command"]) == 2
+    assert "requires a reviewer command" in capsys.readouterr().err
+
+
+def test_review_fails_without_a_main_branch(tmp_path: Path, monkeypatch, capsys) -> None:
+    committed_project(tmp_path)
+    assert git(tmp_path, "branch", "-m", "main", "trunk").returncode == 0
+    monkeypatch.chdir(tmp_path)
+    passing_gate(monkeypatch)
+    monkeypatch.delenv("LOOM_REVIEW_COMMAND", raising=False)
+
+    assert main(["review", "S01"]) == 1
+    assert "needs a main branch" in capsys.readouterr().err
+
+
+def test_review_fails_without_any_commit(tmp_path: Path, monkeypatch, capsys) -> None:
+    make_project(tmp_path)
+    (tmp_path / "docs/backlog.md").write_text(
+        "# Backlog\n\nStatus: Approved\n\n## S01: Demo slice\n\nStatus: Todo\n\n- x\n",
+        encoding="utf-8",
+    )
+    assert git(tmp_path, "init", "-q", "-b", "main").returncode == 0
+    monkeypatch.chdir(tmp_path)
+
+    assert main(["review", "S01"]) == 1
+    assert "at least one commit" in capsys.readouterr().err
+
+
+EXPLORE_USAGE = {
+    "input": 2400,
+    "output": 300,
+    "cacheRead": 60000,
+    "cacheWrite": 1000,
+    "reasoning": 80,
+    "cost": {"total": 0},
+}
+
+
+def fake_child(monkeypatch, *, text: str = "Found src/loom.py.", status: int = 0, usage=None):
+    """A stand-in child session that records its argv and returns a bounded summary."""
+
+    from loom.child import Result
+
+    calls: list = []
+
+    def run(argv, *, input, cwd, timeout=None):
+        calls.append({"argv": argv, "input": input, "cwd": cwd, "timeout": timeout})
+        stream = ""
+        if usage is not None:
+            stream = (
+                '{"type": "turn_end", "message": {"role": "assistant", '
+                f'"usage": {json.dumps(usage)}, '
+                '"content": [{"type": "text", "text": "raw"}]}}\n'
+            )
+        return Result(status=status, stdout=stream + (text + "\n" if text else ""), stderr="")
+
+    monkeypatch.setattr("loom.runtime.child_run", run)
+    monkeypatch.setenv("LOOM_EXPLORE_COMMAND", "read-only-child --tools read,grep,find")
+    return calls
+
+
+# Assemble the status-line phrase so this guard file never writes it directly.
+IN_PROGRESS = "In" + " progress"
+
+
+def in_progress_project(root: Path) -> None:
+    """A loom project with S01 In progress, so the explore gate is open."""
+
+    make_project(root)
+    (root / "docs/backlog.md").write_text(
+        "# Backlog\n\nStatus: Approved\n\n## S01: Demo slice\n\n"
+        f"Status: {IN_PROGRESS}\n\nAcceptance criteria:\n- x\n",
+        encoding="utf-8",
+    )
+
+
+def test_explore_help_is_listed(capsys) -> None:
+    assert main(["help"]) == 0
+    assert "explore" in capsys.readouterr().out
+
+
+def test_explore_refuses_while_no_slice_is_in_progress(tmp_path: Path, monkeypatch, capsys) -> None:
+    """Test explore refuses while no slice is In progress (R14)."""
+
+    make_project(tmp_path)
+    (tmp_path / "docs/backlog.md").write_text(
+        "# Backlog\n\nStatus: Approved\n\n## S01: Demo slice\n\nStatus: Todo\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    calls = fake_child(monkeypatch)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    (tmp_path / "home").mkdir()
+
+    assert main(["explore", "--", "echo", "hi"]) == 1
+    assert "no slice is In progress" in capsys.readouterr().err
+    assert calls == []
+
+
+def test_explore_uses_the_read_only_child_command(tmp_path: Path, monkeypatch) -> None:
+    """Test explore keeps the child read-only and without extensions (R14, R16)."""
+
+    in_progress_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    calls = fake_child(monkeypatch)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    (tmp_path / "home").mkdir()
+
+    assert main(["explore", "--", "Find the usage ledger writer"]) == 0
+    assert len(calls) == 1
+    argv = calls[0]["argv"]
+    assert "read,grep,find" in argv
+    assert "read-only-child" in argv
+    assert calls[0]["input"].strip()
+
+
+def test_explore_prints_the_summary_changed_by_nothing(tmp_path: Path, monkeypatch, capsys) -> None:
+    """Test the child summary is printed to stdout unchanged (R14)."""
+
+    in_progress_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    fake_child(monkeypatch, text="## Summary\n- ledger: loom/usage.py")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    (tmp_path / "home").mkdir()
+
+    assert main(["explore", "--", "where is the ledger"]) == 0
+    out, err = capsys.readouterr()
+    assert out == "## Summary\n- ledger: loom/usage.py\n"
+    assert "read-only" in err
+
+
+def test_explore_records_the_child_usage_under_the_slice_step(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Test the child token usage lands in the slice step totals (R12)."""
+
+    in_progress_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    fake_child(monkeypatch, text="Summary.", usage=EXPLORE_USAGE)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    (tmp_path / "home").mkdir()
+
+    assert main(["explore", "--", "find the ledger"]) == 0
+    ledger = [
+        json.loads(line)
+        for line in (tmp_path / ".git/loom/usage.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    record = ledger[-1]
+    assert (record["step"], record["role"]) == ("S01", "explorer")
+    assert (record["input"], record["output"], record["cache_read"]) == (2400, 300, 60000)
+
+    assert main(["usage"]) == 0
+    assert "explorer" in capsys.readouterr().out
+
+
+def test_explore_passes_the_child_exit_status_through(tmp_path: Path, monkeypatch, capsys) -> None:
+    """Test explore keeps the child's exit status (R14)."""
+
+    in_progress_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    fake_child(monkeypatch, text="Summary.", status=7)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    (tmp_path / "home").mkdir()
+
+    assert main(["explore", "--", "find the ledger"]) == 7
+    assert "Summary." in capsys.readouterr().out
+
+
+def test_explore_accepts_the_configured_child_command(tmp_path: Path, monkeypatch) -> None:
+    """Test a configured explore command replaces the read-only default (R16)."""
+
+    in_progress_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    calls = fake_child(monkeypatch)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    (tmp_path / "home").mkdir()
+    monkeypatch.setenv("LOOM_EXPLORE_COMMAND", "explore-child")
+
+    assert main(["explore", "--", "find"]) == 0
+    assert calls[0]["argv"] == ["explore-child"]
+
+
+def test_explore_refuses_to_nest_inside_an_explore_child(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Test an explore child cannot start another explore (R14)."""
+
+    in_progress_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    calls = fake_child(monkeypatch)
+    monkeypatch.setattr("loom.runtime._within_explore", lambda project: True)
+
+    assert main(["explore", "--", "find"]) == 1
+    assert "already inside" in capsys.readouterr().err
+    assert calls == []
+
+
+def test_explore_reports_a_child_that_could_not_run(tmp_path: Path, monkeypatch, capsys) -> None:
+    """Test a child that cannot start is reported, never a crash (R16)."""
+
+    in_progress_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+
+    def run(argv, *, input, cwd, timeout=None):
+        from loom.child import Result
+
+        return Result(status=127, stdout="", stderr="", problem="could not run: missing")
+
+    monkeypatch.setattr("loom.runtime.child_run", run)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    (tmp_path / "home").mkdir()
+    monkeypatch.setenv("LOOM_EXPLORE_COMMAND", "read-only-child")
+
+    assert main(["explore", "--", "x"]) == 1
+    assert "could not run" in capsys.readouterr().err
+
+
+def test_explore_requires_a_bounded_prompt(tmp_path: Path, monkeypatch, capsys) -> None:
+    """Test explore rejects an empty prompt and unparseable options (R14)."""
+
+    in_progress_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+
+    assert main(["explore", "--"]) == 2
+    assert "requires a bounded prompt" in capsys.readouterr().err
+    assert main(["explore", "find"]) == 2
+    assert "--" in capsys.readouterr().err

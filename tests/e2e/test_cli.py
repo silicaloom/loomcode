@@ -614,3 +614,78 @@ def test_hook_skips_make_check_when_the_working_tree_is_clean(tmp_path: Path) ->
     assert body["decision"] == "inject"
     assert "[Loom] stage: build" in body["text"]
     assert not (tmp_path / "guard-ran").exists()
+
+
+def test_budget_prints_a_context_regression_line_offline(tmp_path: Path) -> None:
+    """Test budget reports per-step context cost with no model call (R12, R14)."""
+
+    make_project(tmp_path)
+    write_backlog(tmp_path, "## S01: One\n\nStatus: Todo\n")
+    ledger = tmp_path / ".git/loom/usage.jsonl"
+    ledger.parent.mkdir(parents=True, exist_ok=True)
+    record = {"step": "S01", "role": "builder", "input": 10, "output": 1, "cache_read": 290}
+    ledger.write_text(json.dumps(record) + "\n", encoding="utf-8")
+
+    result = core("budget", cwd=tmp_path)
+    assert result.returncode == 0
+    assert result.stdout.startswith("context budget")
+    assert "S01" in result.stdout
+    assert "300" in result.stdout
+
+
+def test_explore_runs_a_bounded_read_only_child_and_records_its_usage(tmp_path: Path) -> None:
+    """Test explore runs a real child session and keeps only its summary (R14, R15)."""
+
+    make_project(tmp_path)
+    write_backlog(tmp_path, "## S01: One\n\nStatus: In progress\n")
+    child = tmp_path / "child.py"
+    child.write_text(
+        "import json, sys\n"
+        "sys.stdin.read()\n"
+        "usage = {'input': 240, 'output': 30, 'cacheRead': 6000, 'cacheWrite': 100}\n"
+        "print(json.dumps({'type': 'tool_result', 'content': 'RAW BODY'}))\n"
+        "print(json.dumps({'type': 'turn_end', 'message': {'role': 'assistant',\n"
+        "  'usage': usage, 'content': [{'type': 'text', 'text': 'SUMMARY ONLY'}]}}))\n",
+        encoding="utf-8",
+    )
+    env = {
+        **os.environ,
+        "LOOM_EXPLORE_COMMAND": f"{sys.executable} {child}",
+    }
+
+    result = subprocess.run(
+        [sys.executable, str(LOOM), "explore", "--", "where is the ledger"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "SUMMARY ONLY\n"
+    assert "RAW BODY" not in result.stdout
+    assert "read-only" in result.stderr
+
+    ledger = (tmp_path / ".git/loom/usage.jsonl").read_text(encoding="utf-8").splitlines()
+    record = json.loads(ledger[-1])
+    assert (record["step"], record["role"]) == ("S01", "explorer")
+    assert record["cache_read"] == 6000
+
+
+def test_explore_refuses_outside_an_in_progress_slice(tmp_path: Path) -> None:
+    """Test explore refuses before spawning any child (R14)."""
+
+    make_project(tmp_path)
+    write_backlog(tmp_path, "## S01: One\n\nStatus: Todo\n")
+    env = {**os.environ, "LOOM_EXPLORE_COMMAND": "false"}
+
+    result = subprocess.run(
+        [sys.executable, str(LOOM), "explore", "--", "anything"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
+    assert result.returncode == 1
+    assert "no slice is In progress" in result.stderr

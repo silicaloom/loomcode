@@ -33,11 +33,23 @@ type ProtocolTool = "edit" | "write" | "bash";
 const STAGE_COMMANDS = [
   ["spec", "Clarify user-visible requirements before design or code"],
   ["design", "Turn approved requirements into architecture and a slice backlog"],
-  ["slice", "Select and confirm one vertical slice before implementation"],
   ["build", "Implement one slice with red-before-green TDD and one review"],
   ["fix", "Triage reported issues and add prioritized fix slices"],
   ["release", "Prepare a versioned release and its human-approved release report"],
 ] as const;
+
+/** The structured discovery tools the review and explore children may use. */
+export const READ_ONLY_TOOLS = "read,grep,find";
+
+/** The read-only reviewer child command the build stage feeds to `loom review`. */
+export function reviewerCommand(): string {
+  return `pi --mode json --no-session --no-extensions --tools ${READ_ONLY_TOOLS}`;
+}
+
+/** The bounded read-only explorer child command the core runs behind `loom explore`. */
+export function exploreCommand(): string {
+  return `pi --mode json --no-session --no-extensions --tools ${READ_ONLY_TOOLS}`;
+}
 
 export type ProtocolEvent =
   | {
@@ -294,4 +306,28 @@ export default function loom(pi: PiApi, deps: LoomDeps = { runCore }): void {
       },
     });
   }
+
+  pi.registerCommand("loom:explore", {
+    description: "Explore one slice in a bounded read-only child and keep only its summary",
+    handler: async (args: string, ctx: CommandContext) => {
+      if (!ctx.isIdle()) {
+        ctx.ui.notify(
+          "loom: the agent is busy; wait for it to settle before exploring",
+          "error",
+        );
+        return;
+      }
+      const request = args.trim();
+      if (!request) {
+        ctx.ui.notify("loom:explore needs a bounded prompt", "error");
+        return;
+      }
+      const result = await deps.runCore(["explore", "--", request], { cwd: ctx.cwd });
+      if (!result.ok) {
+        ctx.ui.notify(result.error ?? "loom explore failed", "error");
+        return;
+      }
+      ctx.ui.notify(result.stdout, "info");
+    },
+  });
 }

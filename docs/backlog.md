@@ -611,3 +611,88 @@ Acceptance criteria:
 - Tests cover the blocked body edit, the allowed `Draft` transition, and
   the unchanged approval path. (R2)
 - `docs/architecture.md` records the reopen-first write-protection branch. (R2)
+
+## S15: Context-efficiency budget for slice execution
+
+Status: Done
+
+Motivation: measured on this repository, a slice costs ~98% cache-read context
+and <1% output; the cost is driven by turn count and per-turn context size,
+not by tool schema count. Claude Code's `Agent` sub-sessions keep exploration
+out of the main context, and its `Glob`/`Grep` tools return compact results
+where `bash`-based discovery returns whole file bodies.
+
+Acceptance criteria:
+- `loom usage` reports, per step and role, the turn count and the mean
+  context per turn (input + cache read + cache write), and `make check`
+  prints a slice regression line so per-slice context cost is visible
+  offline without any model call. (R12, R14)
+- Every stage prompt names the context-efficiency rules: batch independent
+  tool calls in one response, locate before reading, and read with a byte or
+  line bound; `stages/` stays within its line budget. (R14)
+- A `loom explore -- <command>` helper runs a bounded child session with a
+  read-only prompt and records its usage under the slice step, so
+  exploration results reach the main context only as the child's final
+  summary, never as raw tool output. (R14)
+- `loom explore` refuses while no slice is `In progress`, keeps the child
+  read-only and without extensions, passes the child's exit status through,
+  and prints its summary to stdout unchanged. (R14, R16)
+- The declared tool surface prefers structured discovery: the adapter enables
+  `grep` and `find` alongside `read`, `bash`, `edit`, and `write`, and the
+  stage prompts choose them over shell globbing for path and content
+  discovery. (R16)
+- Tests prove the usage columns, the child-session usage recording, the
+  read-only refusal paths, the tool-surface setting, and each prompt rule
+  offline with a fake child runner. (R15)
+- `docs/design/usage.md` and `docs/architecture.md` record the budget
+  accounting and the child-session boundary. (R12, R14)
+
+Notes:
+- Completed on branch `slice/S15`; the red test commit is `139b9ef`. The clean
+  implementation was carried in with the in-flight `loom review` work (S10),
+  which this slice refactors onto the new shared boundary. `loom/child.py` is
+  the one bounded child-session boundary: it spawns one child, reads one usage
+  object per completed response, returns only the child's final summary, and
+  hard-bounds the kept text; `loom/review.py` now delegates its stream parsing
+  to it.
+- `loom explore` and `loom review` share that mechanism but stay two
+  commands. They cannot be one: their review prompt is reproduced verbatim
+  (R8 forbids truncating findings), so it must not go through the summary or
+  the character/line bound, and it is gated behind `make check`/`make e2e`/
+  `verify` and cached by commit, whereas explore is ungated beyond the
+  `In progress` slice, bounded, and passes the child's exit status through.
+  A single command would either cap reviewer findings or let ungated
+  exploration masquerade as the review gate.
+- `steps()` rows now carry `turns` and `mean_ctx`; `format_table` appends them
+  as columns and routes the step/all `total` rows through a weighted
+  `_aggregate_budget`. `mean_ctx` sums only the context classes every turn
+  reported and is `n/a` when none were, so it is never an estimate. `budget`
+  and the `make check` `budget` target print the regression line with a `-@`
+  recipe that never fails a build on cost.
+- The core never names a harness: the explore and review child commands come
+  from `LOOM_EXPLORE_COMMAND` / `LOOM_REVIEW_COMMAND`. The adapter exports
+  `exploreCommand()`/`reviewerCommand()`, registers `/loom:explore`, and
+  `.pi/settings.json` adds `+grep`/`+find` to the default tool surface.
+- `explore` refuses while no slice is `In progress`, refuses to nest inside
+  its own child (`.git/loom/explore-child` marker), keeps the child read-only
+  and extension-free, and passes the child's exit status through.
+- Self-audit (`loom verify` does not exist until S09): the usage columns by
+  `test_format_table_reports_turn_count_and_mean_context_per_turn` and
+  `test_the_step_total_row_aggregates_the_context_budget_weighted_by_turns`
+  plus `tests/e2e/test_cli.py::test_budget_prints_a_context_regression_line_offline`
+  and `test_budget_target_never_fails_on_cost`; the prompt rules by
+  `test_every_stage_prompt_names_the_context_efficiency_rules` and
+  `test_spec_prompt_points_to_the_bounded_explore_helper`; child usage by
+  `test_explore_records_the_child_usage_under_the_slice_step` and
+  `test_usage_objects_reads_one_usage_per_finished_turn`; the read-only
+  refusals by the explore refusal tests plus
+  `test_summary_never_returns_raw_tool_output`; the tool surface by
+  `test_pi_settings_enable_structured_discovery_tools` and the adapter's
+  tool-surface test; "never as raw tool output" by
+  `tests/e2e/test_cli.py::test_explore_runs_a_bounded_read_only_child_and_records_its_usage`.
+- Next (S09): build `loom/verify.py` and `loom verify Snn`, then S10's
+  `review`/`deliver` already have their core shell here; `explore` is the
+  reviewed child-session pattern `verify` can reuse for a temporary worktree
+  run.
+- Independent review of this slice is pending; the build stage runs it once
+  the deterministic gate is green.

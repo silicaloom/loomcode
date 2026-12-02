@@ -30,15 +30,53 @@ make e2e
 ## Usage reporting
 
 Every turn is recorded under `.git/loom/usage.jsonl` with input, output,
-cache-read, cache-write, reasoning, and cost kept apart. The final turn of a
-step prints that step's table to the human only; it never enters agent
-context. Use the summary command for project-wide totals by step and role,
-and record a spawned review session explicitly:
+cache-read, cache-write, reasoning, and cost kept apart, plus a per-step context
+budget (turn count and mean context per turn). The final turn of a step prints
+that step's table to the human only; it never enters agent context. Use the
+summary command for project-wide totals by step and role, `budget` for the
+per-step context regression line, and record a spawned review session
+explicitly (the `review` command below does this for you):
 
 ```sh
 python3 scripts/loom.py usage
+python3 scripts/loom.py budget     # a per-slice context-cost regression line
 python3 scripts/loom.py usage-record --role reviewer input=1200 output=300
 ```
+
+## Bounded exploration
+
+Context cost, not schema count, drives a slice, so raw discovery belongs in a
+child session whose result reaches the main context only as its final summary.
+`explore` runs a bounded read-only child (no slice needs to be selected beyond
+the one `In progress`) and records its usage under the slice step:
+
+```sh
+python3 scripts/loom.py explore -- "where is the usage ledger writer"
+```
+
+It refuses while no slice is `In progress`, keeps the child read-only and
+without extensions, refuses to nest, prints only the child's final summary, and
+passes its exit status through. The child command comes from
+`LOOM_EXPLORE_COMMAND`; the pi adapter's `/loom:explore` command does this for
+you.
+
+## Independent review
+
+`review` assembles the path-only prompt for one slice, refuses while the
+deterministic gate is red, runs the configured reviewer, caches the review
+under `.git/loom/review-Snn.md` keyed by commit, and records the reviewer's
+token usage against the slice step. With no command configured it prints the
+prompt so you can pipe it to any harness:
+
+```sh
+python3 scripts/loom.py review S08            # print the prompt only
+python3 scripts/loom.py review S08 --fresh    # ignore the commit cache
+LOOM_REVIEW_COMMAND="pi --mode json --no-session -ne --tools read" \
+  python3 scripts/loom.py review S08          # run the reviewer and record usage
+```
+
+The reviewer's event stream is kept at `.git/loom/review-Snn.jsonl`, so the
+recorded usage is read from what the harness reported, never estimated.
 
 ## Backlog progress
 
@@ -77,10 +115,10 @@ not approved. Free text after the command is appended to the prompt:
 ```text
 /loom:spec                 clarify and approve user-visible requirements
 /loom:design               architecture and the vertical-slice backlog
-/loom:slice                confirm one slice and mark it In progress
-/loom:build                red-before-green TDD and one independent review
+/loom:build                select one slice, red-before-green TDD, one review
 /loom:fix                  triage issues into prioritized fix slices
 /loom:release              changelog, archive, tag, and release report
+/loom:explore              bounded read-only exploration; keeps only the summary
 ```
 
 The same rendering is available without the adapter, which keeps the stage
@@ -106,9 +144,11 @@ Each turn also receives the current `[Loom]` stage status block.
 
 This repository runs its own workflow. `.loom` holds the project settings and
 `.pi/settings.json` loads the adapter from the working tree (`../adapters/pi`,
-relative to `.pi/`) once pi trusts the project, so `/loom:status` and the
-`input`/`tool_call`/`turn_end` hooks are active here without reinstalling the
-package, including human-only step usage reports. Hooks in any directory
-without a `.loom` marker return `allow` immediately, keeping the package inert
-in repositories that have not adopted `loom`.
+relative to `.pi/`) once pi trusts the project, so `/loom:status`, `/loom:
+explore`, and the `input`/`tool_call`/`turn_end` hooks are active here without
+reinstalling the package, including human-only step usage reports. The same
+settings add `grep` and `find` to the default `read,bash,edit,write` tool set,
+so discovery prefers structured search over shell globbing. Hooks in any
+directory without a `.loom` marker return `allow` immediately, keeping the
+package inert in repositories that have not adopted `loom`.
 

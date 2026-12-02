@@ -10,6 +10,11 @@ disable-model-invocation: true
 The requirements are approved. Produce the architecture and the slice backlog.
 Do not write production code in this stage.
 
+Context efficiency: batch independent tool calls in one response; locate
+before reading with `grep` and `find`, never shell globbing; read with a line
+or byte bound; route open-ended discovery through
+`python3 {{PACKAGE_ROOT}}/scripts/loom.py explore -- "<question>"`.
+
 1. Read `docs/requirements.md` and every decision it records.
 2. Ask focused clarifying questions before choosing module boundaries or
    slice order. Offer concrete options with the recommended default first.
