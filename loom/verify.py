@@ -419,23 +419,44 @@ def verify_slice(project: Project, slice_id: str, *, test_commit: str | None = N
             verdicts.append(Verdict(slice_id, text, requirement, None, False, False))
             problems.append(f"verify {slice_id}: no proving test for '{text}'")
             continue
-        proving = sorted(node_ids)
-        red_ok = all(node not in red_run.passing for node in proving)
-        green_ok = all(node in green_run.passing for node in proving)
-        verdicts.append(Verdict(slice_id, text, requirement, proving[0], red_ok, green_ok))
-        if not red_ok:
-            already = ", ".join(node for node in proving if node in red_run.passing)
-            problems.append(
-                f"verify {slice_id}: {already} did not fail at the test commit "
-                f"(it was not red-first): '{text}'"
+        candidates = tests_for.get(requirement, set()) if requirement else set()
+        proving = _select_proving(candidates, red_run, green_run)
+        if not proving:
+            verdicts.append(Verdict(slice_id, text, requirement, None, False, False))
+            already = ", ".join(sorted(node for node in candidates if node in red_run.passing))
+            failing = ", ".join(
+                sorted(node for node in candidates if node not in green_run.passing)
             )
-        elif not green_ok:
-            failing = ", ".join(node for node in proving if node not in green_run.passing)
-            problems.append(
-                f"verify {slice_id}: {failing} passes at the test commit but fails at "
-                f"HEAD: '{text}'"
-            )
+            if already and failing:
+                problems.append(
+                    f"verify {slice_id}: {already} passed at the test commit and {failing} "
+                    f"fails at HEAD: '{text}'"
+                )
+            elif already:
+                problems.append(
+                    f"verify {slice_id}: {already} did not fail at the test commit "
+                    f"(it was not red-first): '{text}'"
+                )
+            elif failing:
+                problems.append(f"verify {slice_id}: {failing} fails at HEAD: '{text}'")
+            else:
+                problems.append(f"verify {slice_id}: no proving test for '{text}'")
+            continue
+        node_id = proving[0]
+        verdicts.append(Verdict(slice_id, text, requirement, node_id, True, True))
     return Result(slice_id, tuple(verdicts), tuple(problems))
+
+
+def _select_proving(candidates: set[str], red_run: TestRun, green_run: TestRun) -> list[str]:
+    """The slice's own tests for a requirement that went red at the test commit.
+
+    A test that already passed there cannot prove red-before-green, so it is
+    dropped rather than standing in for a criterion it never exercised. When
+    several tests went red, every one of them must also pass at `HEAD`.
+    """
+
+    red_first = sorted(node for node in candidates if node not in red_run.passing)
+    return [node for node in red_first if node in green_run.passing]
 
 
 def _all_node_ids(tests_for: dict[str, set[str]]) -> tuple[str, ...]:
