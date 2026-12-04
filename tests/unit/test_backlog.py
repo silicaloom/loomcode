@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from loom import backlog as backlog_module
 from loom.backlog import (
     BACKLOG_PATH,
     BacklogError,
@@ -295,3 +296,53 @@ def test_problems_is_empty_when_the_backlog_is_missing(tmp_path: Path) -> None:
     assert problems(project) == []
     with pytest.raises(BacklogError, match="docs/backlog.md: missing"):
         next_slice(project)
+
+
+def test_archive_refuses_until_every_slice_is_done(tmp_path: Path) -> None:
+    """Test archive refuses until every slice is done (R11, R18)."""
+    project = make_project(
+        tmp_path,
+        body=(
+            "## S01: One\n\nStatus: Done\n\nNotes:\n- Ready.\n\n"
+            "## S02: Two\n\nStatus: In progress\n"
+        ),
+    )
+    before = (tmp_path / BACKLOG_PATH).read_text(encoding="utf-8")
+
+    with pytest.raises(backlog_module.BacklogError, match="S02"):
+        backlog_module.archive(project, "v0.1.0")
+
+    assert not (tmp_path / "docs/backlog/v0.1.0.md").exists()
+    assert (tmp_path / BACKLOG_PATH).read_text(encoding="utf-8") == before
+
+
+def test_archive_copies_done_sections_and_leaves_an_empty_draft_backlog(
+    tmp_path: Path,
+) -> None:
+    """Test archive copies done sections and leaves an empty draft backlog (R11, R18)."""
+    project = make_project(
+        tmp_path,
+        body=(
+            "## S01: First slice\n\nStatus: Done\n\nAcceptance criteria:\n"
+            "- It works. (R1)\n\nNotes:\n- Next (S02): keep going.\n\n"
+            "## S02: Second slice\n\nStatus: Done\n\nAcceptance criteria:\n"
+            "- It also works. (R2)\n\nNotes:\n- Done.\n"
+        ),
+    )
+    original = (tmp_path / BACKLOG_PATH).read_text(encoding="utf-8")
+
+    written = backlog_module.archive(project, "v0.1.0")
+
+    assert Path(written).name == "v0.1.0.md"
+    archive = (tmp_path / "docs/backlog/v0.1.0.md").read_text(encoding="utf-8")
+    assert original[original.index("## S01:") : original.index("## S02:")].rstrip("\n") in archive
+    assert original[original.index("## S02:") :].rstrip("\n") in archive
+    assert "Status: Done" in archive
+    assert "- It works. (R1)" in archive
+    assert "Notes:\n- Next (S02): keep going." in archive
+
+    backlog = (tmp_path / BACKLOG_PATH).read_text(encoding="utf-8")
+    assert backlog.startswith("# Document\n\nStatus: Draft\n")
+    assert "## S" not in backlog
+    assert slices(project) == []
+    assert next_slice(project) is None

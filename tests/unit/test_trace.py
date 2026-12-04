@@ -249,3 +249,64 @@ def test_build_fails_when_the_requirements_document_is_missing(tmp_path: Path) -
 
     with pytest.raises(TraceError, match="docs/requirements.md: missing"):
         build(project)
+
+
+def write_archive(root: Path, version: str, slices: str) -> None:
+    directory = root / "docs" / "backlog"
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / f"{version}.md").write_text(
+        f"# Backlog {version}\n\nStatus: Approved\n\n{slices}", encoding="utf-8"
+    )
+
+
+def test_trace_counts_slices_from_the_current_backlog_and_every_archive(
+    tmp_path: Path,
+) -> None:
+    """Test trace counts slices from the current backlog and every archive (R4, R15)."""
+    project = make_project(
+        tmp_path,
+        backlog=(
+            "## S03: Three\n\nStatus: Todo\n\nAcceptance criteria:\n- Gamma works. (R3)\n\n"
+            "## S04: Four\n\nStatus: Todo\n\nAcceptance criteria:\n- Fast. (R4)\n"
+        ),
+    )
+    write_archive(
+        tmp_path,
+        "v0.1.0",
+        "## S01: One\n\nStatus: Done\n\nAcceptance criteria:\n- Alpha works. (R1)\n\n"
+        "## S02: Two\n\nStatus: Done\n\nAcceptance criteria:\n- Beta works. (R2)\n",
+    )
+
+    trace = build(project)
+
+    assert problems(trace) == []
+    assert [item.slices for item in trace.requirements] == [
+        ("S01",),
+        ("S02",),
+        ("S03",),
+        ("S04",),
+    ]
+    assert [item.slice_id for item in trace.criteria] == ["S01", "S02", "S03", "S04"]
+
+
+def test_trace_names_an_archived_criterion_without_a_proving_test(tmp_path: Path) -> None:
+    """Test trace names an archived criterion without a proving test (R4, R15)."""
+    project = make_project(
+        tmp_path,
+        requirements=(
+            "# Requirements\n\nStatus: Approved\n\n## Functional Requirements\n\n"
+            "1. **Alpha (R1).** Alpha behavior.\n"
+        ),
+        backlog="",
+        tests={},
+    )
+    write_archive(
+        tmp_path,
+        "v0.1.0",
+        "## S01: One\n\nStatus: Done\n\nAcceptance criteria:\n- Alpha works. (R1)\n",
+    )
+
+    assert problems(build(project)) == [
+        "docs/backlog/v0.1.0.md: S01: acceptance criterion has no proving test "
+        "for R1: 'Alpha works. (R1)'"
+    ]

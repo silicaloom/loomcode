@@ -158,6 +158,182 @@ def test_trace_passes_on_this_repository() -> None:
     assert "tests/" in result.stdout
 
 
+def test_cli_archive_copies_done_slices_and_leaves_a_draft_backlog(tmp_path: Path) -> None:
+    """Test cli archive copies done slices and leaves a draft backlog (R11, R18)."""
+    make_project(tmp_path)
+    write_backlog(
+        tmp_path,
+        "## S01: One\n\nStatus: Done\n\nAcceptance criteria:\n"
+        "- Alpha works. (R1)\n\nNotes:\n- Next (S02): go.\n\n"
+        "## S02: Two\n\nStatus: Done\n\nAcceptance criteria:\n"
+        "- Beta works. (R2)\n\nNotes:\n- Done.\n",
+    )
+
+    result = core("archive", "v0.1.0", cwd=tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    archive = (tmp_path / "docs/backlog/v0.1.0.md").read_text(encoding="utf-8")
+    for phrase in (
+        "## S01: One",
+        "Status: Done",
+        "- Alpha works. (R1)",
+        "Notes:\n- Next (S02): go.",
+        "## S02: Two",
+        "- Beta works. (R2)",
+    ):
+        assert phrase in archive, phrase
+    backlog = (tmp_path / "docs/backlog.md").read_text(encoding="utf-8")
+    assert backlog.startswith("# Backlog\n\nStatus: Draft\n")
+    assert "## S" not in backlog
+
+    status = core("status", cwd=tmp_path)
+    assert "stage: design" in status.stdout
+    assert "next: none planned" in status.stdout
+
+
+def test_cli_trace_counts_a_requirement_served_only_by_an_archive(tmp_path: Path) -> None:
+    """Test cli trace counts a requirement served only by an archive (R4, R15)."""
+    make_project(tmp_path)
+    (tmp_path / "docs/requirements.md").write_text(
+        "# Requirements\n\nStatus: Approved\n\n## Functional Requirements\n\n"
+        "1. **Alpha (R1).** Alpha behavior.\n",
+        encoding="utf-8",
+    )
+    write_backlog(tmp_path, "")
+    archive = tmp_path / "docs/backlog"
+    archive.mkdir()
+    (archive / "v0.1.0.md").write_text(
+        "# Backlog v0.1.0\n\nStatus: Approved\n\n## S01: One\n\nStatus: Done\n\n"
+        "Acceptance criteria:\n- Alpha works. (R1)\n",
+        encoding="utf-8",
+    )
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    (tests / "test_alpha.py").write_text(
+        'def test_alpha() -> None:\n    """Alpha is observable (R1)."""\n',
+        encoding="utf-8",
+    )
+
+    result = core("trace", cwd=tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    assert "R1: Alpha" in result.stdout
+    assert "slices: S01" in result.stdout
+    assert "tests/test_alpha.py::test_alpha" in result.stdout
+
+
+def test_end_to_end_release_from_spec_to_accepted_v0_1_0(tmp_path: Path) -> None:
+    """Test an end-to-end release from spec to accepted v0.1.0 (R2, R4, R11, R12, R13, R18)."""
+    assert git(tmp_path, "init", "-q", "-b", "main").returncode == 0
+    (tmp_path / ".loom").write_text(SETTINGS, encoding="utf-8")
+    documents = {
+        "docs/requirements.md": (
+            "# Requirements\n\nStatus: Draft\n\n## Functional Requirements\n\n"
+            "1. **Alpha (R1).** Alpha behavior.\n"
+        ),
+        "docs/architecture.md": "# Architecture\n\nStatus: Draft\n\nAlpha design.\n",
+        "docs/backlog.md": (
+            "# Backlog\n\nStatus: Draft\n\n## S01: Alpha\n\nStatus: In progress\n\n"
+            "Acceptance criteria:\n- Alpha works. (R1)\n\nNotes:\n- Built with a passing test.\n"
+        ),
+    }
+    for path, text in documents.items():
+        document = tmp_path / path
+        document.parent.mkdir(parents=True, exist_ok=True)
+        document.write_text(text, encoding="utf-8")
+
+    def approve(path: str) -> None:
+        document = tmp_path / path
+        document.write_text(
+            document.read_text(encoding="utf-8").replace("Status: Draft", "Status: Approved", 1),
+            encoding="utf-8",
+        )
+
+    status = core("status", cwd=tmp_path)
+    assert "stage: spec" in status.stdout
+    assert core("stage", "spec", cwd=tmp_path).returncode == 0
+    approve("docs/requirements.md")
+    assert "stage: design" in core("status", cwd=tmp_path).stdout
+    assert core("stage", "design", cwd=tmp_path).returncode == 0
+    approve("docs/architecture.md")
+    approve("docs/backlog.md")
+    assert "stage: build" in core("status", cwd=tmp_path).stdout
+    assert core("stage", "build", cwd=tmp_path).returncode == 0
+
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    (tests / "test_alpha.py").write_text(
+        'def test_alpha() -> None:\n    """Alpha is observable (R1)."""\n    assert True\n',
+        encoding="utf-8",
+    )
+    passing = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "tests"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert passing.returncode == 0, passing.stderr
+    trace = core("trace", cwd=tmp_path)
+    assert trace.returncode == 0, trace.stderr
+    assert "tests/test_alpha.py::test_alpha" in trace.stdout
+
+    recorded = core(
+        "usage-record",
+        "--step",
+        "S01",
+        "input=100",
+        "output=20",
+        "cacheRead=300",
+        cwd=tmp_path,
+    )
+    assert recorded.returncode == 0, recorded.stderr
+    assert "S01" in core("usage", cwd=tmp_path).stdout
+    assert core("set-status", "S01", "Done", cwd=tmp_path).returncode == 0
+
+    (tmp_path / "CHANGELOG.md").write_text(
+        "# Changelog\n\n## v0.1.0\n\n- Alpha behavior.\n", encoding="utf-8"
+    )
+    release_report = tmp_path / "docs/releases/v0.1.0.md"
+    release_report.parent.mkdir(parents=True)
+    release_report.write_text(
+        "# Release v0.1.0\n\nStatus: Draft\n\n## Requirements\n\n"
+        "- R1: Alpha — delivered. Proving test: tests/test_alpha.py::test_alpha.\n\n"
+        "## Known limits\n\n- None.\n\n## Release token totals\n\n- See `loom usage`.\n\n"
+        "## Version\n\n- Released in v0.1.0.\n",
+        encoding="utf-8",
+    )
+    release_prompt = core("stage", "release", cwd=tmp_path)
+    assert release_prompt.returncode == 0, release_prompt.stderr
+    assert "loom.py archive vX.Y.Z" in release_prompt.stdout
+    archived = core("archive", "v0.1.0", cwd=tmp_path)
+    assert archived.returncode == 0, archived.stderr
+
+    assert core("trace", cwd=tmp_path).returncode == 0
+    assert "slices: S01" in core("trace", cwd=tmp_path).stdout
+    assert "No slices planned." in core("next", cwd=tmp_path).stdout
+
+    commit_all(tmp_path, "release v0.1.0")
+    tagged = git(tmp_path, "tag", "-a", "v0.1.0", "-m", "Release v0.1.0")
+    assert tagged.returncode == 0, tagged.stderr
+    assert git(tmp_path, "cat-file", "-t", "v0.1.0").stdout.strip() == "tag"
+
+    unaccepted = core("gate", "docs/releases/v0.1.0.md", cwd=tmp_path)
+    assert unaccepted.returncode == 1
+    approve("docs/releases/v0.1.0.md")
+    accepted = core("gate", "docs/releases/v0.1.0.md", cwd=tmp_path)
+    assert accepted.returncode == 0, accepted.stderr
+
+    closed = core("status", cwd=tmp_path)
+    assert "stage: design" in closed.stdout
+    assert "docs/requirements.md: Approved" in closed.stdout
+    assert "docs/architecture.md: Approved" in closed.stdout
+    assert "docs/backlog.md: Draft" in closed.stdout
+    assert "next: none planned" in closed.stdout
+    assert "No slices planned." in core("next", cwd=tmp_path).stdout
+    assert (tmp_path / "docs/backlog/v0.1.0.md").is_file()
+
+
 def test_next_and_set_status_keep_the_backlog_as_the_progress_record(
     tmp_path: Path,
 ) -> None:
