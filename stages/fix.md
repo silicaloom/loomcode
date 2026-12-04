@@ -20,11 +20,11 @@ or byte bound; route open-ended discovery through
    - a request for new or changed requirements;
    - a non-issue.
    Ask the human only when the approved requirements leave the answer unclear.
-3. Confirmed defects become prioritized fix slices placed before the first
-   `Todo` slice. Add `Fixes: #<issue>` so merging closes the issue, and give
-   every acceptance criterion its `(R<n>)` marker.
-4. Requirement changes are not backlog slices: direct them to the `spec`
-   stage instead.
+3. Confirmed defects become prioritized fix slices. Place each fix slice
+   before the first `Todo` slice, give every acceptance criterion its
+   `(R<n>)` marker, and add `Fixes: #<issue>` so merging closes the issue.
+4. Issue requests outside the approved requirements are directed to the
+   `spec` stage and never added to the backlog.
 5. Non-issues are answered in the issue, not added to the backlog.
 
 Useful commands:

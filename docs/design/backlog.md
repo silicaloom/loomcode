@@ -54,6 +54,22 @@ unknown slice or invalid status fails loudly.
 `status` prints the stage, every gate, and the next slice. The `next` command
 prints the resumed work plus completed-slice notes; neither writes anything.
 
+## Release archive
+
+`archive(project, version)` is the release cut's only backlog writer. It
+refuses unless every slice is `Done` and the version looks like `vX.Y.Z`, then
+copies every done slice section verbatim into `docs/backlog/vX.Y.Z.md`. The
+current `docs/backlog.md` keeps its header, changes its status to `Draft`, and
+loses every slice, so the next version starts from an empty `Draft` backlog.
+The command never rewrites requirements or architecture.
+
+`archived_slices(project)` reads every `docs/backlog/*.md` file in filename
+order. `trace` combines those slices with the current backlog, so a
+requirement served only by an archived slice still counts as served and
+proved. `next_slice` and the other resume commands read only the current
+backlog, so an archive never becomes next work. Archived-section problems
+name the archive path, not `docs/backlog.md`.
+
 ## Pinning the finished step
 
 Marking a slice `Done` writes `.git/loom/active-step`, an ephemeral local

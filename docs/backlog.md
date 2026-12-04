@@ -615,7 +615,7 @@ Notes:
 
 ## S11: Defect triage and accepted release cut
 
-Status: Todo
+Status: In progress
 
 Acceptance criteria:
 - The `fix` stage classifies reported issues as defects, requirement changes,

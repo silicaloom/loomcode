@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from pathlib import Path
 
 from loom.project import LoomError, Project
 
 BACKLOG_PATH = "docs/backlog.md"
+ARCHIVE_DIR = "docs/backlog"
 SLICE_STATUSES = ("Todo", "In progress", "Done")
+
+_VERSION_RE = re.compile(r"^v\d+\.\d+\.\d+$")
 
 _SLICE_RE = re.compile(r"^## (S\d+):(.*)$")
 _STATUS_RE = re.compile(r"^Status:\s*(.*)$")
@@ -35,6 +39,7 @@ class Slice:
     status: str
     notes: str | None
     criteria: tuple[str, ...] = ()
+    source: str = BACKLOG_PATH
 
 
 @dataclass(frozen=True)
@@ -44,14 +49,17 @@ class _Section:
     status: str
     notes: str | None
     criteria: tuple[str, ...]
+    source: str
     status_index: int
+    start_index: int
+    end_index: int
 
 
 def _line(raw: str) -> str:
     return raw.rstrip("\r\n")
 
 
-def _sections(text: str) -> tuple[list[_Section], list[str]]:
+def _sections(text: str, source: str = BACKLOG_PATH) -> tuple[list[_Section], list[str]]:
     lines = text.splitlines(keepends=True)
     starts: list[tuple[int, str, str]] = []
     seen: set[str] = set()
@@ -62,7 +70,7 @@ def _sections(text: str) -> tuple[list[_Section], list[str]]:
             continue
         slice_id = match.group(1)
         if slice_id in seen:
-            problems.append(f"{BACKLOG_PATH}: duplicate slice '{slice_id}'")
+            problems.append(f"{source}: duplicate slice '{slice_id}'")
             continue
         seen.add(slice_id)
         starts.append((index, slice_id, match.group(2).strip()))
@@ -80,23 +88,35 @@ def _sections(text: str) -> tuple[list[_Section], list[str]]:
             if _STATUS_RE.match(_line(lines[index]))
         ]
         if not statuses:
-            problems.append(f"{BACKLOG_PATH}: slice '{slice_id}' is missing a status line")
+            problems.append(f"{source}: slice '{slice_id}' is missing a status line")
             continue
         if len(statuses) > 1:
-            problems.append(f"{BACKLOG_PATH}: slice '{slice_id}' has more than one Status line")
+            problems.append(f"{source}: slice '{slice_id}' has more than one Status line")
             continue
         status_index, status_match = statuses[0]
         assert status_match is not None
         status = status_match.group(1).strip()
         if status not in SLICE_STATUSES:
             problems.append(
-                f"{BACKLOG_PATH}: slice '{slice_id}' has invalid status '{status}': "
+                f"{source}: slice '{slice_id}' has invalid status '{status}': "
                 f"expected {', '.join(SLICE_STATUSES)}"
             )
             continue
         notes = _notes(lines, start + 1, end)
         criteria = _criteria(lines, start + 1, end)
-        sections.append(_Section(slice_id, title, status, notes, criteria, status_index))
+        sections.append(
+            _Section(
+                slice_id,
+                title,
+                status,
+                notes,
+                criteria,
+                source,
+                status_index,
+                start,
+                end,
+            )
+        )
     return sections, problems
 
 
@@ -155,12 +175,45 @@ def _slices(project: Project) -> list[_Section]:
 
 
 def slices(project: Project) -> list[Slice]:
-    """Read every slice section, failing loudly on an unusable status line."""
+    """Read every current slice section, failing loudly on an unusable status line."""
 
     return [
-        Slice(section.id, section.title, section.status, section.notes, section.criteria)
+        Slice(
+            section.id,
+            section.title,
+            section.status,
+            section.notes,
+            section.criteria,
+            section.source,
+        )
         for section in _slices(project)
     ]
+
+
+def archived_slices(project: Project) -> list[Slice]:
+    """Every slice section under `docs/backlog/*.md`, in filename order."""
+
+    directory = project.file(ARCHIVE_DIR)
+    if not directory.is_dir():
+        return []
+    found: list[Slice] = []
+    for path in sorted(directory.glob("*.md")):
+        source = path.relative_to(project.root).as_posix()
+        sections, problems = _sections(path.read_text(encoding="utf-8"), source)
+        if problems:
+            raise BacklogError(problems[0])
+        found.extend(
+            Slice(
+                section.id,
+                section.title,
+                section.status,
+                section.notes,
+                section.criteria,
+                section.source,
+            )
+            for section in sections
+        )
+    return found
 
 
 def problems(project: Project) -> list[str]:
@@ -201,6 +254,60 @@ def _normalize_status(value: str) -> str:
     return status
 
 
+def _draft(text: str) -> str:
+    """The same document preamble with its first status line set to Draft."""
+
+    lines = text.splitlines(keepends=True)
+    for index, raw in enumerate(lines):
+        if raw.startswith("## "):
+            break
+        if _STATUS_RE.match(_line(raw)):
+            newline = raw[len(raw.rstrip("\r\n")) :]
+            lines[index] = f"Status: Draft{newline}"
+            break
+    return "".join(lines)
+
+
+def archive(project: Project, version: str) -> Path:
+    """Move every Done slice verbatim into `docs/backlog/<version>.md`.
+
+    The current backlog keeps its header with `Status: Draft` and no slices, so
+    the next version starts from a clean plan.
+    """
+
+    version = version.strip()
+    if not _VERSION_RE.match(version):
+        raise BacklogError(f"invalid version '{version}': expected vX.Y.Z")
+
+    text = _read(project)
+    sections, problems = _sections(text)
+    if problems:
+        raise BacklogError(problems[0])
+    pending = [section.id for section in sections if section.status != "Done"]
+    if pending:
+        raise BacklogError(
+            f"{BACKLOG_PATH}: slice '{pending[0]}' is not Done; archive {version} refused"
+        )
+
+    target = project.file(f"{ARCHIVE_DIR}/{version}.md")
+    if target.exists():
+        raise BacklogError(f"{ARCHIVE_DIR}/{version}.md: already exists")
+
+    lines = text.splitlines(keepends=True)
+    first = sections[0].start_index if sections else len(lines)
+    body = "".join(
+        line for section in sections for line in lines[section.start_index : section.end_index]
+    )
+    archived = f"# Backlog {version}\n\n{body}"
+    if not archived.endswith("\n"):
+        archived += "\n"
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(archived, encoding="utf-8")
+    project.file(BACKLOG_PATH).write_text(_draft("".join(lines[:first])), encoding="utf-8")
+    return target
+
+
 def set_status(project: Project, slice_id: str, status: str) -> Slice:
     """Rewrite one slice's status line after checking the backlog invariants."""
 
@@ -231,4 +338,11 @@ def set_status(project: Project, slice_id: str, status: str) -> Slice:
     newline = raw[len(raw.rstrip("\r\n")) :]
     lines[target.status_index] = f"Status: {status}{newline}"
     project.file(BACKLOG_PATH).write_text("".join(lines), encoding="utf-8")
-    return Slice(target.id, target.title, status, target.notes, target.criteria)
+    return Slice(
+        target.id,
+        target.title,
+        status,
+        target.notes,
+        target.criteria,
+        target.source,
+    )
