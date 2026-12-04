@@ -544,7 +544,7 @@ Notes:
 
 ## S10: One independent read-only review and automated slice delivery
 
-Status: Todo
+Status: Done
 
 Acceptance criteria:
 - `python3 scripts/loom.py review Snn` assembles a path-only prompt naming
@@ -583,6 +583,35 @@ Acceptance criteria:
 - Slice delivery is proved end to end with a fake `gh`/`git` runner that
   records every command and exercises success, failed checks, conflicts, and an
   unapproved review offline. (R15, R20)
+
+Notes:
+- Completed on branch `slice/S10`; the final red test commit is `ef7ec40`.
+  `loom/deliver.py` owns the approved-review gate, PR creation/reuse, required
+  check watch, squash merge, and local `main` fast-forward behind one command
+  runner seam. `loom review` now pins the candidate commit, refuses a commit
+  that moves during the gate, caps the declared set at four files, and rejects
+  a reviewer that stops with `MISSING_CONTEXT:` instead of caching a truncated
+  review. The pi adapter adds `/loom:review`, which runs the core review with
+  its fresh read-only `reviewerCommand()` and leaves child-session tool calls
+  alone.
+- Review pass 1 returned `VERDICT: changes_requested` on `c371b81` because
+  `gh pr merge --delete-branch` already removes the local branch, so an
+  unconditional `git branch -D` made a successful delivery exit 1. The single
+  batched fix commit `48bb9f5` deletes the local branch only when
+  `git branch --list` still finds it, with a regression test; pass 2 returned
+  `VERDICT: approved` with no blocking findings. The approved review is cached
+  at `.git/loom/review-S10.md`, keyed to `48bb9f5`, which is the code candidate
+  before this Notes/status commit.
+- Next (S11): implement archive-aware trace and the release cut, reusing the
+  existing `trace`, `backlog`, and stage seams. This branch is stacked on the
+  approved `slice/S09` base, so the `main..HEAD` review diff also carries S09's
+  verify work; deliver S09 before S10 or expect the PR to contain both.
+- Deferred minor findings: the pytest wrapper around the adapter review test
+  can pass if its node test name is renamed (assert a non-zero test count),
+  `deliver` does not directly test the not-Done/missing-Notes/unknown-slice
+  refusals, the review-usage delivery test seeds the ledger instead of driving
+  the review path, delivery failures do not echo the accumulated step log,
+  and a reused PR keeps its earlier description instead of refreshing it.
 
 ## S11: Defect triage and accepted release cut
 
