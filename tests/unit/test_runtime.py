@@ -1079,6 +1079,29 @@ def test_review_prompt_only_never_runs_the_reviewer(tmp_path: Path, monkeypatch,
     assert not (tmp_path / ".git/loom/usage.jsonl").exists()
 
 
+def test_review_reports_size_even_when_several_designs_are_touched(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Test review reports a size and at most four declared files (R8)."""
+
+    committed_project(tmp_path)
+    (tmp_path / "loom/trace.py").write_text("z = 3\n", encoding="utf-8")
+    (tmp_path / "docs/design/trace.md").write_text("# Trace\n", encoding="utf-8")
+    assert git(tmp_path, "add", ".").returncode == 0
+    assert git(tmp_path, *GIT_IDENTITY, "commit", "-qm", "touch trace").returncode == 0
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("LOOM_REVIEW_COMMAND", raising=False)
+    passing_gate(monkeypatch)
+
+    assert main(["review", "S01", "--prompt"]) == 0
+    err = capsys.readouterr().err
+    declarations = [line for line in err.splitlines() if line.startswith("[review]   ")]
+    assert len(declarations) == 4
+    assert sum(line.count("docs/design/") for line in declarations) == 1
+    assert "characters" in err
+    assert "declared inputs" in err
+
+
 def test_review_runs_the_configured_environment_command(
     tmp_path: Path, monkeypatch, capsys
 ) -> None:
@@ -1190,6 +1213,90 @@ def test_review_fails_without_any_commit(tmp_path: Path, monkeypatch, capsys) ->
 
     assert main(["review", "S01"]) == 1
     assert "at least one commit" in capsys.readouterr().err
+
+
+def test_review_refuses_when_the_candidate_commit_moves_during_the_gate(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Test a candidate that moves during the gate is never reviewed (R6, R8, R14)."""
+
+    commit = committed_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("loom.runtime._make_e2e", lambda project: (0, "ok"))
+    monkeypatch.setattr("loom.runtime._verify_gate", lambda project, slice_id: None)
+
+    def moving_check(project):
+        (project.root / "moved.txt").write_text("moved\n", encoding="utf-8")
+        assert git(project.root, "add", "moved.txt").returncode == 0
+        assert git(project.root, *GIT_IDENTITY, "commit", "-qm", "move").returncode == 0
+        return 0, "ok"
+
+    monkeypatch.setattr("loom.runtime._make_check", moving_check)
+
+    assert main(["review", "S01", "--prompt"]) == 1
+    err = capsys.readouterr().err
+    assert "candidate commit" in err
+    assert git(tmp_path, "rev-parse", "HEAD").stdout.strip() != commit
+    assert not (tmp_path / ".git/loom/review-S01-prompt.md").exists()
+
+
+def test_review_caches_only_the_candidate_commit_it_started_from(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Test a review is keyed to the candidate commit, even if HEAD moves (R8, R14)."""
+
+    commit = committed_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    passing_gate(monkeypatch)
+    script = tmp_path / "moving-reviewer.py"
+    events = [
+        {
+            "type": "turn_end",
+            "message": {
+                "role": "assistant",
+                "usage": REVIEW_USAGE,
+                "content": [{"type": "text", "text": "VERDICT: approved"}],
+            },
+        }
+    ]
+    script.write_text(
+        "import json, pathlib, subprocess, sys\n"
+        "sys.stdin.read()\n"
+        "pathlib.Path('review-moved.txt').write_text('moved')\n"
+        "subprocess.run(['git', 'add', 'review-moved.txt'], check=True)\n"
+        "subprocess.run(['git', '-c', 'user.name=Loom', '-c', 'user.email=loom@example.invalid',\n"
+        "                'commit', '-qm', 'move'], check=True)\n"
+        f"events = {events!r}\n"
+        "for event in events:\n"
+        "    print(json.dumps(event))\n",
+        encoding="utf-8",
+    )
+
+    assert main(["review", "S01", "--command", review_command(script)]) == 0
+    cached = (tmp_path / ".git/loom/review-S01.md").read_text(encoding="utf-8")
+    moved = git(tmp_path, "rev-parse", "HEAD").stdout.strip()
+    assert moved != commit
+    assert cached.startswith(f"commit: {commit}")
+    assert not cached.startswith(f"commit: {moved}")
+
+
+def test_review_stops_and_names_missing_context_instead_of_caching(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Test missing reviewer context stops the review and names the file (R14)."""
+
+    committed_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    passing_gate(monkeypatch)
+    text = "A long finding that must not be truncated.\n" + ("detail " * 400)
+    text += "\nMISSING_CONTEXT: docs/design/undeclared.md\n"
+    script = reviewer_script(tmp_path, REVIEW_USAGE, text)
+
+    assert main(["review", "S01", "--command", review_command(script)]) == 1
+    err = capsys.readouterr().err
+    assert "docs/design/undeclared.md" in err
+    assert "missing context" in err.lower()
+    assert not (tmp_path / ".git/loom/review-S01.md").exists()
 
 
 EXPLORE_USAGE = {

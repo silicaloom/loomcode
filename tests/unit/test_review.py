@@ -116,6 +116,20 @@ def test_review_set_says_when_no_module_design_is_touched(tmp_path: Path) -> Non
     assert review_set(project, "S08", ["README.md"])[3] == "none (no touched module design)"
 
 
+def test_review_set_never_names_more_than_four_declared_files(tmp_path: Path) -> None:
+    """Test the review set stays at four files even when several designs move (R8)."""
+
+    project = make_project(tmp_path)
+    (tmp_path / "docs/design").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "docs/design/usage.md").write_text("# Usage\n", encoding="utf-8")
+    (tmp_path / "docs/design/trace.md").write_text("# Trace\n", encoding="utf-8")
+
+    declarations = review_set(project, "S08", ["loom/usage.py", "loom/trace.py"])
+    assert len(declarations) == 4
+    assert declarations[3] == str(tmp_path / "docs/design/usage.md")
+    assert "trace.md" not in declarations[3]
+
+
 def test_build_prompt_never_copies_a_declared_file(tmp_path: Path) -> None:
     """Test the prompt carries paths only and never a file body (R8, R14)."""
 
