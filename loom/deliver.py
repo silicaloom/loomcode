@@ -194,7 +194,11 @@ def deliver_slice(project: Project, slice_id: str, *, runner: Runner | None = No
         invoke(["git", "fetch", "origin"], "git fetch")
         invoke(["git", "checkout", MAIN], "git checkout main")
         invoke(["git", "merge", "--ff-only", f"origin/{MAIN}"], "git fast-forward")
-        invoke(["git", "branch", "-D", branch], "git delete local branch")
+        remains = invoke(["git", "branch", "--list", branch], "git branch --list")
+        if remains.stdout.strip():
+            # gh pr merge --delete-branch usually removes the local branch too;
+            # only delete it when it is still present, so delivery stays idempotent.
+            invoke(["git", "branch", "-D", branch], "git delete local branch")
     except DeliveryError as error:
         raise DeliveryError(f"post-merge local update failed: {error}") from None
 

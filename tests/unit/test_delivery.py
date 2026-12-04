@@ -138,9 +138,25 @@ def test_delivery_success_pushes_reviews_merges_and_fast_forwards(tmp_path: Path
         ("git", "fetch", "origin"),
         ("git", "checkout", "main"),
         ("git", "merge", "--ff-only", "origin/main"),
+        ("git", "branch", "--list", BRANCH),
         ("git", "branch", "-D", BRANCH),
     ]
     assert all("--force" not in command for command in runner.calls)
+
+
+def test_delivery_tolerates_gh_deleting_the_local_branch(tmp_path: Path) -> None:
+    """Test delivery succeeds when gh already deleted the local branch after merge."""
+
+    from loom.deliver import CommandResult, deliver_slice
+
+    project = delivery_project(tmp_path)
+    runner = FakeRunner(overrides={("git", "branch", "--list", BRANCH): CommandResult(0, "")})
+
+    result = deliver_slice(project, "S01", runner=runner)
+
+    assert result.pr == "42"
+    assert runner.matching("git", "branch", "-D") == []
+    assert list(result.output[-1:]) == ["[deliver] S01 merged as PR #42 and fast-forwarded main"]
 
 
 def test_delivery_reuses_an_open_pull_request(tmp_path: Path) -> None:
