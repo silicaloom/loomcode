@@ -615,7 +615,7 @@ Notes:
 
 ## S11: Defect triage and accepted release cut
 
-Status: In progress
+Status: Done
 
 Acceptance criteria:
 - The `fix` stage classifies reported issues as defects, requirement changes,
@@ -650,6 +650,32 @@ Acceptance criteria:
   proved by a passing test, per-step token usage reported, the released
   slices archived under `docs/backlog/v0.1.0.md`, and a new `Draft` backlog
   left for the next version. (R13)
+
+Notes:
+- Completed on branch `slice/S11`; the red test commit is `3067920` and the
+  code candidate before this Notes/status commit is `4514b75`. `loom/backlog.py`
+  now owns `archive(project, version)` and `archived_slices(project)`: archiving
+  refuses unless every slice is `Done`, copies each section verbatim into
+  `docs/backlog/vX.Y.Z.md`, and leaves `docs/backlog.md` with its header at
+  `Status: Draft` and no slices. `trace` reads the current backlog plus every
+  archive while `next`, status, and other resume commands keep reading only the
+  current backlog. The `archive` CLI command exposes the release cut, and the
+  `fix` and `release` prompts now state the classification, prioritized
+  `Fixes:` slices, archive command, release report fields, and acceptance
+  close-out directly.
+- The single independent review approved `4514b75` with no blocking findings;
+  the cached review is `.git/loom/review-S11.md`. Deferred minor findings: the
+  release-prompt test does not assert the unchanged `CHANGELOG.md` line, the
+  design-doc test checks the "archive-aware" phrase only in the architecture,
+  malformed-version and existing-archive refusals have no direct tests, CLI
+  archive refusal is proven at module level rather than end to end, a
+  status-less or non-slice-headed backlog preamble is not rewritten, and the
+  old S09/S10 test literals remain noisy.
+- Next (S12): fold slice selection into `stages/build.md`, remove
+  `stages/slice.md`, expose exactly `spec`, `design`, `build`, `fix`, and
+  `release`, and move the stage-count and adapter tests from six to five.
+  Deliver S09, S10, and S11 in order or expect this stacked diff to keep
+  carrying earlier slices into the PR.
 
 ## S12: Five-stage workflow
 
