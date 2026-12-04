@@ -53,6 +53,7 @@ ALLOWED_INTERNAL_IMPORTS: dict[str, set[str]] = {
     "verify": {"project", "backlog", "trace"},
     "child": set(),
     "review": {"project", "backlog", "trace", "child"},
+    "deliver": {"project", "backlog", "review"},
     "runtime": {
         "__init__",
         "project",
@@ -65,6 +66,7 @@ ALLOWED_INTERNAL_IMPORTS: dict[str, set[str]] = {
         "verify",
         "child",
         "review",
+        "deliver",
     },
 }
 

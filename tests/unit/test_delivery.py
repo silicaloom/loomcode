@@ -319,5 +319,7 @@ def test_delivery_keeps_independent_review_usage_in_the_slice_totals(
     table = format_table(steps(project))
     assert "S01" in table
     assert "reviewer" in table
-    assert "10600" in table
+    assert "1200" in table
+    assert "9000" in table
+    assert "10200" in table
     assert capsys.readouterr().out == ""

@@ -149,8 +149,10 @@ input says `none (no touched module design)` when nothing matches.
 The event stream is read once: one usage object per `turn_end`, never from
 partial `message_update` fragments, a native `cost` object flattened to its
 numeric total, malformed lines skipped, and `agent_end` messages used as a
-fallback for an aborted run. A metric the reviewer did not report stays
-absent and renders as `n/a` in the ledger rather than an estimate.
+fallback for an aborted run. A reviewer that answers `MISSING_CONTEXT: <path>`
+stops the review with that path named; the truncated review is not cached. A
+metric the reviewer did not report stays absent and renders as `n/a` in the
+ledger rather than an estimate.
 
 ## Prompts
 

@@ -330,4 +330,34 @@ export default function loom(pi: PiApi, deps: LoomDeps = { runCore }): void {
       ctx.ui.notify(result.stdout, "info");
     },
   });
+  pi.registerCommand("loom:review", {
+    description: "Run one independent read-only review for a slice",
+    handler: async (args: string, ctx: CommandContext) => {
+      if (!ctx.isIdle()) {
+        ctx.ui.notify(
+          "loom: the agent is busy; wait for it to settle before reviewing",
+          "error",
+        );
+        return;
+      }
+      const request = args.trim();
+      if (!request) {
+        ctx.ui.notify("loom:review needs a slice id (Snn)", "error");
+        return;
+      }
+      const result = await deps.runCore(
+        ["review", ...request.split(/\s+/), "--command", reviewerCommand()],
+        { cwd: ctx.cwd, timeoutMs: 900_000 },
+      );
+      if (!result.ok) {
+        ctx.ui.notify(result.error ?? "loom review failed", "error");
+        return;
+      }
+      if (result.stderr) {
+        ctx.ui.notify(result.stderr, "info");
+      }
+      pi.sendUserMessage(result.stdout);
+    },
+  });
+
 }

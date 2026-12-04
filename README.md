@@ -76,9 +76,29 @@ LOOM_REVIEW_COMMAND="pi --mode json --no-session -ne --tools read" \
 ```
 
 The reviewer's event stream is kept at `.git/loom/review-Snn.jsonl`, so the
-recorded usage is read from what the harness reported, never estimated.
+recorded usage is read from what the harness reported, never estimated. The
+pi adapter's `/loom:review Snn` command runs the same core review with its
+fresh read-only reviewer command and hands the findings back to the session.
+
+## Slice delivery
+
+After the independent review is approved, `deliver` pushes the slice branch,
+opens or reuses one pull request, watches the required checks, squash-merges,
+deletes the slice branch, and fast-forwards local `main`. It refuses unless the
+cached review for `HEAD` is approved, `make check` and `make e2e` pass, the
+working tree is clean, and the current branch is a feature branch:
+
+```sh
+python3 scripts/loom.py deliver S08
+```
+
+A failed required check, merge conflict, or unapproved review stops delivery
+and reports the failure without merging. Delivery never force-pushes or
+bypasses required checks, and the human-only gates for requirements, design,
+backlog, and release acceptance still apply.
 
 ## Backlog progress
+
 
 The backlog is the progress record. `next` prints the next slice and the
 notes left by the most recently completed slice (plus earlier notes that name
@@ -119,6 +139,7 @@ not approved. Free text after the command is appended to the prompt:
 /loom:fix                  triage issues into prioritized fix slices
 /loom:release              changelog, archive, tag, and release report
 /loom:explore              bounded read-only exploration; keeps only the summary
+/loom:review               one fresh read-only review for a slice, cached by commit
 ```
 
 The same rendering is available without the adapter, which keeps the stage
