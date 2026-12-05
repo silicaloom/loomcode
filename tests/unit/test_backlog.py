@@ -10,6 +10,7 @@ from loom import backlog as backlog_module
 from loom.backlog import (
     BACKLOG_PATH,
     BacklogError,
+    append_note,
     next_slice,
     notes_naming,
     problems,
@@ -173,6 +174,44 @@ def test_notes_naming_ignores_notes_without_a_reference(tmp_path: Path) -> None:
         "## S02: Two\n\nStatus: Todo\n",
     )
     assert notes_naming(project, "S02") == []
+
+
+def test_append_note_keeps_the_document_approved(tmp_path: Path) -> None:
+    """Test append_note records Notes without reopening the approved backlog (R18)."""
+    project = make_project(tmp_path)
+
+    updated = append_note(project, "S02", "Next (S03): keep the seam narrow.")
+
+    assert updated.id == "S02"
+    assert updated.status == "In progress"
+    document = (tmp_path / BACKLOG_PATH).read_text(encoding="utf-8")
+    assert document.startswith("# Document\n\nStatus: Approved\n")
+    backlog = slices(project)
+    assert backlog[1].notes == "- Next (S03): keep the seam narrow."
+    assert backlog[1].status == "In progress"
+    assert "## S02: Second slice\n\nStatus: In progress" in document
+
+
+def test_append_note_extends_an_existing_notes_subsection(tmp_path: Path) -> None:
+    """Test append_note appends to existing Notes instead of replacing them (R18)."""
+    project = make_project(tmp_path)
+
+    append_note(project, "S01", "Review returned VERDICT: approved.\nKeep the gate green.")
+
+    notes = slices(project)[0].notes or ""
+    assert notes.startswith("- Next (S02): keep one slice in progress.")
+    assert notes.endswith("- Review returned VERDICT: approved.\n  Keep the gate green.")
+    assert "\n\n## S02: Second slice" in (tmp_path / BACKLOG_PATH).read_text(encoding="utf-8")
+
+
+def test_append_note_refuses_an_unknown_slice_or_empty_text(tmp_path: Path) -> None:
+    """Test append_note names an unknown slice and rejects empty note text (R18)."""
+    project = make_project(tmp_path)
+
+    with pytest.raises(BacklogError, match="slice 'S99' not found"):
+        append_note(project, "S99", "Notes.")
+    with pytest.raises(BacklogError, match="note text is empty"):
+        append_note(project, "S02", "   ")
 
 
 def test_set_status_rewrites_only_the_slice_status_line(tmp_path: Path) -> None:

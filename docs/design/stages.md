@@ -78,6 +78,9 @@ warm session. There is no second stage command or session handoff.
 - `build` enforces the slice's acceptance criteria and refuses unrequested
   scope, warm-session red-before-green TDD, batched checks, one independent
   review after the deterministic gate, one batched fix commit and exactly one
-  re-review, and a `Notes:` subsection before `Done` (R7, R8, R14, R18).
+  re-review, Notes recorded with the core `note` writer before `Done` (so the
+  approved backlog is not reopened), and then `deliver` to open or reuse the
+  pull request, watch the required checks, and squash-merge to `main` (R7, R8,
+  R14, R18, R20).
 - `fix` and `release` describe their own stage work and point at the same core
   commands and plain-text documents (R1, R13).

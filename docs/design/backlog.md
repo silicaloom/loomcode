@@ -41,15 +41,25 @@ session resume from the backlog alone without re-discovering prior decisions.
 
 ## Status updates
 
-`set_status(project, id, status)` is the only writer. It preserves every other
-line and rewrites just the matching `Status:` line. It refuses to:
+`set_status(project, id, status)` rewrites a slice's `Status:` line and
+preserves every other line. It refuses to:
 
 - mark a slice `Done` unless it has a non-empty `Notes:` subsection, naming
   the slice;
 - mark a second slice `In progress`, naming the slice already in progress.
 
-Status spellings are normalized (`done`, `in-progress`, `In Progress`). An
+Status updates are normalized (`done`, `in-progress`, `In Progress`). An
 unknown slice or invalid status fails loudly.
+
+## Notes without reopening the backlog
+
+`append_note(project, id, note)` is a core writer like `set_status`: the
+`note` command appends one bullet to a slice's `Notes:` subsection (creating
+the subsection when it is missing) and leaves the document preamble status
+unchanged. The build stage records its completion notes with `loom note`
+instead of an agent `edit`, so an approved backlog stays `Approved` and does
+not need another human review round just to carry the slice's notes. The
+command refuses empty note text and names an unknown slice.
 
 `status` prints the stage, every gate, and the next slice. The `next` command
 prints the resumed work plus completed-slice notes; neither writes anything.

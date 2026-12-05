@@ -197,6 +197,46 @@ def test_delivery_refuses_without_an_approved_review_for_head(tmp_path: Path) ->
         assert runner.matching("gh", "pr") == []
 
 
+def test_delivery_accepts_a_review_followed_only_by_backlog_bookkeeping(tmp_path: Path) -> None:
+    """Test a review stands while only backlog bookkeeping follows it (R20)."""
+
+    from loom.deliver import CommandResult, deliver_slice
+
+    project = delivery_project(tmp_path)
+    runner = FakeRunner(
+        head=NEXT,
+        overrides={
+            ("git", "merge-base", "--is-ancestor", COMMIT, NEXT): CommandResult(0, ""),
+            ("git", "diff", "--name-only", COMMIT, NEXT): CommandResult(0, "docs/backlog.md\n"),
+        },
+    )
+
+    result = deliver_slice(project, "S01", runner=runner)
+
+    assert result.pr == "42"
+    assert any("bookkeeping commit" in line for line in result.output)
+    assert runner.matching("gh", "pr", "merge")
+
+
+def test_delivery_refuses_a_review_when_code_changed_after_it(tmp_path: Path) -> None:
+    """Test a later code commit invalidates the cached review before the push (R20)."""
+
+    from loom.deliver import CommandResult, DeliveryError, deliver_slice
+
+    project = delivery_project(tmp_path)
+    runner = FakeRunner(
+        head=NEXT,
+        overrides={
+            ("git", "merge-base", "--is-ancestor", COMMIT, NEXT): CommandResult(0, ""),
+            ("git", "diff", "--name-only", COMMIT, NEXT): CommandResult(0, "loom/deliver.py\n"),
+        },
+    )
+
+    with pytest.raises(DeliveryError, match="review for HEAD"):
+        deliver_slice(project, "S01", runner=runner)
+    assert runner.matching("git", "push") == []
+
+
 def test_delivery_refuses_a_dirty_tree_or_the_main_branch(tmp_path: Path) -> None:
     """Test delivery refuses a dirty tree or main branch before any remote action (R20)."""
 

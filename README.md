@@ -84,9 +84,11 @@ fresh read-only reviewer command and hands the findings back to the session.
 
 After the independent review is approved, `deliver` pushes the slice branch,
 opens or reuses one pull request, watches the required checks, squash-merges,
-deletes the slice branch, and fast-forwards local `main`. It refuses unless the
-cached review for `HEAD` is approved, `make check` and `make e2e` pass, the
-working tree is clean, and the current branch is a feature branch:
+deletes the slice branch, and fast-forwards local `main`. The build stage runs
+it as its final step, so a completed slice reaches `main` without a separate
+human merge. It refuses unless the cached review is approved (or the only
+commits after it are backlog bookkeeping), `make check` and `make e2e` pass,
+the working tree is clean, and the current branch is a feature branch:
 
 ```sh
 python3 scripts/loom.py deliver S08
@@ -103,11 +105,14 @@ backlog, and release acceptance still apply.
 The backlog is the progress record. `next` prints the next slice and the
 notes left by the most recently completed slice (plus earlier notes that name
 the next slice), and `set-status` enforces the single-`In progress` invariant
-and requires a `Notes:` subsection before a slice can be marked `Done`:
+and requires a `Notes:` subsection before a slice can be marked `Done`.
+`note` appends those notes as a core write, so an approved backlog does not
+have to be reopened to `Draft` for the build stage's completion notes:
 
 ```sh
 python3 scripts/loom.py status
 python3 scripts/loom.py next
+python3 scripts/loom.py note S05 "Next (S06): reuse the backlog parser."
 python3 scripts/loom.py set-status S05 Done
 ```
 
@@ -135,7 +140,7 @@ not approved. Free text after the command is appended to the prompt:
 ```text
 /loom:spec                 clarify and approve user-visible requirements
 /loom:design               architecture and the vertical-slice backlog
-/loom:build                select and confirm one slice, red-before-green TDD, one review
+/loom:build                select and confirm one slice, red-before-green TDD, one review, deliver
 /loom:fix                  triage issues into prioritized fix slices
 /loom:release              changelog, archive, tag, and release report
 /loom:explore              bounded read-only exploration; keeps only the summary

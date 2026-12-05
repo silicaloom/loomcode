@@ -13,7 +13,15 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from loom import __version__
-from loom.backlog import BacklogError, archive, next_slice, notes_naming, set_status, slices
+from loom.backlog import (
+    BacklogError,
+    append_note,
+    archive,
+    next_slice,
+    notes_naming,
+    set_status,
+    slices,
+)
 from loom.child import messages_end, usage_objects
 from loom.child import run as child_run
 from loom.child import summary as child_summary
@@ -67,6 +75,7 @@ commands:
   stage <name>     print one stage prompt after checking its prerequisite gates
   next             print the next slice and notes from completed slices
   set-status       set a slice to Todo, In progress, or Done
+  note             append a slice's Notes without reopening an approved backlog
   archive          move every Done slice into docs/backlog/vX.Y.Z.md
   trace            print the requirement-to-tests report, failing on gaps
   usage            print project-wide token totals per step and role
@@ -411,6 +420,17 @@ def _set_status(project: Project, args: list[str]) -> int:
     if item.status == "Done":
         pin_step(project, item.id)
     print(f"{item.id}: {item.status}")
+    return 0
+
+
+def _note(project: Project, args: list[str]) -> int:
+    """Append a slice's Notes as a core write, leaving the document status alone."""
+
+    if len(args) < 2:
+        return _usage_error("note requires a slice id and note text")
+    slice_id = args[0]
+    item = append_note(project, slice_id, " ".join(args[1:]))
+    print(f"{item.id}: noted")
     return 0
 
 
@@ -1050,6 +1070,8 @@ def main(argv: list[str] | None = None) -> int:
             return _next(project)
         if command == "set-status":
             return _set_status(project, rest)
+        if command == "note":
+            return _note(project, rest)
         if command == "archive":
             return _archive(project, rest)
         if command == "trace":
