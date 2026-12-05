@@ -17,7 +17,9 @@ all of these hold:
 - the current branch is a feature branch, not `main`;
 - the working tree is clean;
 - the cached independent review at `.git/loom/review-Snn.md` is for `HEAD`
-  and has `VERDICT: approved` with no unresolved blocking findings;
+  and has `VERDICT: approved` with no unresolved blocking findings; a review
+  of an ancestor commit is accepted only when every later commit touches
+  `docs/backlog.md` alone (the build stage's Notes and `Done` bookkeeping);
 - `make check` and `make e2e` pass at `HEAD`;
 - the slice is `Done` in the backlog and its `Notes:` subsection exists.
 
@@ -63,7 +65,9 @@ replace it with fake `git`/`gh` executables and make no network calls (R15).
   rather than duplicated.
 - Slice delivery does not mark the slice `Done` or add `Notes:`; those remain
   the build stage's completion responsibilities before slice delivery is
-  allowed.
+  allowed. The build stage records them with the core `note` and `set-status`
+  writers, commits the backlog bookkeeping, and then delivers, so the reviewed
+  code commit stays the review's target while the bookkeeping commit follows it.
 
 ## Tests
 
@@ -72,6 +76,8 @@ Deterministic tests inject a fake command runner and assert:
 - the exact ordered commands for the success path;
 - refusal for a dirty tree, `main` branch, missing/stale/unapproved review,
   red checks, or a slice without `Notes:`;
+- a review followed only by the backlog bookkeeping commit is accepted, while
+  a review followed by any code change is refused;
 - failed check, conflict, and merge-error paths stop with the right command
   and output tail, without a merge command;
 - no command contains `--force` or bypasses the required-check watch;

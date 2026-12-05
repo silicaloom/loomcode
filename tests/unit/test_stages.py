@@ -131,9 +131,16 @@ def test_build_prompt_reviews_final_candidate_and_batches_findings() -> None:
 
 
 def test_build_prompt_records_notes_before_marking_done() -> None:
-    """Test build prompt records notes before marking the slice done (R18)."""
+    """Test build prompt records notes without reopening the backlog and delivers (R18, R20)."""
     text = body("build")
-    for phrase in ("`Notes:` subsection", "problems encountered", "set-status <Snn> Done"):
+    for phrase in (
+        "loom.py note <Snn>",
+        "without reopening the approved backlog",
+        "set-status <Snn> Done",
+        "loom.py deliver <Snn>",
+        "squash-merges to `main`",
+        "never force-push",
+    ):
         assert phrase in text, phrase
 
 

@@ -11,9 +11,10 @@ from typing import Any
 
 from loom.backlog import slices
 from loom.project import LoomError, Project
-from loom.review import saved_review
+from loom.review import cached_review, reviewed_commit, saved_review
 
 MAIN = "main"
+BOOKKEEPING_PATHS = ("docs/backlog.md",)
 PR_URL_RE = re.compile(r"/pull/(\d+)")
 VERDICT_RE = re.compile(r"^\s*VERDICT:\s*([A-Za-z_]+)", re.MULTILINE)
 OUTPUT_TAIL = 30
@@ -120,6 +121,13 @@ def deliver_slice(project: Project, slice_id: str, *, runner: Runner | None = No
         output.append(f"[deliver] {label}")
         return result
 
+    def probe(command: Sequence[str]) -> CommandResult:
+        """Run a read-only probe, recording it but leaving failure to the caller."""
+
+        recorded = tuple(command)
+        commands.append(recorded)
+        return run(list(recorded))
+
     item = next((candidate for candidate in slices(project) if candidate.id == slice_id), None)
     if item is None:
         raise DeliveryError(f"{slice_id}: unknown slice")
@@ -136,6 +144,21 @@ def deliver_slice(project: Project, slice_id: str, *, runner: Runner | None = No
 
     commit = invoke(["git", "rev-parse", "HEAD"], "git rev-parse HEAD").stdout.strip()
     review = saved_review(project, slice_id, commit)
+    reviewed = commit
+    if review is None:
+        # The build stage records its Notes and Done status after the review;
+        # accept that review while the only later commit is backlog bookkeeping.
+        candidate = cached_review(project, slice_id)
+        reviewed = reviewed_commit(candidate) if candidate else None
+        if candidate is not None and reviewed and reviewed != commit:
+            ancestor = probe(["git", "merge-base", "--is-ancestor", reviewed, commit])
+            delta = probe(["git", "diff", "--name-only", reviewed, commit])
+            changed = {line.strip() for line in delta.stdout.splitlines() if line.strip()}
+            if ancestor.code == 0 and delta.code == 0 and changed <= set(BOOKKEEPING_PATHS):
+                review = candidate
+                output.append(
+                    f"[deliver] review {reviewed} applies through bookkeeping commit {commit}"
+                )
     if review is None:
         raise DeliveryError(f"delivery needs a cached review for HEAD ({commit})")
     verdict = review_verdict(review)

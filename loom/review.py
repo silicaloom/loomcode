@@ -164,8 +164,8 @@ def reviewed_commit(text: str) -> str | None:
     return None
 
 
-def saved_review(project: Project, slice_id: str, commit: str) -> str | None:
-    """The cached review for this slice at this commit, never a review of another commit."""
+def cached_review(project: Project, slice_id: str) -> str | None:
+    """The cached review text for this slice, regardless of the commit it names."""
 
     path = project.file(review_path(slice_id))
     if not path.is_file():
@@ -174,7 +174,14 @@ def saved_review(project: Project, slice_id: str, commit: str) -> str | None:
         text = path.read_text(encoding="utf-8")
     except OSError:
         return None
-    if reviewed_commit(text) != commit or not _body(text):
+    return text if _body(text) else None
+
+
+def saved_review(project: Project, slice_id: str, commit: str) -> str | None:
+    """The cached review for this slice at this commit, never a review of another commit."""
+
+    text = cached_review(project, slice_id)
+    if text is None or reviewed_commit(text) != commit:
         return None
     return text
 

@@ -308,6 +308,71 @@ def archive(project: Project, version: str) -> Path:
     return target
 
 
+def _note_bullet(note: str) -> str:
+    """A Notes bullet block, keeping wrapped continuation lines indented."""
+
+    lines = note.strip().splitlines()
+    first = lines[0].strip() if lines else ""
+    if not first:
+        raise BacklogError("note text is empty")
+    if not first.startswith("- "):
+        first = f"- {first}"
+    rest = [f"  {line.strip()}" if line.strip() else "" for line in lines[1:]]
+    return "\n".join([first, *rest]) + "\n"
+
+
+def append_note(project: Project, slice_id: str, note: str) -> Slice:
+    """Append one Notes bullet to a slice without touching its Status line.
+
+    This is a core write like `set_status`: the backlog document keeps its
+    preamble status, so the build stage records its Notes without reopening
+    the approved backlog for another human review round.
+    """
+
+    entry = _note_bullet(note)
+    text = _read(project)
+    sections, problems = _sections(text)
+    if problems:
+        raise BacklogError(problems[0])
+
+    target = next((section for section in sections if section.id == slice_id), None)
+    if target is None:
+        raise BacklogError(f"{BACKLOG_PATH}: slice '{slice_id}' not found")
+
+    lines = text.splitlines(keepends=True)
+    header = next(
+        (
+            index
+            for index in range(target.status_index + 1, target.end_index)
+            if _NOTES_RE.match(_line(lines[index]).strip())
+        ),
+        None,
+    )
+    if header is None:
+        insert_at = target.end_index
+        before = _line(lines[insert_at - 1]) if insert_at else ""
+        prefix = "" if not before.strip() else "\n"
+        lines.insert(insert_at, f"{prefix}Notes:\n{entry}\n")
+    else:
+        insert_at = header + 1
+        for index in range(header + 1, target.end_index):
+            if _line(lines[index]).strip():
+                insert_at = index + 1
+        if insert_at and not lines[insert_at - 1].endswith("\n"):
+            lines[insert_at - 1] += "\n"
+        lines.insert(insert_at, entry)
+
+    project.file(BACKLOG_PATH).write_text("".join(lines), encoding="utf-8")
+    return Slice(
+        target.id,
+        target.title,
+        target.status,
+        target.notes,
+        target.criteria,
+        target.source,
+    )
+
+
 def set_status(project: Project, slice_id: str, status: str) -> Slice:
     """Rewrite one slice's status line after checking the backlog invariants."""
 

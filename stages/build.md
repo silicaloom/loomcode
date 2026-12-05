@@ -13,9 +13,8 @@ unrequested capabilities, later-slice work, or speculative abstractions.
 
 1. Run `python3 {{PACKAGE_ROOT}}/scripts/loom.py next` to read the next slice
    and the notes from completed slices.
-2. Re-read the slice section in `docs/backlog.md` and the requirements it
-   serves. Ask the human only when a criterion is ambiguous or conflicts with
-   the approved design; surface the ambiguity instead of guessing.
+2. Re-read the slice and its requirements. Ask the human only when a criterion
+   is ambiguous or conflicts with the approved design; never guess.
 3. Confirm every acceptance criterion is testable, ends with its `(R<n>)`
    marker, and stays inside this slice's scope.
 4. List the proving tests and the files to change. Keep the plan minimal.
@@ -31,9 +30,8 @@ bound; route open-ended discovery through `python3 {{PACKAGE_ROOT}}/scripts/loom
 
 - Write a failing test for every acceptance criterion that proves the real
   behavior through a public interface; put its `(R<n>)` marker in its docstring.
-- Commit only the tests as the slice's red test commit, then record it:
-  `python3 {{PACKAGE_ROOT}}/scripts/loom.py verify <Snn> --record
-  --test-commit <sha>`
+- Commit only the tests as the red test commit, then record it:
+  `python3 {{PACKAGE_ROOT}}/scripts/loom.py verify <Snn> --record --test-commit <sha>`
 - Never let a test pass at the red commit: `loom verify` fails it as not red-first.
 
 ## 3. Green implementation and batched checks
@@ -47,8 +45,7 @@ bound; route open-ended discovery through `python3 {{PACKAGE_ROOT}}/scripts/loom
 Do not invoke the independent reviewer until, on the final candidate commit:
 
 - `make check` and `make e2e` pass;
-- `python3 {{PACKAGE_ROOT}}/scripts/loom.py verify <Snn>` passes: every
-  criterion is red-first and green, with no test, lint rule, or coverage floor weakened;
+- `python3 {{PACKAGE_ROOT}}/scripts/loom.py verify <Snn>` passes: every criterion is red-first and green, with no test, lint rule, or coverage floor weakened;
 - every acceptance criterion is self-audited against a test that genuinely proves it.
 
 A failed gate reports the failing check. Never review a red tree.
@@ -67,10 +64,13 @@ LOOM_REVIEW_COMMAND="pi --mode json --no-session --no-extensions --tools read,gr
 - If the verdict is `changes_requested`, batch every blocking finding into one fix commit, re-run the gate, then run exactly one re-review.
 - Ignore minor findings; never re-review after each finding.
 
-## 6. Record and finish
+## 6. Record, deliver, and finish
 
-- Append the slice's `Notes:` subsection to `docs/backlog.md`, recording
-  guidance for the next slice or problems encountered.
-- Mark it done:
-  `python3 {{PACKAGE_ROOT}}/scripts/loom.py set-status <Snn> Done`
+- Record Notes without reopening the approved backlog:
+  `python3 {{PACKAGE_ROOT}}/scripts/loom.py note <Snn> "<guidance or problems>"`
+- Mark it done (`set-status <Snn> Done`), commit the backlog bookkeeping on the
+  feature branch, then run `python3 {{PACKAGE_ROOT}}/scripts/loom.py deliver <Snn>`:
+  it pushes, opens or reuses the pull request, watches the required checks,
+  squash-merges to `main`, deletes the branch, and fast-forwards local `main`.
+  Stop and report a refusal or failed check; never force-push or bypass required checks.
 - Report step usage: `python3 {{PACKAGE_ROOT}}/scripts/loom.py usage`

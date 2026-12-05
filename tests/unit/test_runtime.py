@@ -322,6 +322,12 @@ def test_core_set_status_and_archive_keep_writing_an_approved_backlog(
     assert body["decision"] == "block"
     assert "reopen it to Draft first" in body["reason"]
 
+    assert main(["note", "S01", "Review returned VERDICT: approved."]) == 0
+    assert capsys.readouterr().out == "S01: noted\n"
+    noted = (tmp_path / "docs/backlog.md").read_text(encoding="utf-8")
+    assert noted.startswith("# Backlog\n\nStatus: Approved\n")
+    assert "VERDICT: approved." in noted
+
     assert main(["set-status", "S01", "Done"]) == 0
     assert capsys.readouterr().out == "S01: Done\n"
     assert main(["archive", "v0.1.0"]) == 0
