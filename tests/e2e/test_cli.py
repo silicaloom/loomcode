@@ -728,7 +728,7 @@ def test_stage_rejects_an_unknown_name(tmp_path: Path) -> None:
 def test_stage_reports_the_resolved_thinking_level_and_default_fallback(
     tmp_path: Path,
 ) -> None:
-    """Test stage reports the resolved level and names its default fallback (R12, R14)."""
+    """Test stage reports the resolved level and names its default fallback (R12, R14, R15)."""
     make_project(tmp_path, settings=SETTINGS + "thinking:\n  spec: high\n")
 
     configured = core("stage", "spec", cwd=tmp_path)

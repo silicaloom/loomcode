@@ -78,6 +78,26 @@ and `/loom:release` next to `/loom:status`, `/loom:explore`,
 
 The adapter never reads prompt files or decides prerequisites itself.
 
+### Stage-aware thinking
+
+`loom stage <name>` prints one report line before the rendered prompt:
+`thinking: <level> (<source>)`, where the source is `.loom` when the stage is
+mapped in the `thinking:` section and `default` when it falls back to
+`medium`. `index.ts` exports `stageThinking(stdout)` to expose that resolved
+level and return the prompt with the report line stripped; the stage command
+injects only the stripped prompt.
+
+Before injecting, the adapter asks the harness for the current level and
+remembers the level present at `session_start` as the human's startup choice.
+It then applies the resolved level through `pi.setThinkingLevel()`. When the
+resolved level differs from the startup choice, the adapter shows the human
+`[Loom] <stage> thinking <level> (<source>) differs from your startup
+<level>; applying it` before applying it. If the current level no longer
+matches either the startup choice or the level loom last applied, the adapter
+treats it as a human change made during the session: it keeps that level,
+reports that it is keeping it, and never rewrites it. The core names no
+harness setting; only the adapter maps the level onto its own API (R16).
+
 ### Fresh session for a slice
 
 A slice must not inherit a previous slice's accumulated context. When
