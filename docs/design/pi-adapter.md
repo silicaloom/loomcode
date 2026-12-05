@@ -12,7 +12,10 @@ void` function using only structural types so tests can run under `node --test`
 with a fake `PiApi` and no pi runtime installed. The optional `deps` parameter
 only injects the core runner for tests; production always uses the real core.
 `PiApi` supplies `on`, `registerCommand`, and `sendUserMessage`; command
-contexts add `isIdle()` so a stage can refuse while the agent is running.
+contexts add `isIdle()` so a stage can refuse while the agent is running,
+`model.contextWindow` for context resolution, `newSession()` for a
+replacement session, and `ui.confirm()` for the human confirmation before
+one is started.
 
 `adapters/pi/core.ts` exposes `runCore(args, { cwd, exec, timeoutMs, input })`,
 resolving `scripts/loom.py` relative to the package root and passing the
@@ -60,8 +63,8 @@ in the ledger.
 ## Stage commands
 
 `index.ts` registers `/loom:spec`, `/loom:design`, `/loom:build`, `/loom:fix`,
-and `/loom:release` next to `/loom:status` and `/loom:explore`. A stage
-command:
+and `/loom:release` next to `/loom:status`, `/loom:explore`,
+`/loom:context`, and `/loom:review`. A stage command:
 
 1. refuses before doing anything when `ctx.isIdle()` is false, telling the
    human to wait for the agent to settle;
@@ -74,6 +77,29 @@ command:
    rendered stage prompt.
 
 The adapter never reads prompt files or decides prerequisites itself.
+
+### Fresh session for a slice
+
+A slice must not inherit a previous slice's accumulated context. When
+`/loom:build` runs in a session that already has a prior step, the adapter
+first asks the human to confirm. On confirmation it runs `status` for the
+open gates and calls `ctx.newSession()`; only the replacement session's
+context receives the slice prompt plus that gate report. A declined
+confirmation starts nothing, and a session with no prior step injects the
+prompt directly without asking. The adapter never starts a session underneath
+a human who has not confirmed (R14, R16).
+
+### Context policy command
+
+`/loom:context` resolves the `.loom` context policy against
+`ctx.model.contextWindow` through `loom context --window <tokens> --json`,
+reports the trigger, keep-recent, their source, and the reserve before doing
+anything else, and writes only when the human passes `--apply`. The write
+merges `compaction.reserveTokens` (`window - trigger`) and
+`compaction.keepRecentTokens` into `.pi/settings.json`, preserving every
+other key such as the human's thinking or tool choices. Loading the package
+or starting a session never writes harness settings; only the explicit
+command does (R16).
 
 Recorded native payloads live in `tests/adapters/fixtures/pi/`; each fixture
 pairs a native pi event with the protocol event it becomes, the core decision

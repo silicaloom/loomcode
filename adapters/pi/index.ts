@@ -1,15 +1,26 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+
 import type { CoreExec, CoreOptions, CoreResult, ExecResult } from "./core.ts";
 import { isDecision, runCore } from "./core.ts";
 
 export interface HookContext {
   cwd: string;
-  ui: { notify: (text: string, level?: string) => void };
+  ui: {
+    notify: (text: string, level?: string) => void;
+    confirm?: (title: string, message: string) => Promise<boolean> | boolean;
+  };
 }
 
 export type InputHandler = (event: unknown, ctx: HookContext) => unknown;
 
 export interface CommandContext extends HookContext {
   isIdle: () => boolean;
+  model?: { contextWindow?: number };
+  newSession?: (options: {
+    withSession: (ctx: CommandContext) => Promise<unknown> | unknown;
+  }) => Promise<{ cancelled?: boolean } | undefined>;
+  sendUserMessage?: (text: string) => Promise<unknown> | unknown;
 }
 
 export interface PiApi {
@@ -266,11 +277,22 @@ export default function loom(pi: PiApi, deps: LoomDeps = { runCore }): void {
     return surfaceDecision(name, result.decision, ctx, event);
   };
 
+  let sessionHasPriorStep = false;
+
   pi.on("input", (event, ctx) => runHook("input", event, ctx));
   pi.on("tool_call", (event, ctx) => runHook("tool_call", event, ctx));
-  pi.on("turn_end", (event, ctx) => runHook("turn_end", event, ctx));
-  pi.on("agent_settled", (event, ctx) => runHook("agent_settled", event, ctx));
-  pi.on("session_start", (event, ctx) => runHook("session_start", event, ctx));
+  pi.on("turn_end", (event, ctx) => {
+    sessionHasPriorStep = true;
+    return runHook("turn_end", event, ctx);
+  });
+  pi.on("agent_settled", (event, ctx) => {
+    sessionHasPriorStep = true;
+    return runHook("agent_settled", event, ctx);
+  });
+  pi.on("session_start", (event, ctx) => {
+    sessionHasPriorStep = false;
+    return runHook("session_start", event, ctx);
+  });
 
   pi.registerCommand("loom:status", {
     description: "Show the loom stage and gate statuses",
@@ -302,7 +324,36 @@ export default function loom(pi: PiApi, deps: LoomDeps = { runCore }): void {
           ctx.ui.notify(result.error ?? `loom ${stage} failed`, "error");
           return;
         }
-        pi.sendUserMessage(result.stdout);
+        if (stage !== "build" || !sessionHasPriorStep) {
+          pi.sendUserMessage(result.stdout);
+          return;
+        }
+        const confirmed = ctx.ui.confirm
+          ? await ctx.ui.confirm(
+              "Start a fresh build session?",
+              "This session already has a slice step. Loom can start a replacement " +
+                "session carrying only the slice prompt and the open gates.",
+            )
+          : false;
+        if (!confirmed) {
+          ctx.ui.notify("loom: build cancelled; no replacement session started", "info");
+          return;
+        }
+        const status = await deps.runCore(["status"], { cwd: ctx.cwd });
+        const kickoff = status.ok ? `${result.stdout}\n\n${status.stdout}` : result.stdout;
+        if (!ctx.newSession) {
+          ctx.ui.notify("loom: this harness cannot start a replacement session", "error");
+          return;
+        }
+        await ctx.newSession({
+          withSession: async (fresh) => {
+            if (fresh.sendUserMessage) {
+              await fresh.sendUserMessage(kickoff);
+            } else {
+              fresh.ui.notify(kickoff, "info");
+            }
+          },
+        });
       },
     });
   }
@@ -330,6 +381,70 @@ export default function loom(pi: PiApi, deps: LoomDeps = { runCore }): void {
       ctx.ui.notify(result.stdout, "info");
     },
   });
+  pi.registerCommand("loom:context", {
+    description: "Report the resolved context policy for the selected window and apply it on request",
+    handler: async (args: string, ctx: CommandContext) => {
+      const window = ctx.model?.contextWindow;
+      if (typeof window !== "number" || !Number.isFinite(window) || window <= 0) {
+        ctx.ui.notify("loom: context needs the harness's selected model window", "error");
+        return;
+      }
+      const result = await deps.runCore(
+        ["context", "--window", String(window), "--json"],
+        { cwd: ctx.cwd },
+      );
+      if (!result.ok) {
+        ctx.ui.notify(result.error ?? "loom context failed", "error");
+        return;
+      }
+      const policy = asRecord(result.decision);
+      const trigger = policy?.trigger;
+      const keepRecent = policy?.keep_recent;
+      if (typeof trigger !== "number" || typeof keepRecent !== "number") {
+        ctx.ui.notify("loom: context returned an unusable policy", "error");
+        return;
+      }
+      const reserve = window - trigger;
+      ctx.ui.notify(
+        `[Loom] window ${window}: trigger ${trigger} (${String(policy?.trigger_source)}), ` +
+          `keep-recent ${keepRecent} (${String(policy?.keep_source)}); ` +
+          `reserve ${reserve} tokens`,
+        "info",
+      );
+      if (!args.split(/\s+/).includes("--apply")) {
+        ctx.ui.notify(
+          "[Loom] context reported only; pass --apply to write .pi/settings.json",
+          "info",
+        );
+        return;
+      }
+      const settingsPath = join(ctx.cwd, ".pi", "settings.json");
+      let settings: Record<string, unknown> = {};
+      try {
+        if (existsSync(settingsPath)) {
+          settings = asRecord(JSON.parse(readFileSync(settingsPath, "utf8"))) ?? {};
+        }
+      } catch {
+        ctx.ui.notify(`loom: ${settingsPath} is not a readable JSON settings file`, "error");
+        return;
+      }
+      const compaction = asRecord(settings.compaction) ?? {};
+      settings.compaction = { ...compaction, reserveTokens: reserve, keepRecentTokens: keepRecent };
+      try {
+        mkdirSync(dirname(settingsPath), { recursive: true });
+        writeFileSync(settingsPath, `${JSON.stringify(settings, null, 2)}\n`);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        ctx.ui.notify(`loom: could not write ${settingsPath}: ${message}`, "error");
+        return;
+      }
+      ctx.ui.notify(
+        `[Loom] applied reserve ${reserve} and keep-recent ${keepRecent} to .pi/settings.json`,
+        "info",
+      );
+    },
+  });
+
   pi.registerCommand("loom:review", {
     description: "Run one independent read-only review for a slice",
     handler: async (args: string, ctx: CommandContext) => {

@@ -1,6 +1,6 @@
 # Backlog
 
-Status: Draft
+Status: Approved
 
 Vertical slices for `loom`, built in order. Each slice is testable end to
 end. Requirements live in [requirements.md](requirements.md); the
@@ -863,7 +863,7 @@ Notes:
 
 ## S16: Context lifecycle and early compaction
 
-Status: Todo
+Status: In progress
 
 Motivation: S15 made per-turn context cost visible and showed the failure
 mode it targets. On this repository S08 spent 382 turns at 109k mean context

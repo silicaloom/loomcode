@@ -586,6 +586,15 @@ def test_hook_reports_usage_once_at_the_closing_turn_of_a_finished_slice(
         "## S02: Two\n\nStatus: In progress\n\nNotes:\n- Closing turn.\n",
     )
     monkeypatch.chdir(tmp_path)
+    usage = {
+        "protocol": 1,
+        "kind": "turn_end",
+        "cwd": str(tmp_path),
+        "final": False,
+        "usage": FULL_USAGE,
+    }
+    assert run_hook(monkeypatch, json.dumps(usage)) == 0
+    capsys.readouterr()
     assert main(["set-status", "S02", "Done"]) == 0
     capsys.readouterr()
 

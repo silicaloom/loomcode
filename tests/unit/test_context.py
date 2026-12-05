@@ -50,70 +50,61 @@ def test_an_absolute_context_value_wins_over_a_fraction(tmp_path: Path) -> None:
     }
 
 
-@pytest.mark.parametrize(
-    ("context", "message"),
-    [
+def test_context_settings_reject_bad_values_naming_the_path_and_line(
+    tmp_path: Path,
+) -> None:
+    """Test invalid context settings fail with a path-naming error (R14, R16)."""
+    cases = (
         (
             "context:\n  retain: 20000\n",
-            ".loom: line 3: unknown setting 'context.retain'",
+            ".loom: line 5: unknown setting 'context.retain'",
         ),
         (
             "context:\n  compaction-trigger: 0.0\n",
-            ".loom: line 3: invalid value for 'context.compaction-trigger': "
+            ".loom: line 5: invalid value for 'context.compaction-trigger': "
             "expected a fraction between 0 and 1 or a positive token count",
         ),
         (
             "context:\n  keep-recent: 1.5\n",
-            ".loom: line 3: invalid value for 'context.keep-recent': "
+            ".loom: line 5: invalid value for 'context.keep-recent': "
             "expected a fraction between 0 and 1 or a positive token count",
         ),
         (
             "context:\n  keep-recent: -100\n",
-            ".loom: line 3: invalid value for 'context.keep-recent': "
+            ".loom: line 5: invalid value for 'context.keep-recent': "
             "expected a fraction between 0 and 1 or a positive token count",
         ),
         (
             "context:\n  compaction-trigger: plenty\n",
-            ".loom: line 3: invalid value for 'context.compaction-trigger': "
+            ".loom: line 5: invalid value for 'context.compaction-trigger': "
             "expected a fraction between 0 and 1 or a positive token count",
         ),
         (
             "context:\n  keep-recent: 20000\n  keep-recent: 30000\n",
-            ".loom: line 4: duplicate setting 'context.keep-recent'",
+            ".loom: line 6: duplicate setting 'context.keep-recent'",
         ),
-    ],
-)
-def test_context_settings_reject_bad_values_naming_the_path_and_line(
-    tmp_path: Path, context: str, message: str
-) -> None:
-    """Test invalid context settings fail with a path-naming error (R14, R16)."""
-    project = make_project(tmp_path, context=context)
-    with pytest.raises(LoomError) as raised:
-        project.context()
-    assert str(raised.value) == message
+    )
+    for context, message in cases:
+        project = make_project(tmp_path, context=context)
+        with pytest.raises(LoomError) as raised:
+            project.context()
+        assert str(raised.value) == message
 
 
-@pytest.mark.parametrize(
-    ("window", "trigger", "keep_recent", "source"),
-    [
+def test_resolved_trigger_follows_the_documented_curve(tmp_path: Path) -> None:
+    """Test the resolution curve at 128K, 200K, 400K, and 1M (R12, R14)."""
+    project = make_project(tmp_path)
+    cases = (
         (128_000, 60_000, 20_000, "clamp"),
         (200_000, 60_000, 20_000, "clamp"),
         (400_000, 60_000, 20_000, "default"),
         (1_000_000, 150_000, 30_000, "default"),
-    ],
-)
-def test_resolved_trigger_follows_the_documented_curve(
-    tmp_path: Path,
-    window: int,
-    trigger: int,
-    keep_recent: int,
-    source: str,
-) -> None:
-    """Test the resolution curve at 128K, 200K, 400K, and 1M (R12, R14)."""
-    policy = resolve_context(make_project(tmp_path), window)
-    assert policy.trigger == trigger
-    assert policy.keep_recent == keep_recent
-    assert policy.trigger_source == source
+    )
+    for window, trigger, keep_recent, source in cases:
+        policy = resolve_context(project, window)
+        assert policy.trigger == trigger, window
+        assert policy.keep_recent == keep_recent, window
+        assert policy.trigger_source == source, window
 
 
 def test_the_resolved_trigger_never_drops_below_the_floor_or_above_the_cap(
@@ -150,7 +141,7 @@ def test_a_human_fraction_override_is_resolved_against_the_window(tmp_path: Path
 
 
 def test_context_report_names_each_source_and_the_free_context(tmp_path: Path) -> None:
-    """Test the report names the source of each value and the free context (R12, R14)."""
+    """Test the report names the source of each value and the free context (R12, R14, R15)."""
     report = format_context(resolve_context(make_project(tmp_path), 128_000))
     assert "window: 128000 tokens" in report
     assert "compaction-trigger: 60000 tokens (clamp:" in report

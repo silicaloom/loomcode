@@ -630,7 +630,7 @@ def test_hook_records_turn_end_usage_and_reports_the_final_step(
     assert result.returncode == 0, result.stderr
     body = json.loads(result.stdout)
     assert body["decision"] == "allow"
-    assert "S01 builder 12480   3902" in body["report"]
+    assert "S01  builder 12480   3902" in body["report"]
     assert "n/a" not in body["report"]
     assert [json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines()] == [
         {

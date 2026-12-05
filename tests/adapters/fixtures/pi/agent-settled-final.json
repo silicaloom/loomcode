@@ -10,7 +10,7 @@
     "backlog": "Approved",
     "usage": [
       {
-        "step": "build",
+        "step": "S01",
         "role": "builder",
         "input": 12480,
         "output": 3902,
@@ -19,7 +19,9 @@
         "reasoning": 1204,
         "cost": 0.0214
       }
-    ]
+    ],
+    "slices": "## S01: One\n\nStatus: Done\n\nNotes:\n- Closing turn.\n",
+    "pin": "S01"
   },
   "protocol": {
     "protocol": 1,
@@ -29,10 +31,10 @@
   },
   "decision": {
     "decision": "allow",
-    "report": "step  role    input output cache_read cache_write reasoning   cost turns mean_ctx\nbuild builder 12480   3902      96320        4118      1204 0.0214     1   112918"
+    "report": "step role    input output cache_read cache_write reasoning   cost turns mean_ctx\nS01  builder 12480   3902      96320        4118      1204 0.0214     1   112918"
   },
   "expected": null,
   "notifications": [
-    "step  role    input output cache_read cache_write reasoning   cost turns mean_ctx\nbuild builder 12480   3902      96320        4118      1204 0.0214     1   112918"
+    "step role    input output cache_read cache_write reasoning   cost turns mean_ctx\nS01  builder 12480   3902      96320        4118      1204 0.0214     1   112918"
   ]
 }

@@ -67,7 +67,7 @@ function project(root: string): void {
   }
 }
 
-test("the pi package registers /loom:status, the five stage commands, /loom:explore, hooks", () => {
+test("the pi package registers /loom:status, stages, explore, context, review, hooks", () => {
   const { pi, commands, handlers } = fakeApi();
   loom(pi);
 
@@ -94,8 +94,8 @@ test("the pi package registers /loom:status, the five stage commands, /loom:expl
     "loom:fix",
     "loom:release",
     "loom:explore",
-    "loom:review",
     "loom:context",
+    "loom:review",
   ]);
   assert.match(commands.get("loom:status")!.description, /stage and gate/);
   for (const stage of ["spec", "design", "build", "fix", "release"]) {

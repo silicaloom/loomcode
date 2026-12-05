@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from loom.backlog import slices
@@ -30,6 +31,143 @@ _ALIASES = {
     "cost": "cost",
 }
 FIELD_ALIASES = dict(_ALIASES)
+
+DEFAULT_TRIGGER_FRACTION = 0.15
+TRIGGER_FLOOR = 60_000
+TRIGGER_CAP = 150_000
+KEEP_RECENT_DEFAULT = 20_000
+KEEP_RECENT_CAPPED = 30_000
+MIN_WINDOW = 128_000
+FREE_CONTEXT_FLOOR = 64_000
+
+
+@dataclass(frozen=True)
+class ContextPolicy:
+    """One window's resolved compaction trigger and recent-context retention."""
+
+    window: int
+    trigger: int
+    keep_recent: int
+    trigger_source: str
+    trigger_note: str
+    keep_source: str
+    keep_note: str
+
+    @property
+    def free(self) -> int:
+        """Context tokens left above the trigger when compaction starts."""
+
+        return self.window - self.trigger
+
+    @property
+    def reserve(self) -> int:
+        """The free-context reserve a harness should keep below its window."""
+
+        return self.free
+
+
+def _number_text(value: float) -> str:
+    text = f"{value:.6f}".rstrip("0").rstrip(".")
+    return text or "0"
+
+
+def _window(value: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise UsageError("window must be a positive integer")
+    return value
+
+
+def _explicit_context(raw: str, window: int) -> tuple[int, str]:
+    number = float(raw)
+    if 0 < number < 1:
+        return int(round(number * window)), f"fraction {_number_text(number)} of the window"
+    return int(number), "absolute token count"
+
+
+def resolve_context(project: Project, window: int) -> ContextPolicy:
+    """Resolve `.loom` context settings against one model window.
+
+    An explicit human value is reported as `.loom` and never replaced by a
+    floor, cap, or default. Otherwise the documented fraction is clamped for
+    the trigger, and `keep-recent` follows the trigger cap.
+    """
+
+    window = _window(window)
+    raw = project.context()
+    if "compaction-trigger" in raw:
+        trigger, trigger_note = _explicit_context(raw["compaction-trigger"], window)
+        trigger_source = ".loom"
+    else:
+        unclamped = round(DEFAULT_TRIGGER_FRACTION * window)
+        trigger = min(max(unclamped, TRIGGER_FLOOR), TRIGGER_CAP)
+        if trigger == unclamped:
+            trigger_source = "default"
+            trigger_note = f"fraction {DEFAULT_TRIGGER_FRACTION} of the window"
+        else:
+            edge = "floor" if unclamped < TRIGGER_FLOOR else "cap"
+            trigger_source = "clamp"
+            trigger_note = (
+                f"fraction {DEFAULT_TRIGGER_FRACTION} of {window} clamped to the {edge} {trigger}"
+            )
+
+    if "keep-recent" in raw:
+        keep_recent, keep_note = _explicit_context(raw["keep-recent"], window)
+        keep_source = ".loom"
+    else:
+        at_cap = round(DEFAULT_TRIGGER_FRACTION * window) >= TRIGGER_CAP
+        keep_recent = KEEP_RECENT_CAPPED if at_cap else KEEP_RECENT_DEFAULT
+        keep_source = "default"
+        keep_note = "at the trigger cap" if at_cap else "below the trigger cap"
+
+    return ContextPolicy(
+        window=window,
+        trigger=trigger,
+        keep_recent=keep_recent,
+        trigger_source=trigger_source,
+        trigger_note=trigger_note,
+        keep_source=keep_source,
+        keep_note=keep_note,
+    )
+
+
+def format_context(policy: ContextPolicy) -> str:
+    """Render one resolved context policy for the human, naming every source."""
+
+    return "\n".join(
+        [
+            f"window: {policy.window} tokens",
+            f"compaction-trigger: {policy.trigger} tokens "
+            f"({policy.trigger_source}: {policy.trigger_note})",
+            f"keep-recent: {policy.keep_recent} tokens ({policy.keep_source}: {policy.keep_note})",
+            f"free context above trigger: {policy.free} tokens",
+        ]
+    )
+
+
+def context_json(policy: ContextPolicy) -> dict[str, Any]:
+    """The same resolved policy as data, for a harness to apply."""
+
+    return {
+        "window": policy.window,
+        "trigger": policy.trigger,
+        "keep_recent": policy.keep_recent,
+        "trigger_source": policy.trigger_source,
+        "keep_source": policy.keep_source,
+        "free": policy.free,
+    }
+
+
+def context_problems(project: Project) -> list[str]:
+    """Why the configured policy would starve the smallest supported window."""
+
+    policy = resolve_context(project, MIN_WINDOW)
+    if policy.free >= FREE_CONTEXT_FLOOR:
+        return []
+    return [
+        f".loom: context.compaction-trigger: a trigger of {policy.trigger} leaves "
+        f"{policy.free} free tokens at the smallest supported window {MIN_WINDOW}; "
+        f"the floor is {FREE_CONTEXT_FLOOR}"
+    ]
 
 
 class UsageError(LoomError):
@@ -82,7 +220,9 @@ def report_once(project: Project, key: str) -> bool:
     return True
 
 
-def _pinned_step(project: Project) -> str | None:
+def pinned_step(project: Project) -> str | None:
+    """The finished slice waiting for its one closing record, when pinned."""
+
     try:
         path = project.file(PIN_PATH)
     except LoomError:
@@ -106,7 +246,7 @@ def active_step(project: Project) -> str:
     for item in backlog:
         if item.status == "In progress":
             return item.id
-    pinned = _pinned_step(project)
+    pinned = pinned_step(project)
     if pinned is not None:
         for item in backlog:
             if item.id == pinned and item.status == "Done":
@@ -187,7 +327,7 @@ def append(project: Project, record: Mapping[str, Any]) -> dict[str, Any]:
     ledger.parent.mkdir(parents=True, exist_ok=True)
     with ledger.open("a", encoding="utf-8") as stream:
         stream.write(json.dumps(entry, ensure_ascii=False, sort_keys=True) + "\n")
-    if not explicit and _pinned_step(project) == step:
+    if not explicit and pinned_step(project) == step:
         unpin_step(project)
     return entry
 
