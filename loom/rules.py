@@ -66,15 +66,19 @@ def _write_protection(event: Event, view: Any) -> Decision:
     if attempt is None:
         return Decision("allow")
     path, after = attempt
-    if after == "Approved" and view.status_or_none(path) != "Approved":
+    if after != "Approved":
+        return Decision("allow")
+    if view.status_or_none(path) == "Approved":
         return Decision(
             "block",
-            reason=(
-                f"{path}: {ONLY_HUMAN_APPROVES}; edit body text or set the status back "
-                "to Draft instead"
-            ),
+            reason=f"{path}: reopen it to Draft first; {ONLY_HUMAN_APPROVES}",
         )
-    return Decision("allow")
+    return Decision(
+        "block",
+        reason=(
+            f"{path}: {ONLY_HUMAN_APPROVES}; edit body text or set the status back to Draft instead"
+        ),
+    )
 
 
 def _shell_segments(command: str) -> list[str]:
@@ -268,10 +272,10 @@ def _bash_protection(event: Event, view: Any) -> Decision:
 def decide(event: Event, view: Any | None = None) -> Decision:
     """Evaluate one event against the project view.
 
-    Approval, gated-document write protection, main/force-push protection, and
-    the completion guard's pure inputs live here so every harness gets the same
-    behavior. The view is the decoded project state; rules never touch the
-    filesystem, a harness, or a clock.
+    Approval, reopen-first gated-document write protection, main/force-push
+    protection, and the completion guard's pure inputs live here so every
+    harness gets the same behavior. The view is the decoded project state;
+    rules never touch the filesystem, a harness, or a clock.
     """
 
     if view is None:

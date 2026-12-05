@@ -14,7 +14,11 @@
     }
   },
   "cwd": "/project",
-  "setup": { "requirements": "Approved", "architecture": "Approved", "backlog": "Approved" },
+  "setup": {
+    "requirements": "Approved",
+    "architecture": "Approved",
+    "backlog": "Approved"
+  },
   "protocol": {
     "protocol": 1,
     "kind": "tool_call",
@@ -30,6 +34,12 @@
       ]
     }
   },
-  "decision": { "decision": "allow" },
-  "expected": null
+  "decision": {
+    "decision": "block",
+    "reason": "docs/architecture.md: reopen it to Draft first; only the human approves gated documents"
+  },
+  "expected": {
+    "block": true,
+    "reason": "docs/architecture.md: reopen it to Draft first; only the human approves gated documents"
+  }
 }

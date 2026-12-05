@@ -150,6 +150,18 @@ and event/decision tables. Adapters translate native events to protocol JSON
 on stdin and surface decisions (`allow`, `block`, `transform`, `inject`, plus
 human-only `report`) back to the harness.
 
+### Gated-document write protection
+
+Gated-document write protection is reopen-first. When a gated document is
+`Approved`, an agent `edit` or `write` that would leave it `Approved` is
+blocked with a reason naming the document and asking the agent to reopen it
+to `Draft` first. An edit or write that leaves the document `Draft` is
+allowed, and editing a document already `Draft` is unchanged. Reopening is
+never approval: the standalone interactive human approval remains the only
+path from `Draft` to `Approved`. Core writes that maintain the approved
+backlog (`loom set-status` and `loom archive`) are not agent edits and are
+not blocked.
+
 ## Context Budget and the Child-Session Boundary
 
 On this repository a slice spends ~98% of its tokens on cache-read context and

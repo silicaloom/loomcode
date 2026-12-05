@@ -149,12 +149,25 @@ def test_a_write_marking_a_missing_document_approved_is_blocked() -> None:
     assert decision.decision == "block"
 
 
-def test_editing_an_already_approved_document_is_allowed() -> None:
-    view = FakeView(
-        statuses={"docs/architecture.md": "Approved"},
-        attempts={"docs/architecture.md": ("docs/architecture.md", "Approved")},
+@pytest.mark.parametrize("tool", ["edit", "write"])
+def test_an_approved_document_write_is_blocked_until_reopened_to_draft(tool: str) -> None:
+    """Test an approved document write is blocked until reopened to draft (R2)."""
+    path = "docs/architecture.md"
+    approved = FakeView(
+        statuses={path: "Approved"},
+        attempts={path: (path, "Approved")},
     )
-    assert decide(tool_call("edit", path="docs/architecture.md"), view).decision == "allow"
+    decision = decide(tool_call(tool, path=path), approved)
+    assert decision.decision == "block"
+    reason = decision.reason or ""
+    assert path in reason
+    assert "reopen it to Draft first" in reason
+
+    reopened = FakeView(
+        statuses={path: "Approved"},
+        attempts={path: (path, None)},
+    )
+    assert decide(tool_call(tool, path=path), reopened).decision == "allow"
 
 
 def test_editing_body_text_that_quotes_the_status_is_allowed() -> None:

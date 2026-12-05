@@ -299,6 +299,18 @@ def test_release_prompt_closes_at_design_without_a_between_releases_state() -> N
         assert phrase in normalized, phrase
 
 
+def test_architecture_records_reopen_first_write_protection() -> None:
+    """Test architecture records the reopen-first write-protection branch (R2)."""
+    text = " ".join((ROOT / "docs/architecture.md").read_text(encoding="utf-8").split())
+
+    assert "reopen-first" in text
+    assert "edit" in text and "write" in text and "blocked" in text
+    assert "reopen it to `Draft` first" in text
+    assert "only path from `Draft` to `Approved`" in text
+    assert "`loom set-status`" in text and "`loom archive`" in text
+    assert "not agent edits" in text
+
+
 def test_release_documents_describe_archive_and_archive_aware_trace() -> None:
     """Test release documents describe archive and archive-aware trace (R11, R18)."""
     architecture = (ROOT / "docs/architecture.md").read_text(encoding="utf-8")

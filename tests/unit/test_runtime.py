@@ -295,6 +295,41 @@ def test_hook_blocks_an_edit_that_would_approve_a_draft_document(
     assert "only the human approves" in body["reason"]
 
 
+def test_core_set_status_and_archive_keep_writing_an_approved_backlog(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Test core set-status and archive keep writing an approved backlog (R2, R18)."""
+    make_project(tmp_path)
+    write_backlog(
+        tmp_path,
+        "## S01: One\n\nStatus: In progress\n\nAcceptance criteria:\n"
+        "- It works. (R1)\n\nNotes:\n- Ready.\n",
+    )
+    monkeypatch.chdir(tmp_path)
+    event = {
+        "protocol": 1,
+        "kind": "tool_call",
+        "cwd": str(tmp_path),
+        "tool": "edit",
+        "input": {
+            "path": "docs/backlog.md",
+            "edits": [{"oldText": "Status: Approved", "newText": "Status: Approved\n\nExtra."}],
+        },
+    }
+
+    assert run_hook(monkeypatch, json.dumps(event)) == 0
+    body = json.loads(capsys.readouterr().out)
+    assert body["decision"] == "block"
+    assert "reopen it to Draft first" in body["reason"]
+
+    assert main(["set-status", "S01", "Done"]) == 0
+    assert capsys.readouterr().out == "S01: Done\n"
+    assert main(["archive", "v0.1.0"]) == 0
+    archived = (tmp_path / "docs/backlog/v0.1.0.md").read_text(encoding="utf-8")
+    assert "Status: Done" in archived
+    assert "Status: Draft" in (tmp_path / "docs/backlog.md").read_text(encoding="utf-8")
+
+
 def test_hook_blocks_bash_writing_the_approved_status(tmp_path: Path, monkeypatch, capsys) -> None:
     make_project(tmp_path)
     monkeypatch.chdir(tmp_path)

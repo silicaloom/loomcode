@@ -66,7 +66,8 @@ immediately returns `allow`.
 |---|---|---|
 | `human_prompt` (`source: "interactive"`) with standalone `approve` / `approved` (case-insensitive, optional surrounding whitespace or trailing punctuation) | Transition every pending `Draft` gated doc to `Approved` | `transform` preserving the message and appending a `[Loom]` notice that lists approved docs (or says none were waiting) |
 | `human_prompt` (non-standalone or non-`interactive` source) | No change | `allow` |
-| `tool_call` `edit`/`write` that would leave a gated doc `Approved` when it is not currently `Approved` | Only the human approves | `block` |
+| `tool_call` `edit`/`write` that would leave a gated doc `Approved` | Reopen-first: an `Approved` gated doc must transition to `Draft` before its body changes; only the human approves | `block` |
+| `tool_call` `edit`/`write` that leaves a gated doc `Draft` (including reopening it) | Reopening is never approval | `allow` |
 | `tool_call` `bash` whose command contains the approved status text | Only the human approves | `block` |
 | `tool_call` `bash` committing on `main` | Protect `main`; `cd`, `git -C`, `git switch -c`, and `git checkout` earlier in the same command select the branch | `block` |
 | `tool_call` `bash` pushing to `main` | Protect `main`; commits and pushes on feature branches are allowed | `block` |

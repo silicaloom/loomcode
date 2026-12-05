@@ -1,6 +1,6 @@
 # Backlog
 
-Status: Approved
+Status: Draft
 
 Vertical slices for `loom`, built in order. Each slice is testable end to
 end. Requirements live in [requirements.md](requirements.md); the
@@ -734,7 +734,7 @@ Notes:
 
 ## S13: Reopen-first protection for approved documents
 
-Status: Todo
+Status: Done
 
 Acceptance criteria:
 - An agent `edit` or `write` targeting a gated document that is currently
@@ -750,6 +750,31 @@ Acceptance criteria:
 - Tests cover the blocked body edit, the allowed `Draft` transition, and
   the unchanged approval path. (R2)
 - `docs/architecture.md` records the reopen-first write-protection branch. (R2)
+
+Notes:
+- Completed on branch `slice/S13`; the red test commit is `ca739f2` and the
+  code candidate before this Notes/status commit is `05c2595`.
+  `loom/rules.py` now blocks an `edit` or `write` that would leave a
+  currently `Approved` gated document `Approved`, naming the document and
+  telling the agent to reopen it to `Draft` first; a write that leaves it
+  `Draft` is allowed, and the standalone interactive approval remains the
+  only path from `Draft` to `Approved`. Core `loom set-status` and
+  `loom archive` still write an approved backlog; the runtime test covers
+  that coexistence, and the adapter body-edit fixture now expects the block.
+- This slice is the bootstrap exception: the architecture section was
+  written before the new rule was active and stayed `Approved`, so no human
+  reopen/approval round-trip occurred for that document. Later changes to an
+  approved gated document must reopen it to `Draft` first.
+- This Notes append reopened `docs/backlog.md` to `Draft` first, so the
+  backlog now waits for human approval; reopening is not approval.
+- Deferred minor review findings: the FakeView reopen case simulates `None`
+  rather than `"Draft"`, the edit/write parametrization is
+  non-distinguishing, and `docs/protocol.md` implies two edits when one edit
+  may both change the body and set `Draft`; bash body writes remain outside
+  this slice's edit/write scope.
+- Next (S16): keep the reopen-first branch in `_write_protection` and reopen
+  an approved gated document to `Draft` before editing it; `make check` must
+  stay green with the adapter body-edit fixture expecting the block.
 
 ## S15: Context-efficiency budget for slice execution
 
