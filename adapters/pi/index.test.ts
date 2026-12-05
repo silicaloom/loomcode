@@ -79,12 +79,14 @@ test("the pi package registers /loom:status, the five stage commands, /loom:expl
     "loom:fix",
     "loom:release",
     "loom:explore",
+    "loom:review",
   ]);
   assert.match(commands.get("loom:status")!.description, /stage and gate/);
   for (const stage of ["spec", "design", "build", "fix", "release"]) {
     assert.ok(commands.get(`loom:${stage}`)!.description.length > 0, stage);
   }
   assert.match(commands.get("loom:explore")!.description, /read-only child/);
+  assert.match(commands.get("loom:review")!.description, /read-only review/);
   assert.deepEqual([...handlers.keys()], [
     "input",
     "tool_call",
@@ -418,6 +420,36 @@ test("the declared reviewer and explorer commands use the preferred tool surface
     assert.ok(!command.includes("edit"), command);
     assert.ok(!command.includes(" write"), command);
   }
+});
+
+test("the review command runs the read-only reviewer and leaves child tool calls alone", async () => {
+  const { pi, commands, handlers, sent } = fakeApi();
+  const calls: string[][] = [];
+  const notifications: { text: string; level?: string }[] = [];
+  const { reviewerCommand } = await import("./index.ts");
+  loom(pi, {
+    runCore: async (args) => {
+      calls.push(args);
+      return { ok: true, code: 0, stdout: "VERDICT: approved", stderr: "1200 characters" };
+    },
+  });
+
+  await commands.get("loom:review")!.handler("S01", {
+    cwd: "/tmp/project",
+    isIdle: () => true,
+    ui: { notify: (text, level) => notifications.push({ text, level }) },
+  });
+
+  assert.deepEqual(calls, [["review", "S01", "--command", reviewerCommand()]]);
+  assert.match(reviewerCommand(), /read,grep,find/);
+  assert.ok(sent.includes("VERDICT: approved"));
+
+  const childCall = await handlers.get("tool_call")!(
+    { toolName: "agent", input: { prompt: "read one file" } },
+    { cwd: "/tmp/project", ui: { notify: () => {} } },
+  );
+  assert.equal(childCall, undefined);
+  assert.equal(calls.length, 1);
 });
 
 test("/loom:explore runs the bounded helper through the core", async () => {

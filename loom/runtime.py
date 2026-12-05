@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -16,6 +17,7 @@ from loom.backlog import BacklogError, next_slice, notes_naming, set_status, sli
 from loom.child import messages_end, usage_objects
 from loom.child import run as child_run
 from loom.child import summary as child_summary
+from loom.deliver import DeliveryError, deliver_slice
 from loom.project import DEFAULTS, DocumentError, LoomError, Project
 from loom.protocol import Decision, Event, ProtocolError, decode_event, encode
 from loom.review import (
@@ -63,6 +65,7 @@ commands:
   usage-record     record one spawned session's usage against the active step
   review           assemble the path-only review prompt, run the reviewer, cache
                    the review by commit, and record its token usage
+  deliver          push, merge, and fast-forward one reviewed slice to main
   explore          run a bounded read-only child session for one slice and print
                    only its summary, recording the child's token usage
   budget           print the per-step context budget as a regression line
@@ -85,6 +88,7 @@ EXPLORE_STREAM = ".git/loom/explore.jsonl"
 CHECK_TAIL_LINES = 30
 STOP_GUARD_LIMIT = 3
 STOP_GUARD_PATH = ".git/loom/stop-guard"
+MISSING_CONTEXT_RE = re.compile(r"MISSING_CONTEXT:\s*(\S.*)")
 
 
 class _RuleView:
@@ -467,7 +471,7 @@ def _print_prompt(project: Project, slice_id: str, commit: str, command: str | N
     return prompt
 
 
-def _review_child(project: Project, slice_id: str, prompt: str, command: str) -> int:
+def _review_child(project: Project, slice_id: str, prompt: str, command: str, commit: str) -> int:
     """Spawn the reviewer through the shared child boundary and cache its result."""
 
     try:
@@ -495,14 +499,20 @@ def _review_child(project: Project, slice_id: str, prompt: str, command: str) ->
     if not text:
         return _fail(f"reviewer produced no review text; see {stream_path(slice_id)}")
 
-    commit = _head_commit(project)
-    print(f"[review] saved {save_review(project, slice_id, commit or '', text)}", file=sys.stderr)
     if usage:
         append(project, {"step": slice_id, "role": "reviewer", "usage": usage})
         print(
             format_table(row for row in steps(project) if row["step"] == slice_id),
             file=sys.stderr,
         )
+    missing = MISSING_CONTEXT_RE.search(text)
+    if missing is not None:
+        return _fail(
+            f"reviewer stopped for missing context: {missing.group(1).strip()}\n"
+            f"add the file to the declared review set and rerun; see {stream_path(slice_id)}"
+        )
+
+    print(f"[review] saved {save_review(project, slice_id, commit, text)}", file=sys.stderr)
     print(text, end="" if text.endswith("\n") else "\n")
     return 0
 
@@ -552,12 +562,17 @@ def _review(project: Project, args: list[str]) -> int:
     problem = _review_gate(project, slice_id)
     if problem is not None:
         return _fail(problem)
+    candidate = _head_commit(project)
+    if candidate != commit:
+        return _fail(
+            "the candidate commit changed during the review gate; rerun review on the new HEAD"
+        )
 
     prompt = _print_prompt(project, slice_id, commit, None if prompt_only else command)
     if command is None or prompt_only:
         print(prompt, end="" if prompt.endswith("\n") else "\n")
         return 0
-    return _review_child(project, slice_id, prompt, command)
+    return _review_child(project, slice_id, prompt, command, commit)
 
 
 def _explore_prompt(command: str) -> str:
@@ -710,6 +725,23 @@ def _verify(project: Project, args: list[str]) -> int:
     if result.problems:
         return _fail("\n".join(result.problems))
     print(f"\n[verify] {slice_id}: every criterion is red-first and green at HEAD")
+    return 0
+
+
+def _deliver(project: Project, args: list[str]) -> int:
+    """Deliver one reviewed, completed slice to main through git and gh."""
+
+    if len(args) != 1:
+        return _usage_error("deliver requires exactly one slice id (Snn)")
+    slice_id = args[0]
+    if all(item.id != slice_id for item in slices(project)):
+        return _fail(f"{slice_id}: unknown slice")
+    try:
+        delivery = deliver_slice(project, slice_id)
+    except DeliveryError as error:
+        return _fail(str(error))
+    for line in delivery.output:
+        print(line)
     return 0
 
 
@@ -959,6 +991,8 @@ def main(argv: list[str] | None = None) -> int:
             return _usage_record(project, rest)
         if command == "review":
             return _review(project, rest)
+        if command == "deliver":
+            return _deliver(project, rest)
         if command == "explore":
             return _explore(project, rest)
         if command == "budget":

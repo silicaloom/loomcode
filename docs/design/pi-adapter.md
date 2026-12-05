@@ -111,9 +111,12 @@ feeds the prompt on stdin, captures the JSONL event stream at
 `.git/loom/review-Snn.jsonl`, extracts the final review text and the reported
 usage, and records it with role `reviewer` against the slice step. Without a
 configured command `loom review` prints the prompt, so an adapter, a script,
-or a human can pipe it into a fresh read-only session. `index.ts` exports
-`reviewerCommand()` for the recommended command, which keeps the reviewer
-independent and read-only and prefers the structured discovery tools:
+or a human can pipe it into a fresh read-only session. `/loom:review Snn` runs
+`review Snn --command <reviewerCommand()>` through the core and sends the
+findings back to the session; the adapter still owns no review rules.
+`index.ts` exports `reviewerCommand()` for the recommended command, which keeps
+the reviewer independent and read-only and prefers the structured discovery
+tools:
 
 ```sh
 pi --mode json --no-session --no-extensions --tools read,grep,find

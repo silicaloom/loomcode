@@ -35,8 +35,10 @@ blocking findings.
    `gh pr checks <number> --watch --fail-fast`.
 4. Squash-merge the pull request and delete the remote branch with
    `gh pr merge <number> --squash --delete-branch`.
-5. Fetch `origin/main`, switch to the local `main`, fast-forward it with
-   `git merge --ff-only origin/main`, and delete the local slice branch.
+5. Fetch `origin/main`, switch to the local `main`, and fast-forward it with
+   `git merge --ff-only origin/main`. `gh pr merge --delete-branch` normally
+   removes the local slice branch too; `deliver` deletes it again only when it
+   is still present, so the cleanup is idempotent.
 
 Every step is reported to the human. A non-zero exit from any step stops
 slice delivery immediately, leaves the pull request unmerged when the failure is

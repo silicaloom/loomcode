@@ -134,7 +134,7 @@ def review_set(project: Project, slice_id: str, changed: Iterable[str]) -> tuple
         f"{project.file(BACKLOG)} (section {slice_id} only)",
         str(project.file(ARCHITECTURE)),
     ]
-    designs = design_documents(project, changed)
+    designs = design_documents(project, changed)[:1]
     declared = ", ".join(str(project.root / design) for design in designs)
     declarations.append(declared or "none (no touched module design)")
     return tuple(declarations)
