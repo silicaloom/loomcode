@@ -71,6 +71,21 @@ test("the pi package registers /loom:status, the five stage commands, /loom:expl
   const { pi, commands, handlers } = fakeApi();
   loom(pi);
 
+  const stageFiles = readdirSync(join(packageRoot(), "stages"))
+    .filter((name) => name.endsWith(".md"))
+    .map((name) => name.slice(0, -3))
+    .sort();
+  const registeredStages = [...commands.keys()]
+    .filter(
+      (name) =>
+        name.startsWith("loom:") &&
+        !["loom:status", "loom:explore", "loom:review"].includes(name),
+    )
+    .map((name) => name.slice("loom:".length));
+
+  assert.deepEqual(stageFiles, ["build", "design", "fix", "release", "spec"]);
+  assert.deepEqual(registeredStages.sort(), stageFiles);
+  assert.ok(!commands.has("loom:slice"));
   assert.deepEqual([...commands.keys()], [
     "loom:status",
     "loom:spec",
@@ -313,17 +328,21 @@ test("a stage command refuses while the agent is busy", async () => {
     },
   });
 
-  await commands.get("loom:spec")!.handler("focus", {
-    cwd: "/tmp/project",
-    isIdle: () => false,
-    ui: { notify: (text, level) => notifications.push({ text, level }) },
-  });
+  for (const stage of STAGES) {
+    await commands.get(`loom:${stage}`)!.handler("focus", {
+      cwd: "/tmp/project",
+      isIdle: () => false,
+      ui: { notify: (text, level) => notifications.push({ text, level }) },
+    });
+  }
 
   assert.equal(calls, 0);
   assert.equal(sent.length, 0);
-  assert.equal(notifications.length, 1);
-  assert.match(notifications[0].text, /busy/);
-  assert.equal(notifications[0].level, "error");
+  assert.equal(notifications.length, STAGES.length);
+  for (const notification of notifications) {
+    assert.match(notification.text, /busy/);
+    assert.equal(notification.level, "error");
+  }
 });
 
 test("a closed prerequisite gate is shown to the human and injects nothing", async () => {

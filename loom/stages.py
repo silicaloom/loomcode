@@ -9,7 +9,7 @@ from pathlib import Path
 from loom.project import GATED_DOCUMENTS, DocumentError, LoomError, Project
 
 STAGES_DIR = "stages"
-STAGE_NAMES = ("spec", "design", "slice", "build", "fix", "release")
+STAGE_NAMES = ("spec", "design", "build", "fix", "release")
 PACKAGE_ROOT_TOKEN = "{{PACKAGE_ROOT}}"
 PROMPT_LINE_BUDGET = 70
 
@@ -104,7 +104,7 @@ def _parse_prompt(root: Path, name: str) -> tuple[Stage | None, list[str]]:
 
 
 def stage_names() -> tuple[str, ...]:
-    """The six workflow stage names, in workflow order."""
+    """The five workflow stage names, in workflow order."""
 
     return STAGE_NAMES
 

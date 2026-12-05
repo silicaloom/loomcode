@@ -615,7 +615,7 @@ Notes:
 
 ## S11: Defect triage and accepted release cut
 
-Status: Todo
+Status: Done
 
 Acceptance criteria:
 - The `fix` stage classifies reported issues as defects, requirement changes,
@@ -651,9 +651,35 @@ Acceptance criteria:
   slices archived under `docs/backlog/v0.1.0.md`, and a new `Draft` backlog
   left for the next version. (R13)
 
+Notes:
+- Completed on branch `slice/S11`; the red test commit is `3067920` and the
+  code candidate before this Notes/status commit is `4514b75`. `loom/backlog.py`
+  now owns `archive(project, version)` and `archived_slices(project)`: archiving
+  refuses unless every slice is `Done`, copies each section verbatim into
+  `docs/backlog/vX.Y.Z.md`, and leaves `docs/backlog.md` with its header at
+  `Status: Draft` and no slices. `trace` reads the current backlog plus every
+  archive while `next`, status, and other resume commands keep reading only the
+  current backlog. The `archive` CLI command exposes the release cut, and the
+  `fix` and `release` prompts now state the classification, prioritized
+  `Fixes:` slices, archive command, release report fields, and acceptance
+  close-out directly.
+- The single independent review approved `4514b75` with no blocking findings;
+  the cached review is `.git/loom/review-S11.md`. Deferred minor findings: the
+  release-prompt test does not assert the unchanged `CHANGELOG.md` line, the
+  design-doc test checks the "archive-aware" phrase only in the architecture,
+  malformed-version and existing-archive refusals have no direct tests, CLI
+  archive refusal is proven at module level rather than end to end, a
+  status-less or non-slice-headed backlog preamble is not rewritten, and the
+  old S09/S10 test literals remain noisy.
+- Next (S12): fold slice selection into `stages/build.md`, remove
+  `stages/slice.md`, expose exactly `spec`, `design`, `build`, `fix`, and
+  `release`, and move the stage-count and adapter tests from six to five.
+  Deliver S09, S10, and S11 in order or expect this stacked diff to keep
+  carrying earlier slices into the PR.
+
 ## S12: Five-stage workflow
 
-Status: Todo
+Status: Done
 
 Acceptance criteria:
 - `loom/stages.py` exposes exactly `spec`, `design`, `build`, `fix`, and
@@ -677,6 +703,34 @@ Acceptance criteria:
   stage-count tests describe the five stages and the folded build selection. (R1)
 - `stages/spec.md` and `stages/design.md` carry the reopen-at-stage-start
   wording and never tell an agent to approve a document. (R2)
+
+Notes:
+- Completed on branch `slice/S11`; the red test commit is `4def7e4` and the
+  code candidate before this Notes/status commit is `23a0eb0`. `loom/stages.py`
+  now exposes only `spec`, `design`, `build`, `fix`, and `release`;
+  `stages/slice.md` is deleted and its selection/confirmation steps are the
+  first section of `stages/build.md`, which marks the slice `In progress`
+  before red tests in the same session. The pi adapter already registered the
+  same five commands, so the adapter test now derives the registered stages
+  from the prompt files and checks no `/loom:slice`. `spec` and `design` carry
+  the reopen-at-stage-start wording, architecture, `docs/design/stages.md`,
+  and README describe the folded five-stage cycle, and `loom status` remains
+  limited to `spec`, `design`, and `build`.
+- The single independent review approved `23a0eb0` with no blocking findings;
+  the cached review is `.git/loom/review-S12.md`. Deferred minor findings: the
+  build-order assertion is tautological after the partition check, the
+  design "only when" assertion can match an unrelated sentence, the status
+  test stops at `Project.stage()` rather than CLI output, the spec no-change
+  round still ends with a generic "leave Draft" instruction, the docs test
+  checks word presence rather than stale `slice` references, the pytest
+  adapter wrapper does not pin the node test name, README has a doubled blank
+  line, and this slice changed an approved architecture document because the
+  reopen-first protection is still S13.
+- Next (S13): add the reopen-first branch in `loom/rules.py` so an agent
+  `edit`/`write` leaving an approved gated document `Approved` is blocked,
+  while core `set-status` and `archive` keep working. The delivered diff is
+  still stacked on S09-S11; deliver those in order before S12 if the PR must
+  contain only the intended slices.
 
 ## S13: Reopen-first protection for approved documents
 

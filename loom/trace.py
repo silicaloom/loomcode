@@ -6,7 +6,7 @@ import ast
 import re
 from dataclasses import dataclass
 
-from loom.backlog import BACKLOG_PATH, slices
+from loom.backlog import archived_slices, slices
 from loom.project import LoomError, Project
 
 REQUIREMENTS_PATH = "docs/requirements.md"
@@ -150,27 +150,26 @@ def _criterion_tests(markers: tuple[str, ...], tests: list[Test]) -> tuple[str, 
 
 
 def _issues_for_criteria(
-    items: list[tuple[str, str, tuple[str, ...]]],
+    items: list[tuple[str, str, str, tuple[str, ...]]],
     tests: list[Test],
     known: set[str],
 ) -> tuple[list[Criterion], list[str]]:
     criteria: list[Criterion] = []
     problems: list[str] = []
     proved_requirements = {requirement for test in tests for requirement in test.requirements}
-    for slice_id, status, texts in items:
+    for slice_id, status, source, texts in items:
         for text in texts:
             markers = _markers(text)
             if not markers:
                 problems.append(
-                    f"{BACKLOG_PATH}: {slice_id}: acceptance criterion has no "
-                    f"(R<n>) marker: '{text}'"
+                    f"{source}: {slice_id}: acceptance criterion has no (R<n>) marker: '{text}'"
                 )
                 criteria.append(Criterion(slice_id, status, text, (), ()))
                 continue
             for marker in markers:
                 if marker not in known:
                     problems.append(
-                        f"{BACKLOG_PATH}: {slice_id}: acceptance criterion references "
+                        f"{source}: {slice_id}: acceptance criterion references "
                         f"unknown requirement '{marker}': '{text}'"
                     )
             proving = _criterion_tests(markers, tests)
@@ -178,7 +177,7 @@ def _issues_for_criteria(
                 for marker in markers:
                     if marker in known and marker not in proved_requirements:
                         problems.append(
-                            f"{BACKLOG_PATH}: {slice_id}: acceptance criterion has no "
+                            f"{source}: {slice_id}: acceptance criterion has no "
                             f"proving test for {marker}: '{text}'"
                         )
             criteria.append(Criterion(slice_id, status, text, markers, proving))
@@ -186,13 +185,16 @@ def _issues_for_criteria(
 
 
 def build(project: Project) -> Trace:
-    """Read requirements, backlog criteria, and test markers into one trace."""
+    """Read requirements, current and archived backlog criteria, and test markers."""
 
     requirement_items, requirement_problems = _requirements(project)
     known = {requirement_id for requirement_id, _title in requirement_items}
     tests, test_problems = _tests(project, known)
+    backlog_slices = [*archived_slices(project), *slices(project)]
     criteria, criterion_problems = _issues_for_criteria(
-        [(item.id, item.status, item.criteria) for item in slices(project)], tests, known
+        [(item.id, item.status, item.source, item.criteria) for item in backlog_slices],
+        tests,
+        known,
     )
 
     slices_for = {requirement_id: [] for requirement_id, _title in requirement_items}

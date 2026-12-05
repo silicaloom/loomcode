@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from loom import __version__
-from loom.backlog import BacklogError, next_slice, notes_naming, set_status, slices
+from loom.backlog import BacklogError, archive, next_slice, notes_naming, set_status, slices
 from loom.child import messages_end, usage_objects
 from loom.child import run as child_run
 from loom.child import summary as child_summary
@@ -60,6 +60,7 @@ commands:
   stage <name>     print one stage prompt after checking its prerequisite gates
   next             print the next slice and notes from completed slices
   set-status       set a slice to Todo, In progress, or Done
+  archive          move every Done slice into docs/backlog/vX.Y.Z.md
   trace            print the requirement-to-tests report, failing on gaps
   usage            print project-wide token totals per step and role
   usage-record     record one spawned session's usage against the active step
@@ -745,6 +746,16 @@ def _deliver(project: Project, args: list[str]) -> int:
     return 0
 
 
+def _archive(project: Project, args: list[str]) -> int:
+    """Move every Done slice into a release archive and draft the next backlog."""
+
+    if len(args) != 1:
+        return _usage_error("archive requires exactly one version (vX.Y.Z)")
+    path = archive(project, args[0])
+    print(f"archived {args[0]} to {path.relative_to(project.root).as_posix()}")
+    return 0
+
+
 def _trace(project: Project) -> int:
     trace = build_trace(project)
     problems = trace_problems(trace)
@@ -983,6 +994,8 @@ def main(argv: list[str] | None = None) -> int:
             return _next(project)
         if command == "set-status":
             return _set_status(project, rest)
+        if command == "archive":
+            return _archive(project, rest)
         if command == "trace":
             return _trace(project)
         if command == "usage":

@@ -24,6 +24,11 @@ the core inspects the project's plain-text files and prints **one protocol
 decision**, and the adapter surfaces that decision natively. The core never
 imports, names, detects, or guesses a harness.
 
+The workflow has five human-triggered stages: `spec`, `design`, `build`,
+`fix`, and `release`. Slice selection is folded into `build`, which begins by
+selecting and confirming exactly one backlog slice and marking it `In
+progress`; there is no separate `slice` stage or command.
+
 ## Terminology: slice delivery vs release
 
 - **Slice delivery** (`loom deliver Snn`, R20): the per-slice pre-merge path.
@@ -31,8 +36,11 @@ imports, names, detects, or guesses a harness.
   required CI checks, squash-merges into `main`, deletes the slice branch,
   and fast-forwards the local checkout. It does not cut a version.
 - **Release** (the `release` stage, R11): the versioned release cut. It
-  updates `CHANGELOG.md`, archives completed slices, tags an annotated
-  `vX.Y.Z`, and stops for human acceptance.
+  updates `CHANGELOG.md`, archives completed slices into
+  `docs/backlog/vX.Y.Z.md`, tags an annotated `vX.Y.Z`, generates the release
+  report, and stops for human acceptance. Archiving leaves `docs/backlog.md`
+  as a new, empty `Draft` backlog for the next version; archived slices keep
+  serving their requirements through the archive-aware `trace`.
 - **Release report**: the human-approved `docs/releases/vX.Y.Z.md` artifact
   produced by a release. It maps requirements to results and proving tests;
   it is not a pull-request delivery log.
@@ -58,8 +66,8 @@ behind it (R19). Tests exercise modules through their public interfaces.
 | Module | Public Interface | Hides |
 |---|---|---|
 | `loom/project.py` | `find(start)`, `Project.file(path)`, `Project.settings()`, `Project.gated()`, `Project.status(path)`, `Project.status_or_none(path)`, `Project.approve()`, `Project.attempted_status(tool, input)`, `Project.stage()` | `.loom` parsing and validation, gated document paths, status-line parsing and rewriting |
-| `loom/backlog.py` | `Slice`, `slices(project)`, `next_slice(project)`, `set_status(project, id, status)`, `notes_naming(project, id)`, `problems(project)`, `archive(project, version)` | Slice section parsing, status validation, single-`In progress` invariant, `Notes:` validation, note carry-forward, release archiving |
-| `loom/trace.py` | `build(project)`, `problems(trace)`, `report(trace)` | Extracting `R<n>` from requirements (FR and NFR), backlog criteria `(R<n>)`, and test markers `(R<n>)` |
+| `loom/backlog.py` | `Slice`, `slices(project)`, `archived_slices(project)`, `next_slice(project)`, `set_status(project, id, status)`, `notes_naming(project, id)`, `problems(project)`, `archive(project, version)` | Slice section parsing, status validation, single-`In progress` invariant, `Notes:` validation, note carry-forward, release archiving, the empty `Draft` backlog |
+| `loom/trace.py` | `build(project)`, `problems(trace)`, `report(trace)` | Extracting `R<n>` from requirements (FR and NFR), current and archived backlog criteria `(R<n>)`, and test markers `(R<n>)`; archive-aware trace input |
 | `loom/stages.py` | `stage_names()`, `get(name)`, `render(name, request)`, `prerequisite_problem(project, name)`, `prompt_problems(root)` | Stage frontmatter, line budgets, package-root substitution, prerequisite gate mapping |
 | `loom/usage.py` | `active_step(project)`, `pin_step(project, step)`, `unpin_step(project)`, `report_once(project, key)`, `append(project, record)`, `steps(project)`, `total(sources)`, `format_table(steps)`, `format_summary(steps)`, `context_summary(steps)` | `.git/loom/usage.jsonl` persistence, separated token fields, `n/a` rendering, turns and mean-context-per-turn budget columns, step boundaries, one-shot finished-slice pinning, one report per step |
 | `loom/child.py` | `run(argv, *, input, cwd, timeout)`, `summary(stream)`, `usage_objects(stream)`, `messages_end(text, *, characters, lines)` | The bounded child-session boundary: spawning one sub-session, reading only its final summary, extracting one usage object per completed response, and hard character/line limits |

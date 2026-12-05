@@ -233,3 +233,176 @@ def test_spec_prompt_points_to_the_bounded_explore_helper() -> None:
         text = " ".join(body(name).split())
         assert "loom.py explore" in text, f"{name}.md never names the explore helper"
         assert "{{PACKAGE_ROOT}}/scripts/loom.py explore" in text
+
+
+def test_fix_prompt_prioritizes_confirmed_defects_before_the_next_slice() -> None:
+    """Test fix prompt prioritizes confirmed defects before the next slice (R10)."""
+    text = " ".join(body("fix").split())
+
+    for phrase in (
+        "defect against an approved requirement",
+        "request for new or changed requirements",
+        "non-issue",
+        "Ask the human only when the approved requirements leave the answer unclear",
+        "Place each fix slice before the first `Todo` slice",
+        "`Fixes: #<issue>`",
+    ):
+        assert phrase in text, phrase
+
+
+def test_fix_prompt_sends_requests_outside_requirements_to_spec() -> None:
+    """Test fix prompt sends requests outside requirements to spec (R7)."""
+    text = " ".join(body("fix").split())
+
+    for phrase in (
+        "outside the approved requirements",
+        "directed to the `spec` stage",
+        "never added to the backlog",
+    ):
+        assert phrase in text, phrase
+
+
+def test_release_prompt_describes_the_full_release_cut() -> None:
+    """Test release prompt describes the full release cut (R11)."""
+    text = " ".join(body("release").split())
+
+    for phrase in (
+        "every slice for this version is `Done`",
+        "loom.py archive vX.Y.Z",
+        "annotated `vX.Y.Z` tag",
+        "release commit",
+        "next patch version",
+        "never move an existing tag",
+        "docs/releases/vX.Y.Z.md",
+        "proving tests",
+        "known limits",
+        "release token totals",
+        "version in which it was released",
+        "acceptance gate",
+    ):
+        assert phrase in text, phrase
+
+
+def test_release_prompt_closes_at_design_without_a_between_releases_state() -> None:
+    """Test release prompt closes at design without a between-releases state (R11)."""
+    text = body("release")
+    normalized = " ".join(text.split())
+
+    assert "gap between releases" not in text
+    assert "points to the `spec` stage for the next version" not in text
+    for phrase in (
+        "stay `Approved`",
+        "reports `design`",
+        "no slices planned",
+        "does not reopen",
+    ):
+        assert phrase in normalized, phrase
+
+
+def test_release_documents_describe_archive_and_archive_aware_trace() -> None:
+    """Test release documents describe archive and archive-aware trace (R11, R18)."""
+    architecture = (ROOT / "docs/architecture.md").read_text(encoding="utf-8")
+    backlog_design = (ROOT / "docs/design/backlog.md").read_text(encoding="utf-8")
+
+    for text in (architecture, backlog_design):
+        assert "archive(project, version)" in text
+        assert "docs/backlog/vX.Y.Z.md" in text
+    assert "archived_slices(project)" in architecture
+    assert "archive-aware" in architecture.lower()
+    assert "empty `Draft` backlog" in backlog_design
+
+
+FIVE_STAGES = ("spec", "design", "build", "fix", "release")
+
+
+def test_exactly_five_stage_names_and_no_slice_prompt() -> None:
+    """Test exactly five stage names exist and the slice prompt is gone (R1)."""
+    assert stages.stage_names() == FIVE_STAGES
+    prompt_dir = ROOT / stages.STAGES_DIR
+    assert not (prompt_dir / "slice.md").exists()
+    assert sorted(path.name for path in prompt_dir.glob("*.md")) == sorted(
+        f"{name}.md" for name in FIVE_STAGES
+    )
+
+
+def test_build_prompt_starts_by_selecting_and_marking_one_slice() -> None:
+    """Test build selects, confirms, lists, and marks one slice before red tests (R1, R18)."""
+    text = body("build")
+    selection, _, red_tests = text.partition("## 2. Red tests")
+    normalized = " ".join(selection.split())
+
+    assert red_tests
+    for phrase in (
+        "loom.py next",
+        "testable",
+        "`(R<n>)`",
+        "proving tests",
+        "files to change",
+        'set-status <Snn> "In progress"',
+        "same warm session",
+        "no second stage command",
+    ):
+        assert phrase in normalized, phrase
+    assert selection.index("set-status") < text.index("## 2. Red tests")
+
+
+def test_status_states_are_only_spec_design_and_build(tmp_path: Path) -> None:
+    """Test workflow status names only spec, design, or build, never slice (R1)."""
+    assert "slice" not in stages.stage_names()
+    for statuses, expected in (
+        ({"docs/requirements.md": "Draft"}, "spec"),
+        ({"docs/architecture.md": "Draft"}, "design"),
+        ({}, "build"),
+    ):
+        project = make_project(tmp_path, statuses)
+        assert project.stage() == expected
+        assert project.stage() in {"spec", "design", "build"}
+
+
+def test_the_five_stage_prompts_stay_bounded_and_reference_real_files() -> None:
+    """Test the five prompts stay within budget, reference real files, and are not skills (R13)."""
+    assert stages.stage_names() == FIVE_STAGES
+    assert stages.prompt_problems(ROOT) == []
+    prompt_dir = ROOT / stages.STAGES_DIR
+    assert sorted(path.name for path in prompt_dir.glob("*.md")) == sorted(
+        f"{name}.md" for name in FIVE_STAGES
+    )
+    assert not list(prompt_dir.rglob("SKILL.md"))
+    for name in FIVE_STAGES:
+        text = (prompt_dir / f"{name}.md").read_text(encoding="utf-8")
+        assert "disable-model-invocation: true" in text
+
+
+def test_docs_describe_five_stages_and_the_folded_build_selection() -> None:
+    """Test architecture, stage design, and README describe five stages and folded build (R1)."""
+    architecture = " ".join((ROOT / "docs/architecture.md").read_text(encoding="utf-8").split())
+    stage_design = " ".join((ROOT / "docs/design/stages.md").read_text(encoding="utf-8").split())
+    readme = " ".join((ROOT / "README.md").read_text(encoding="utf-8").split())
+
+    for text in (architecture, stage_design, readme):
+        assert "five" in text.lower(), "document does not describe five stages"
+    assert "fold" in architecture.lower()
+    assert "fold" in stage_design.lower()
+    assert "select and confirm" in readme.lower()
+
+
+def test_spec_and_design_reopen_only_changed_documents_at_stage_start() -> None:
+    """Test spec and design reopen only documents they change at stage start (R2)."""
+    spec = " ".join(body("spec").split())
+    design = " ".join(body("design").split())
+
+    assert "start of a new requirement round" in spec
+    assert "`Status: Draft`" in spec
+    assert "start of the design stage" in design
+    assert "only when" in design
+    assert "stays `Approved`" in design
+
+
+def test_spec_and_design_never_tell_an_agent_to_approve() -> None:
+    """Test spec and design reopen at stage start and never approve a document (R2)."""
+    spec = " ".join(body("spec").split())
+    design = " ".join(body("design").split())
+
+    for text in (spec, design):
+        assert "Never write `Status: Approved`" in text
+        assert "only the human approves" in text.lower()

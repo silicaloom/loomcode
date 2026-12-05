@@ -20,10 +20,11 @@ Three plain-text markers form the contract:
    can document the requirement set, but it does not mark each test in the
    module: proof is per test function so an unmarked test proves nothing.
 
-`backlog.slices(project)` supplies the slice id, status, and acceptance
-criteria; `trace.build(project)` supplies the rest. No test execution is
-required, so `make check` can run the check offline with zero model calls
-(R15).
+`backlog.slices(project)` supplies the current slice id, status, and
+acceptance criteria, `backlog.archived_slices(project)` supplies the same
+from every `docs/backlog/*.md` release archive, and `trace.build(project)`
+supplies the rest. No test execution is required, so `make check` can run the
+check offline with zero model calls (R15).
 
 ## What the trace checks
 

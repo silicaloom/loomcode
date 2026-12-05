@@ -1,8 +1,10 @@
 # Stage prompts and prerequisite gates
 
-Design for `loom/stages.py`, the `stage` command, and the six pi `/loom:*`
-stage commands (S07, R1, R3, R7, R13, R18). Prompts carry judgment; the core
-carries deterministic gates. The adapter only injects the rendered prompt.
+Design for `loom/stages.py`, the `stage` command, and the five pi `/loom:*`
+stage commands (S07, S12, R1, R3, R7, R13, R18). Prompts carry judgment; the
+core carries deterministic gates. The adapter only injects the rendered
+prompt. Slice selection is folded into `build`, so no separate `slice` stage
+or command exists.
 
 ## Prompt files
 
@@ -52,18 +54,30 @@ that produces it:
 - `docs/requirements.md` -> `spec`
 - `docs/architecture.md` or `docs/backlog.md` -> `design`
 
-`spec` has no gate. `design` requires approved requirements. `slice`, `build`,
-`fix`, and `release` require the three approved gated documents. The command
-stops with a non-zero exit before rendering when a prerequisite is closed.
+`spec` has no gate. `design` requires approved requirements. `build`, `fix`,
+and `release` require the three approved gated documents. The command stops
+with a non-zero exit before rendering when a prerequisite is closed.
+
+## Build selection
+
+`build` folds in the old slice-selection stop. Its first section runs `loom
+next`, re-reads the chosen slice and its requirements, confirms every
+criterion is testable and carries its `(R<n>)` marker, lists the proving tests
+and files to change, marks the slice `In progress`, then continues in the same
+warm session. There is no second stage command or session handoff.
 
 ## Prompt contracts
 
-- `spec` asks clarifying questions with concrete options and a recommended
-  default first, proposes functional and non-functional bars, and records
-  decisions while keeping internal design out of `docs/requirements.md` (R3).
+- `spec` reopens `docs/requirements.md` to `Draft` at the start of a new
+  requirement round, asks clarifying questions with concrete options and a
+  recommended default first, proposes functional and non-functional bars, and
+  records decisions while keeping internal design out of
+  `docs/requirements.md` (R2, R3).
+- `design` reopens `docs/architecture.md` and/or `docs/backlog.md` to `Draft`
+  only when they change; unchanged documents stay `Approved` (R2).
 - `build` enforces the slice's acceptance criteria and refuses unrequested
   scope, warm-session red-before-green TDD, batched checks, one independent
   review after the deterministic gate, one batched fix commit and exactly one
   re-review, and a `Notes:` subsection before `Done` (R7, R8, R14, R18).
-- `design`, `slice`, `fix`, and `release` describe their own stage work and
-  point at the same core commands and plain-text documents (R1, R13).
+- `fix` and `release` describe their own stage work and point at the same core
+  commands and plain-text documents (R1, R13).
