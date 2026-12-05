@@ -6,6 +6,7 @@ import { isDecision, runCore } from "./core.ts";
 
 export interface HookContext {
   cwd: string;
+  thinkingLevel?: string;
   ui: {
     notify: (text: string, level?: string) => void;
     confirm?: (title: string, message: string) => Promise<boolean> | boolean;
@@ -30,6 +31,8 @@ export interface PiApi {
     options: { description: string; handler: (args: string, ctx: CommandContext) => unknown },
   ) => void;
   sendUserMessage: (text: string) => unknown;
+  getThinkingLevel?: () => string;
+  setThinkingLevel?: (level: string) => void;
 }
 
 export interface LoomDeps {
@@ -207,6 +210,19 @@ function asDecision(value: unknown): ProtocolDecision | undefined {
   return isDecision(value) ? (value as ProtocolDecision) : undefined;
 }
 
+/** The thinking level the core resolved for a stage, stripped from its prompt output. */
+export function stageThinking(stdout: string): {
+  level?: string;
+  source?: string;
+  prompt: string;
+} {
+  const match = /^thinking: ([a-z]+) \((\.loom|default)\)\r?\n\r?\n/.exec(stdout);
+  if (!match) {
+    return { prompt: stdout };
+  }
+  return { level: match[1], source: match[2], prompt: stdout.slice(match[0].length) };
+}
+
 /**
  * Surface one protocol decision through the native pi event result. The core
  * decides; the adapter only translates.
@@ -278,6 +294,8 @@ export default function loom(pi: PiApi, deps: LoomDeps = { runCore }): void {
   };
 
   let sessionHasPriorStep = false;
+  let startupThinking: string | undefined;
+  let loomThinking: string | undefined;
 
   pi.on("input", (event, ctx) => runHook("input", event, ctx));
   pi.on("tool_call", (event, ctx) => runHook("tool_call", event, ctx));
@@ -291,6 +309,8 @@ export default function loom(pi: PiApi, deps: LoomDeps = { runCore }): void {
   });
   pi.on("session_start", (event, ctx) => {
     sessionHasPriorStep = false;
+    startupThinking = ctx.thinkingLevel ?? pi.getThinkingLevel?.();
+    loomThinking = undefined;
     return runHook("session_start", event, ctx);
   });
 
@@ -324,8 +344,44 @@ export default function loom(pi: PiApi, deps: LoomDeps = { runCore }): void {
           ctx.ui.notify(result.error ?? `loom ${stage} failed`, "error");
           return;
         }
+        const resolved = stageThinking(result.stdout);
+        const applyThinking = (): void => {
+          if (!resolved.level) {
+            return;
+          }
+          const current = ctx.thinkingLevel ?? pi.getThinkingLevel?.();
+          if (startupThinking === undefined) {
+            startupThinking = current;
+          }
+          const reference = loomThinking ?? startupThinking;
+          const humanChanged =
+            current !== undefined && reference !== undefined && current !== reference;
+          const label = `[Loom] ${stage} thinking ${resolved.level} (${resolved.source})`;
+          if (humanChanged) {
+            ctx.ui.notify(
+              `${label}; keeping your thinking level ${current}`,
+              "info",
+            );
+            return;
+          }
+          if (resolved.level === current) {
+            loomThinking = resolved.level;
+            return;
+          }
+          if (startupThinking !== undefined && resolved.level !== startupThinking) {
+            ctx.ui.notify(
+              `${label} differs from your startup ${startupThinking}; applying it`,
+              "info",
+            );
+          }
+          if (pi.setThinkingLevel) {
+            pi.setThinkingLevel(resolved.level);
+            loomThinking = resolved.level;
+          }
+        };
         if (stage !== "build" || !sessionHasPriorStep) {
-          pi.sendUserMessage(result.stdout);
+          applyThinking();
+          pi.sendUserMessage(resolved.prompt);
           return;
         }
         const confirmed = ctx.ui.confirm
@@ -340,11 +396,12 @@ export default function loom(pi: PiApi, deps: LoomDeps = { runCore }): void {
           return;
         }
         const status = await deps.runCore(["status"], { cwd: ctx.cwd });
-        const kickoff = status.ok ? `${result.stdout}\n\n${status.stdout}` : result.stdout;
+        const kickoff = status.ok ? `${resolved.prompt}\n\n${status.stdout}` : resolved.prompt;
         if (!ctx.newSession) {
           ctx.ui.notify("loom: this harness cannot start a replacement session", "error");
           return;
         }
+        applyThinking();
         await ctx.newSession({
           withSession: async (fresh) => {
             if (fresh.sendUserMessage) {

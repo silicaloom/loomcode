@@ -7,7 +7,7 @@ import { test } from "node:test";
 import type { CommandContext, InputHandler, PiApi } from "./index.ts";
 import type { CoreResult } from "./core.ts";
 import { packageRoot } from "./core.ts";
-import loom from "./index.ts";
+import loom, { stageThinking } from "./index.ts";
 
 interface Registered {
   description: string;
@@ -35,15 +35,17 @@ function fixtures(): { name: string; fixture: Fixture }[] {
     }));
 }
 
-function fakeApi(): {
+function fakeApi(initialThinking = "medium"): {
   pi: PiApi;
   commands: Map<string, Registered>;
   handlers: Map<string, InputHandler>;
   sent: string[];
+  thinking: { level: string; applied: string[] };
 } {
   const commands = new Map<string, Registered>();
   const handlers = new Map<string, InputHandler>();
   const sent: string[] = [];
+  const thinking = { level: initialThinking, applied: [] as string[] };
   const pi: PiApi = {
     on: (event, handler) => {
       handlers.set(event, handler);
@@ -54,8 +56,13 @@ function fakeApi(): {
     sendUserMessage: (text) => {
       sent.push(text);
     },
+    getThinkingLevel: () => thinking.level,
+    setThinkingLevel: (level) => {
+      thinking.level = level;
+      thinking.applied.push(level);
+    },
   };
-  return { pi, commands, handlers, sent };
+  return { pi, commands, handlers, sent, thinking };
 }
 
 function project(root: string): void {
@@ -698,4 +705,106 @@ test("/loom:context never writes harness settings on session start", async () =>
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("stageThinking exposes the resolved level and strips the core report line (R16)", () => {
+  assert.deepEqual(stageThinking("thinking: high (.loom)\n\n# Spec stage\n"), {
+    level: "high",
+    source: ".loom",
+    prompt: "# Spec stage\n",
+  });
+  assert.deepEqual(stageThinking("plain prompt"), { prompt: "plain prompt" });
+});
+
+test("a stage command applies the resolved level and informs before a startup difference (R16)", async () => {
+  const { pi, commands, sent, thinking } = fakeApi("low");
+  const notifications: { text: string; level?: string }[] = [];
+  const order: string[] = [];
+  const apply = pi.setThinkingLevel!;
+  pi.setThinkingLevel = (level: string) => {
+    order.push(`apply:${level}`);
+    apply(level);
+  };
+  loom(pi, {
+    runCore: async () => ({
+      ok: true,
+      code: 0,
+      stdout: "thinking: high (.loom)\n\n# Build stage\n",
+      stderr: "",
+    }),
+  });
+
+  await commands.get("loom:build")!.handler("", {
+    cwd: "/tmp/project",
+    isIdle: () => true,
+    thinkingLevel: "low",
+    ui: {
+      notify: (text, level) => {
+        order.push(`notify:${text}`);
+        notifications.push({ text, level });
+      },
+    },
+  });
+
+  assert.deepEqual(thinking.applied, ["high"]);
+  assert.deepEqual(sent, ["# Build stage\n"]);
+  assert.match(notifications[0].text, /thinking high \(\.loom\)/);
+  assert.match(notifications[0].text, /startup low/);
+  assert.match(order[0], /^notify:/);
+  assert.equal(order[1], "apply:high");
+});
+
+test("a stage command keeps a level the human set during the session (R16)", async () => {
+  const { pi, commands, handlers, sent, thinking } = fakeApi("medium");
+  const notifications: { text: string; level?: string }[] = [];
+  loom(pi, {
+    runCore: async (args) =>
+      args[0] === "hook"
+        ? { ok: true, code: 0, stdout: '{"decision":"allow"}', decision: { decision: "allow" } }
+        : { ok: true, code: 0, stdout: "thinking: high (.loom)\n\n# Spec stage\n", stderr: "" },
+  });
+  await handlers.get("session_start")!(
+    {},
+    { cwd: "/tmp/project", thinkingLevel: "medium", ui: { notify: () => {} } },
+  );
+  thinking.level = "high";
+
+  await commands.get("loom:spec")!.handler("", {
+    cwd: "/tmp/project",
+    isIdle: () => true,
+    thinkingLevel: "high",
+    ui: { notify: (text, level) => notifications.push({ text, level }) },
+  });
+
+  assert.deepEqual(thinking.applied, []);
+  assert.equal(thinking.level, "high");
+  assert.match(notifications[0].text, /keeping your thinking level high/);
+  assert.deepEqual(sent, ["# Spec stage\n"]);
+});
+
+test("a stage command replaces a level loom applied earlier (R16)", async () => {
+  const { pi, commands, thinking } = fakeApi("medium");
+  loom(pi, {
+    runCore: async (args) => ({
+      ok: true,
+      code: 0,
+      stdout: `thinking: ${args[1] === "build" ? "high" : "low"} (.loom)\n\n# Stage\n`,
+      stderr: "",
+    }),
+  });
+
+  await commands.get("loom:build")!.handler("", {
+    cwd: "/tmp/project",
+    isIdle: () => true,
+    thinkingLevel: "medium",
+    ui: { notify: () => {} },
+  });
+  await commands.get("loom:spec")!.handler("", {
+    cwd: "/tmp/project",
+    isIdle: () => true,
+    thinkingLevel: "high",
+    ui: { notify: () => {} },
+  });
+
+  assert.deepEqual(thinking.applied, ["high", "low"]);
 });

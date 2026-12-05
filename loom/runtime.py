@@ -40,7 +40,7 @@ from loom.review import (
     stream_path,
 )
 from loom.rules import decide
-from loom.stages import StageError, prerequisite_problem, render, stage_names
+from loom.stages import StageError, prerequisite_problem, render, stage_names, thinking_report
 from loom.trace import build as build_trace
 from loom.trace import problems as trace_problems
 from loom.trace import report as trace_report
@@ -361,6 +361,8 @@ def _stage(project: Project, args: list[str]) -> int:
         problem = prerequisite_problem(project, name)
         if problem is not None:
             return _fail(problem)
+        print(thinking_report(project, name))
+        print()
         print(render(name, " ".join(args[1:])), end="")
     except StageError as error:
         return _fail(str(error))

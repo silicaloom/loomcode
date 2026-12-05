@@ -150,7 +150,11 @@ User-visible quality attributes and operational constraints.
     Independent review runs at most once per unchanged commit and reuses its
     saved result when a slice is resumed. Quality always outranks cost:
     efficiency measures never drop tests, suppress findings, weaken checks,
-    or silently truncate required context.
+    or silently truncate required context. Stage effort follows the same
+    policy: `.loom` may map each workflow stage to a thinking level from
+    `off`, `minimal`, `low`, `medium`, `high`, and an unmapped stage runs at
+    `medium`. The adapter applies the level and preserves a level the human
+    chose during the session.
 15. **Deterministic and offline verification (R15).** All automated checks,
     tests, and CI jobs run deterministically offline with zero model API
     calls and zero network access.

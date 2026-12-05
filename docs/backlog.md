@@ -1,6 +1,6 @@
 # Backlog
 
-Status: Draft
+Status: Approved
 
 Vertical slices for `loom`, built in order. Each slice is testable end to
 end. Requirements live in [requirements.md](requirements.md); the
@@ -1004,7 +1004,7 @@ Notes:
 
 ## S17: Stage-aware thinking configuration in `.loom`
 
-Status: Todo
+Status: Done
 
 Motivation: reasoning depth is the one workflow lever that trades cost
 against design judgment, yet nothing in `loom` names it. `.pi/settings.json`
@@ -1038,3 +1038,7 @@ Acceptance criteria:
   stay within their line budget. (R16)
 - `docs/requirements.md` records the stage-aware effort policy and
   `docs/design/pi-adapter.md` records the apply-and-inform contract. (R14, R16)
+
+Notes:
+- Completed on branch slice/S17; red test commit 02d0925 and reviewed candidate 064bddf. .loom now parses an optional thinking: section mapping spec/design/build/fix/release to off, minimal, low, medium, high; unknown stages and levels fail with .loom line errors, and absent stages fall back to medium. loom stage reports thinking: <level> (.loom|default) before the prompt. The pi adapter exports stageThinking(), strips the report line, applies the level with pi.setThinkingLevel() before injecting, warns when it differs from the startup level, and keeps a level the human changed during the session. Self-audit: loom verify S17 passes; make check and make e2e pass. R14/R16 by the parsing, validation, resolution, and adapter tests; R12/R14 by the stage report; R15 by the offline CLI tests. One independent review at 064bddf returned VERDICT: approved with no blocking findings; cached at .git/loom/review-S17.md. Deferred minor findings: the core-adapter report-line separator is pinned only by literals and no test feeds real loom stage output into stageThinking; the same-level, missing-startup, and missing-setThinkingLevel apply branches are untested; the build replacement session applies the level before ctx.newSession so a later startup comparison may name loom's own level; context diagnostics for an unknown-and-empty key now say empty value instead of unknown setting; docs/design/pi-adapter.md and docs/architecture.md do not list the new PiApi thinking methods or Project.thinking()/thinking_level()/thinking_report(). Next: no later slice is planned; S17 is the last.
+

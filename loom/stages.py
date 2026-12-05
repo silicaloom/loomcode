@@ -6,10 +6,16 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from loom.project import GATED_DOCUMENTS, DocumentError, LoomError, Project
+from loom.project import (
+    GATED_DOCUMENTS,
+    STAGE_NAMES,
+    THINKING_DEFAULT,
+    DocumentError,
+    LoomError,
+    Project,
+)
 
 STAGES_DIR = "stages"
-STAGE_NAMES = ("spec", "design", "build", "fix", "release")
 PACKAGE_ROOT_TOKEN = "{{PACKAGE_ROOT}}"
 PROMPT_LINE_BUDGET = 70
 
@@ -129,6 +135,22 @@ def prompt_problems(root: str | Path = PACKAGE_ROOT) -> list[str]:
         _stage, found = _parse_prompt(Path(root), name)
         problems.extend(found)
     return problems
+
+
+def thinking_level(project: Project, name: str) -> tuple[str, str]:
+    """The stage's resolved thinking level and whether it came from `.loom` or the default."""
+
+    configured = project.thinking()
+    if name in configured:
+        return configured[name], ".loom"
+    return THINKING_DEFAULT, "default"
+
+
+def thinking_report(project: Project, name: str) -> str:
+    """One line naming the resolved thinking level and its source."""
+
+    level, source = thinking_level(project, name)
+    return f"thinking: {level} ({source})"
 
 
 def render(name: str, request: str = "") -> str:
