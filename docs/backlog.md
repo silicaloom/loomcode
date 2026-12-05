@@ -1,6 +1,6 @@
 # Backlog
 
-Status: Approved
+Status: Draft
 
 Vertical slices for `loom`, built in order. Each slice is testable end to
 end. Requirements live in [requirements.md](requirements.md); the
@@ -863,7 +863,7 @@ Notes:
 
 ## S16: Context lifecycle and early compaction
 
-Status: In progress
+Status: Done
 
 Motivation: S15 made per-turn context cost visible and showed the failure
 mode it targets. On this repository S08 spent 382 turns at 109k mean context
@@ -946,6 +946,61 @@ Notes:
   spent 109k to 164k mean context per turn, so a lower trigger on a small
   window would compact mid-slice; the 60,000 floor keeps one slice's red and
   green work in one uncompacted stretch for every window at or under 400K.
+- Completed on branch `slice/S16`; the red test commit is `20d85c6` and the
+  reviewed code candidate is `baa8c20`. `loom/usage.py` now owns
+  `resolve_context`, `format_context`, `context_json`, and `context_problems`,
+  plus the `pinned_step` accessor and the `context` constants. `loom/project.py`
+  parses the optional `context:` section, validates both forms with path-naming
+  errors, and keeps the absolute count when both forms of one key appear.
+  `loom context --window <tokens>` prints the resolved policy with its source,
+  `--json` returns the same data, and `--check` is the new `make check` target
+  that fails when a trigger leaves less than 64,000 free at the 128,000 floor.
+- Usage reporting is now closing-turn scoped. `_turn_end` reads the
+  `set-status Done` pin before appending, leaves the record's step unnamed so
+  `append` can consume the pin, and only builds a `report` when that turn is
+  the finished slice's closing record. A later settle records against the
+  next active step and carries no report. `agent-settled-final.json` now pins
+  a finished S01 and proves the report; a runtime test proves the second
+  settle neither reprints nor accrues to the closed slice.
+- The adapter adds `/loom:context`. It resolves against
+  `ctx.model.contextWindow`, reports trigger/keep-recent/source/reserve, and
+  writes `.pi/settings.json` only on `--apply`, merging
+  `compaction.reserveTokens` and `compaction.keepRecentTokens` while
+  preserving every other key. `/loom:build` now asks the human to confirm a
+  replacement session when the session already has a prior step, then sends
+  only the slice prompt plus `loom status` to `ctx.newSession`; a fresh
+  session injects directly and a declined confirmation starts nothing.
+- Self-audit: `loom verify S16` passes. R14/R16 by the parsing, curve, floor,
+  override, and adapter tests plus `test_context_prints_the_resolved_policy_for_a_window`
+  and `test_context_check_fails_when_the_trigger_starves_the_smallest_window`;
+  R12 by the context report, the closing-turn report tests, and the usage
+  fixture; R19 by the `context --check` and structure-target tests; R15 by the
+  offline CLI context tests.
+- Verification surfaced a pre-existing `loom verify` limitation: it passes
+  bare function node ids, so a parametrized test never matches its report and
+  reads as an error. S16's new tests are loops instead, and
+  `test_the_core_returns_the_recorded_decision` was also collapsed from
+  parametrization to a loop because the fixture harness changed. Fixing
+  `_pytest` to normalize parameter suffixes remains a follow-up.
+- Independent read-only review (pass 1, commit `baa8c20`) returned
+  `VERDICT: approved` with no blocking findings; the cached review is
+  `.git/loom/review-S16.md`. Deferred minor findings: no test drives the real
+  `context --json` payload through the adapter (the node test supplies
+  `decision`), `ContextPolicy.reserve` is dead, the explicit-step-never-
+  consumes-pin clause relies on the unchanged `test_an_explicit_step_never_consumes_the_pin`,
+  a closing settle is attributed to a newly `In progress` slice if one exists,
+  `1.0` reads as a one-token count rather than an invalid fraction, the
+  fresh-session fallbacks (missing `newSession`, `cancelled`, failed `status`)
+  are untested or silently drop parts of the kickoff, and `docs/architecture.md`
+  plus the `config` usage line are stale about `Project.context()` and the new
+  `context` command. The review diff also carries S13 because this branch is
+  stacked on the undelivered `slice/S13`.
+- Next (S17): add a `thinking:` section to `.loom` mapping stage names to an
+  ordered level set, validate unknown stages and levels with path-naming
+  errors, report the resolved level from `loom stage`, and have the adapter
+  apply it through the per-stage command path while informing the human when
+  it differs from their startup choice. Reuse the `context` section parser and
+  `loom stage` output rather than adding a second settings reader.
 
 ## S17: Stage-aware thinking configuration in `.loom`
 
