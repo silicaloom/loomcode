@@ -314,7 +314,18 @@ def test_end_to_end_release_from_spec_to_accepted_v0_1_0(tmp_path: Path) -> None
     assert "No slices planned." in core("next", cwd=tmp_path).stdout
 
     commit_all(tmp_path, "release v0.1.0")
-    tagged = git(tmp_path, "tag", "-a", "v0.1.0", "-m", "Release v0.1.0")
+    tagged = git(
+        tmp_path,
+        "-c",
+        "user.name=Loom",
+        "-c",
+        "user.email=loom@example.invalid",
+        "tag",
+        "-a",
+        "v0.1.0",
+        "-m",
+        "Release v0.1.0",
+    )
     assert tagged.returncode == 0, tagged.stderr
     assert git(tmp_path, "cat-file", "-t", "v0.1.0").stdout.strip() == "tag"
 
