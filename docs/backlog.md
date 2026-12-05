@@ -1044,7 +1044,7 @@ Notes:
 
 ## S18: Completion guard survives a full check run
 
-Status: In progress
+Status: Done
 Fixes: #17
 
 Acceptance criteria:
@@ -1063,4 +1063,7 @@ Acceptance criteria:
   hook uses the longer budget, that a timeout on `turn_end` is named and
   blocks the turn, and that an ordinary quick command still fails promptly
   without waiting for the guard budget. (R15)
+
+Notes:
+- Completed on branch slice/S18; red test commit d8337f1 and reviewed candidate d740c6b. The core now runs the completion check with CHECK_TIMEOUT=600s and returns a block decision naming 'make check timed out after 600s' (exit 124 flag) instead of a bare core error, with timeout output appended to the failure tail. The pi adapter gives turn_end/agent_settled a separate HOOK_TIMEOUT_MS=900s hook budget while input/tool_call/session_start and /loom:status keep DEFAULT_TIMEOUT_MS=10s; core.ts reports a killed child as 'core timed out after Ns', and a failed guard hook is reported to the human and returned as {block:true, reason} while other hooks stay inert. Self-audit: make check, make e2e, and loom verify S18 pass at d740c6b; criteria are proved by the simulated-timeout and check-budget tests in tests/unit/test_guard.py plus the fake-runner budget, timeout-naming, block, and inert-hook tests in adapters/pi/index.test.ts and core.test.ts. One independent review at d740c6b returned VERDICT: approved with no blocking findings; cached at .git/loom/review-S18.md. Deferred minor findings: the adapter and core budget constants are only lower-bounded, not related to each other, so an inverted pair could pass; defaultExec's killed/ETIMEDOUT detection is untested because the runCore test injects timedOut directly; exit status 124 from a real check is indistinguishable from a timeout; agent_settled's guard-hook behavior is documented but untested.
 
