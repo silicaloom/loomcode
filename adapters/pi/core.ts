@@ -6,6 +6,7 @@ export interface ExecResult {
   stdout: string;
   stderr: string;
   code: number;
+  timedOut?: boolean;
 }
 
 export interface ExecOptions {
@@ -89,16 +90,31 @@ const defaultExec: CoreExec = (file, args, options) =>
       args,
       { cwd: options.cwd, timeout: options.timeoutMs },
       (error, stdout, stderr) => {
+        const failure = error as
+          | (Error & { code?: unknown; killed?: boolean; signal?: string })
+          | null;
+        const timedOut = Boolean(
+          failure && (failure.killed === true || failure.code === "ETIMEDOUT"),
+        );
         let code = 0;
-        if (error) {
-          code = typeof error.code === "number" ? error.code : 1;
+        if (failure) {
+          code = timedOut ? 124 : typeof failure.code === "number" ? failure.code : 1;
         }
-        settle({ stdout: String(stdout ?? ""), stderr: String(stderr ?? ""), code });
+        settle({
+          stdout: String(stdout ?? ""),
+          stderr: String(stderr ?? ""),
+          code,
+          timedOut,
+        });
       },
     );
     child.stdin?.on("error", () => {});
     child.stdin?.end(options.input ?? "");
   });
+
+function describeTimeout(timeoutMs: number): string {
+  return timeoutMs % 1000 === 0 ? `${timeoutMs / 1000}s` : `${timeoutMs}ms`;
+}
 
 /**
  * Run one core subcommand against `cwd` and return a structured result.
@@ -132,8 +148,12 @@ export async function runCore(args: string[], options: CoreOptions): Promise<Cor
     }
   }
 
-  let ok = result.code === 0;
-  let error: string | undefined = ok ? undefined : stderr || `core exited ${result.code}`;
+  let ok = result.code === 0 && result.timedOut !== true;
+  let error: string | undefined = ok
+    ? undefined
+    : result.timedOut === true
+      ? `core timed out after ${describeTimeout(timeoutMs)}`
+      : stderr || `core exited ${result.code}`;
   if (ok && args[0] === "hook" && !isDecision(decision)) {
     ok = false;
     error = "malformed core output: expected one JSON decision";

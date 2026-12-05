@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import type { CoreExec, CoreOptions, CoreResult, ExecResult } from "./core.ts";
-import { isDecision, runCore } from "./core.ts";
+import { DEFAULT_TIMEOUT_MS, isDecision, runCore } from "./core.ts";
 
 export interface HookContext {
   cwd: string;
@@ -64,6 +64,15 @@ export function reviewerCommand(): string {
 export function exploreCommand(): string {
   return `pi --mode json --no-session --no-extensions --tools ${READ_ONLY_TOOLS}`;
 }
+
+/**
+ * The time a completion-guard hook may spend running the project's full
+ * `make check`, far longer than the quick-command budget.
+ */
+export const HOOK_TIMEOUT_MS = 900_000;
+
+/** The hooks that may run the project's completion check. */
+const GUARD_HOOKS = new Set(["turn_end", "agent_settled"]);
 
 export type ProtocolEvent =
   | {
@@ -285,10 +294,12 @@ export default function loom(pi: PiApi, deps: LoomDeps = { runCore }): void {
     const result = await deps.runCore(["hook"], {
       cwd: ctx.cwd,
       input: JSON.stringify(protocolEvent),
+      timeoutMs: GUARD_HOOKS.has(name) ? HOOK_TIMEOUT_MS : DEFAULT_TIMEOUT_MS,
     });
     if (!result.ok) {
-      ctx.ui.notify(result.error ?? "loom hook failed", "error");
-      return inert;
+      const reason = result.error ?? "loom hook failed";
+      ctx.ui.notify(reason, "error");
+      return GUARD_HOOKS.has(name) ? { block: true, reason } : inert;
     }
     return surfaceDecision(name, result.decision, ctx, event);
   };
@@ -317,7 +328,10 @@ export default function loom(pi: PiApi, deps: LoomDeps = { runCore }): void {
   pi.registerCommand("loom:status", {
     description: "Show the loom stage and gate statuses",
     handler: async (_args: string, ctx: CommandContext) => {
-      const result = await deps.runCore(["status"], { cwd: ctx.cwd });
+      const result = await deps.runCore(["status"], {
+        cwd: ctx.cwd,
+        timeoutMs: DEFAULT_TIMEOUT_MS,
+      });
       if (!result.ok) {
         ctx.ui.notify(result.error ?? "loom status failed", "error");
         return;

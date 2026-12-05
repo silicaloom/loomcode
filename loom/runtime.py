@@ -104,6 +104,8 @@ EXPLORE_MARKER = ".git/loom/explore-child"
 EXPLORE_STREAM = ".git/loom/explore.jsonl"
 CHECK_TAIL_LINES = 30
 STOP_GUARD_LIMIT = 3
+CHECK_TIMEOUT = 600
+CHECK_TIMEOUT_CODE = 124
 STOP_GUARD_PATH = ".git/loom/stop-guard"
 MISSING_CONTEXT_RE = re.compile(r"MISSING_CONTEXT:\s*(\S.*)")
 
@@ -174,7 +176,7 @@ def _working_tree_changed(project: Project) -> bool:
 def _make_check(project: Project) -> tuple[int, str]:
     """Run the configured completion check and return its exit code and output."""
 
-    return _run_target(project, CHECK_COMMAND)
+    return _run_target(project, CHECK_COMMAND, CHECK_TIMEOUT)
 
 
 def _make_e2e(project: Project) -> tuple[int, str]:
@@ -183,7 +185,9 @@ def _make_e2e(project: Project) -> tuple[int, str]:
     return _run_target(project, E2E_COMMAND)
 
 
-def _run_target(project: Project, command: tuple[str, ...]) -> tuple[int, str]:
+def _run_target(
+    project: Project, command: tuple[str, ...], timeout: int | None = None
+) -> tuple[int, str]:
     """Run one repository command and return its exit code and combined output."""
 
     try:
@@ -193,11 +197,29 @@ def _run_target(project: Project, command: tuple[str, ...]) -> tuple[int, str]:
             capture_output=True,
             text=True,
             check=False,
+            timeout=timeout,
         )
+    except subprocess.TimeoutExpired as error:
+        return CHECK_TIMEOUT_CODE, _timed_out_output(error, command, timeout)
     except OSError as error:
         return 1, str(error)
     output = f"{result.stdout}\n{result.stderr}".strip()
     return result.returncode, output
+
+
+def _timed_out_output(
+    error: subprocess.TimeoutExpired, command: tuple[str, ...], timeout: int | None
+) -> str:
+    """What a stopped command printed, followed by the reason it was stopped."""
+
+    def text(value: str | bytes | None) -> str:
+        if isinstance(value, bytes):
+            return value.decode(errors="replace")
+        return value or ""
+
+    printed = f"{text(error.stdout)}\n{text(error.stderr)}".strip()
+    reason = f"{' '.join(command)} timed out after {timeout}s"
+    return f"{printed}\n{reason}" if printed else reason
 
 
 def _check_tail(output: str, exit_code: int) -> str:
@@ -251,16 +273,15 @@ def _completion_guard(project: Project) -> Decision | None:
     failures = _guard_failures(project) + 1
     _set_guard_failures(project, failures)
     tail = _check_tail(output, exit_code)
-    if failures >= STOP_GUARD_LIMIT:
-        handoff = (
-            f"[Loom] make check failed {failures} times in a row during {active}; "
-            f"ask the human to take over.\n\n{tail}"
-        )
-        return Decision("inject", text=handoff, report=handoff)
-    reason = (
-        f"[Loom] make check failed during {active}; fix the failing checks before "
-        f"ending the turn.\n\n{tail}"
+    heading = (
+        f"[Loom] make check timed out after {CHECK_TIMEOUT}s during {active}"
+        if exit_code == CHECK_TIMEOUT_CODE
+        else f"[Loom] make check failed during {active}"
     )
+    if failures >= STOP_GUARD_LIMIT:
+        handoff = f"{heading} {failures} times in a row; ask the human to take over.\n\n{tail}"
+        return Decision("inject", text=handoff, report=handoff)
+    reason = f"{heading}; fix the failing checks before ending the turn.\n\n{tail}"
     return Decision("block", reason=reason)
 
 
