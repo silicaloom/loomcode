@@ -1,6 +1,6 @@
 # Backlog
 
-Status: Draft
+Status: Approved
 
 Vertical slices for `loom`, built in order. Each slice is testable end to
 end. Requirements live in [requirements.md](requirements.md); the
@@ -1004,7 +1004,7 @@ Notes:
 
 ## S17: Stage-aware thinking configuration in `.loom`
 
-Status: Todo
+Status: In progress
 
 Motivation: reasoning depth is the one workflow lever that trades cost
 against design judgment, yet nothing in `loom` names it. `.pi/settings.json`
