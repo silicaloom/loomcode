@@ -38,13 +38,19 @@ from loom.trace import problems as trace_problems
 from loom.trace import report as trace_report
 from loom.usage import (
     FIELD_ALIASES,
+    MIN_WINDOW,
     UsageError,
     active_step,
     append,
+    context_json,
+    context_problems,
     context_summary,
+    format_context,
     format_table,
     pin_step,
+    pinned_step,
     report_once,
+    resolve_context,
     steps,
     total,
 )
@@ -55,6 +61,7 @@ usage: loom.py <command> [arguments]
 
 commands:
   config           print every .loom setting and its default
+  context          print the resolved context policy for --window, or check it
   gate <document>  exit 0 only when a gated document is Approved
   status           print the current stage, gate statuses, and next slice
   stage <name>     print one stage prompt after checking its prerequisite gates
@@ -281,6 +288,46 @@ def _config(project: Project) -> int:
     values = project.settings()
     for name, default in DEFAULTS.items():
         print(f"{name}={values[name]} (default: {default})")
+    return 0
+
+
+def _context(project: Project, args: list[str]) -> int:
+    window: int | None = None
+    check = False
+    as_json = False
+    index = 0
+    while index < len(args):
+        argument = args[index]
+        if argument == "--window":
+            if index + 1 >= len(args):
+                return _usage_error("context --window requires a token count")
+            try:
+                window = int(args[index + 1])
+            except ValueError:
+                return _usage_error(f"context window must be a token count: '{args[index + 1]}'")
+            index += 2
+        elif argument == "--check":
+            check = True
+            index += 1
+        elif argument == "--json":
+            as_json = True
+            index += 1
+        else:
+            return _usage_error(f"unknown option '{argument}'")
+
+    if check:
+        problems = context_problems(project)
+        if problems:
+            return _fail(problems[0])
+        print(format_context(resolve_context(project, window or MIN_WINDOW)))
+        return 0
+    if window is None:
+        return _usage_error("context requires --window <tokens> or --check")
+    policy = resolve_context(project, window)
+    if as_json:
+        print(json.dumps(context_json(policy), sort_keys=True))
+    else:
+        print(format_context(policy))
     return 0
 
 
@@ -924,8 +971,11 @@ def _hook(text: str, fallback_cwd: str) -> Decision:
 
 
 def _turn_end(event: Event, project: Project, decision: Decision) -> Decision:
+    closing = pinned_step(project)
     step = active_step(project)
-    record: dict[str, object] = {"step": step, "role": "builder"}
+    # Leave `step` unnamed so `append` resolves it and consumes the finished
+    # slice's one closing-turn claim.
+    record: dict[str, object] = {"role": "builder"}
     if event.usage is not None:
         record["usage"] = event.usage
     if event.final:
@@ -945,13 +995,17 @@ def _turn_end(event: Event, project: Project, decision: Decision) -> Decision:
             )
         return Decision("inject", text=stage_block)
 
-    report = format_table(row for row in steps(project) if row["step"] == step)
-    if not report_once(project, step):
-        report = ""
+    report: str | None = None
+    if closing is not None and step == closing:
+        report = format_table(row for row in steps(project) if row["step"] == step)
+        if not report_once(project, step):
+            report = None
     if guard is not None and guard.decision == "block":
         return Decision("block", reason=guard.reason, report=report)
     if guard is not None:
-        combined = f"{report}\n\n{guard.report}" if guard.report else report
+        combined = (
+            f"{report}\n\n{guard.report}" if report and guard.report else report or guard.report
+        )
         return Decision("inject", text=guard.text, report=combined)
     if decision.decision == "block":
         return Decision("block", reason=decision.reason, report=report)
@@ -982,6 +1036,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if command == "config":
             return _config(project)
+        if command == "context":
+            return _context(project, rest)
         if command == "gate":
             if not rest:
                 return _usage_error("gate requires a document path")

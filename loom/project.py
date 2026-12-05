@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -24,6 +25,9 @@ DEFAULTS = {
     "stop-after-slice": "yes",
 }
 BOOLEAN_SETTINGS = ("ci", "stop-after-slice")
+CONTEXT_SETTING = "context"
+CONTEXT_KEYS = ("compaction-trigger", "keep-recent")
+SECTION_KEYS = (CONTEXT_SETTING,)
 
 _STATUS_RE = re.compile(r"^Status:\s*(.*)$")
 
@@ -41,10 +45,31 @@ class DocumentError(LoomError):
         super().__init__(f"{path}: {problem}")
 
 
-def _parse_settings(text: str) -> tuple[list[tuple[str, str]], list[str]]:
+def _context_form(value: str) -> str | None:
+    """Whether a context value is a `(0, 1)` window fraction or a token count."""
+
+    try:
+        number = float(value)
+    except ValueError:
+        return None
+    if not math.isfinite(number):
+        return None
+    if 0 < number < 1:
+        return "fraction"
+    if number >= 1 and number.is_integer():
+        return "count"
+    return None
+
+
+def _parse_settings(
+    text: str,
+) -> tuple[list[tuple[str, str]], dict[str, str], list[str]]:
     entries: list[tuple[str, str]] = []
+    context: dict[str, str] = {}
+    forms: dict[str, str] = {}
     problems: list[str] = []
     seen: set[str] = set()
+    section: str | None = None
     for number, raw in enumerate(text.splitlines(), 1):
         line = raw.strip()
         if not line or line.startswith("#"):
@@ -55,12 +80,43 @@ def _parse_settings(text: str) -> tuple[list[tuple[str, str]], list[str]]:
         key, _, value = line.partition(":")
         key = key.strip()
         value = value.strip()
+        if raw[:1].isspace():
+            if section != CONTEXT_SETTING:
+                problems.append(f".loom: line {number}: unexpected indented setting '{key}'")
+                continue
+            full = f"{CONTEXT_SETTING}.{key}"
+            if not key:
+                problems.append(f".loom: line {number}: empty key")
+            elif key not in CONTEXT_KEYS:
+                problems.append(f".loom: line {number}: unknown setting '{full}'")
+            elif not value:
+                problems.append(f".loom: line {number}: empty value for '{full}'")
+            else:
+                form = _context_form(value)
+                if form is None:
+                    problems.append(
+                        f".loom: line {number}: invalid value for '{full}': "
+                        "expected a fraction between 0 and 1 or a positive token count"
+                    )
+                elif key in context and forms[key] == form:
+                    problems.append(f".loom: line {number}: duplicate setting '{full}'")
+                elif form == "count" or key not in context:
+                    context[key] = value
+                    forms[key] = form
+            continue
+        section = None
         if not key:
             problems.append(f".loom: line {number}: empty key")
-        elif key not in DEFAULTS:
+        elif key not in DEFAULTS and key not in SECTION_KEYS:
             problems.append(f".loom: line {number}: unknown setting '{key}'")
         elif key in seen:
             problems.append(f".loom: line {number}: duplicate setting '{key}'")
+        elif key in SECTION_KEYS:
+            if value:
+                problems.append(f".loom: line {number}: '{key}' must start a section")
+            else:
+                section = key
+                seen.add(key)
         elif not value:
             problems.append(f".loom: line {number}: empty value for '{key}'")
         elif key in BOOLEAN_SETTINGS and value not in ("yes", "no"):
@@ -71,7 +127,7 @@ def _parse_settings(text: str) -> tuple[list[tuple[str, str]], list[str]]:
             entries.append((key, value))
         if key in DEFAULTS:
             seen.add(key)
-    return entries, problems
+    return entries, context, problems
 
 
 def _preamble_status_values(text: str) -> list[str]:
@@ -158,12 +214,23 @@ class Project:
         marker = self.root / MARKER
         if not marker.is_file():
             raise LoomError(".loom: missing")
-        entries, problems = _parse_settings(marker.read_text(encoding="utf-8"))
+        entries, _context, problems = _parse_settings(marker.read_text(encoding="utf-8"))
         if problems:
             raise LoomError(problems[0])
         values = dict(DEFAULTS)
         values.update(dict(entries))
         return values
+
+    def context(self) -> dict[str, str]:
+        """The raw `context:` settings, validated; empty when the section is absent."""
+
+        marker = self.root / MARKER
+        if not marker.is_file():
+            raise LoomError(".loom: missing")
+        _entries, context, problems = _parse_settings(marker.read_text(encoding="utf-8"))
+        if problems:
+            raise LoomError(problems[0])
+        return context
 
     def gated(self) -> list[str]:
         return list(GATED_DOCUMENTS)
@@ -255,7 +322,7 @@ class Project:
         if not marker.is_file():
             problems.append(".loom: missing")
         else:
-            problems.extend(_parse_settings(marker.read_text(encoding="utf-8"))[1])
+            problems.extend(_parse_settings(marker.read_text(encoding="utf-8"))[2])
         for path in GATED_DOCUMENTS:
             document = self.root / path
             if not document.is_file():

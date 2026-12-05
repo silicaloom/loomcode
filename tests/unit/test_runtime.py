@@ -520,7 +520,10 @@ def test_hook_final_turn_end_reports_the_step_table_to_the_human(
     tmp_path: Path, monkeypatch, capsys
 ) -> None:
     make_project(tmp_path)
-    write_backlog(tmp_path, "## S02: Two\n\nStatus: In progress\n")
+    write_backlog(
+        tmp_path,
+        "## S02: Two\n\nStatus: In progress\n\nNotes:\n- Closing turn.\n",
+    )
     monkeypatch.chdir(tmp_path)
 
     assert (
@@ -541,6 +544,9 @@ def test_hook_final_turn_end_reports_the_step_table_to_the_human(
     body = json.loads(capsys.readouterr().out)
     assert body["decision"] == "inject"
     assert "[Loom] stage: build" in body["text"]
+
+    assert main(["set-status", "S02", "Done"]) == 0
+    capsys.readouterr()
 
     assert (
         run_hook(
@@ -569,6 +575,40 @@ def test_hook_final_turn_end_reports_the_step_table_to_the_human(
     ]
 
 
+def test_hook_reports_usage_once_at_the_closing_turn_of_a_finished_slice(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Test usage is reported once, at the finished slice's closing turn (R12, R14)."""
+    make_project(tmp_path)
+    write_backlog(
+        tmp_path,
+        "## S01: One\n\nStatus: Done\n\nNotes:\n- Done.\n\n"
+        "## S02: Two\n\nStatus: In progress\n\nNotes:\n- Closing turn.\n",
+    )
+    monkeypatch.chdir(tmp_path)
+    usage = {
+        "protocol": 1,
+        "kind": "turn_end",
+        "cwd": str(tmp_path),
+        "final": False,
+        "usage": FULL_USAGE,
+    }
+    assert run_hook(monkeypatch, json.dumps(usage)) == 0
+    capsys.readouterr()
+    assert main(["set-status", "S02", "Done"]) == 0
+    capsys.readouterr()
+
+    closing = {"protocol": 1, "kind": "turn_end", "cwd": str(tmp_path), "final": True}
+    assert run_hook(monkeypatch, json.dumps(closing)) == 0
+    body = json.loads(capsys.readouterr().out)
+    assert "S02" in body["report"]
+
+    assert run_hook(monkeypatch, json.dumps(closing)) == 0
+    later = json.loads(capsys.readouterr().out)
+    assert later == {"decision": "allow"}
+    assert usage_ledger(tmp_path)[-1] == {"step": "build", "role": "builder", "final": True}
+
+
 def test_hook_records_an_unreported_turn_without_inventing_zero(
     tmp_path: Path, monkeypatch, capsys
 ) -> None:
@@ -588,12 +628,18 @@ def test_hook_reports_a_missing_ledger_as_having_no_usage(
     tmp_path: Path, monkeypatch, capsys
 ) -> None:
     make_project(tmp_path)
+    write_backlog(
+        tmp_path,
+        "## S01: One\n\nStatus: In progress\n\nNotes:\n- Closing turn.\n",
+    )
     monkeypatch.chdir(tmp_path)
+    assert main(["set-status", "S01", "Done"]) == 0
+    capsys.readouterr()
     event = {"protocol": 1, "kind": "turn_end", "cwd": str(tmp_path), "final": True}
     assert run_hook(monkeypatch, json.dumps(event)) == 0
     body = json.loads(capsys.readouterr().out)
     assert body == {"decision": "allow", "report": "No usage recorded."}
-    assert usage_ledger(tmp_path) == [{"step": "build", "role": "builder", "final": True}]
+    assert usage_ledger(tmp_path) == [{"step": "S01", "role": "builder", "final": True}]
 
 
 def test_usage_prints_project_wide_totals_per_step_and_role(

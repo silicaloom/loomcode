@@ -73,6 +73,49 @@ object reported, and the result is recorded with role `explorer` or `reviewer`
 against the slice step. The child's raw tool output is kept under `.git/loom/`
 for audit but never enters the recorded usage or the main context.
 
+## Context policy
+
+`.loom` carries an optional context section that states the compaction
+policy as a fraction of whichever model window the human selected, so a 128K
+user and a 1M user share one checkout (R14, R16):
+
+```yaml
+context:
+  compaction-trigger: 0.15
+  keep-recent: 20000
+```
+
+Each key accepts either a whole-window fraction between 0 and 1 or a
+positive absolute token count. An unknown key, a fraction outside `(0, 1)`,
+a non-positive count, a duplicate of the same form, or an empty value fails
+with a `.loom` line-naming error. When both forms of one key are present, the
+absolute count wins.
+
+Absent keys use the documented default fraction (`0.15`) for the trigger and
+`20,000` recent tokens. The default trigger resolution is
+`clamp(0.15 * window, 60,000, 150,000)`; `keep-recent` is `30,000` once the
+unclamped fraction reaches the trigger cap and `20,000` below it:
+
+| Model window | Trigger | keep-recent |
+|---|---|---|
+| 128,000 | 60,000 | 20,000 |
+| 200,000 | 60,000 | 20,000 |
+| 400,000 | 60,000 | 20,000 |
+| 1,000,000 | 150,000 | 30,000 |
+
+A value the human sets explicitly is reported as `.loom` and is never
+replaced by the floor, cap, or default; an absolute token count also works on
+a large window. Only a default value is clamped, and the report line names
+the clamp. `python3 scripts/loom.py context --window <tokens>` prints the
+resolved trigger, keep-recent, their source, and the free context above the
+trigger. `context --json` returns the same policy as data for an adapter.
+
+`make check` runs `context --check`, which resolves at the smallest supported
+window (`128,000`) and fails when the trigger leaves less than `64,000` free
+context, naming the offending `.loom` key. The built-in default leaves
+`68,000`, so a human cannot configure a policy that starves the next turn
+without the check saying so.
+
 ## Commands
 
 - `python3 scripts/loom.py usage` prints `format_table(steps(project))`.
@@ -91,14 +134,14 @@ loudly without writing a record.
 
 ## Reporting to the human
 
-Usage reporting is scoped to a slice's closing turn, not to every settle. On
-`turn_end` with `final: true` the core returns an `allow` decision whose
-`report` holds the active step's table, and it claims that one report per step
-in `.git/loom/usage-reported`. A later `final: true` in the same session
-reuses the claim and returns an empty `report`, so a question the human asks
-after the slice closed never reprints the table. Adapters display `report` to
-the human (screen notification) and never inject it into the agent's
-conversation.
+Usage reporting is scoped to a slice's closing turn, not to every settle. A
+`turn_end` report is produced only when that turn consumes the
+`.git/loom/active-step` pin left by `set-status <slice> Done`. The finished
+slice therefore owns exactly one turn -- its closing record -- and the table
+prints once, at that settle. Later settles carry no `report`, so a question
+the human asks after the slice closed neither reprints the table nor accrues
+to the slice that already closed. Adapters display `report` to the human
+(screen notification) and never inject it into the agent's conversation.
 
 Attribution follows the same boundary. `set-status <slice> Done` pins the
 finished slice in `.git/loom/active-step`, and the next usage record is the

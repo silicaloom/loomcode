@@ -3,12 +3,12 @@ RUFF ?= $(shell if [ -x .venv/bin/ruff ]; then echo .venv/bin/ruff; else echo ru
 NODE ?= node
 COVERAGE_FLOOR ?= 85
 
-.PHONY: check e2e format lint unit adapter docs trace budget
+.PHONY: check e2e format lint unit adapter docs trace context budget
 
 .DEFAULT_GOAL := check
 
 # Everything CI runs, all offline with zero model calls (R6, R15).
-check: format lint unit adapter docs trace budget
+check: format lint unit adapter docs trace context budget
 
 format:
 	$(RUFF) format --check loom tests scripts templates/check-docs.py
@@ -31,6 +31,9 @@ docs:
 
 trace:
 	$(PYTHON) scripts/loom.py trace
+
+context:
+	$(PYTHON) scripts/loom.py context --check
 
 # A per-slice context regression line (R12, R14); it never gates on cost.
 budget:
