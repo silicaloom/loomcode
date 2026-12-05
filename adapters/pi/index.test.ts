@@ -6,8 +6,8 @@ import { test } from "node:test";
 
 import type { CommandContext, InputHandler, PiApi } from "./index.ts";
 import type { CoreResult } from "./core.ts";
-import { packageRoot } from "./core.ts";
-import loom, { stageThinking } from "./index.ts";
+import { DEFAULT_TIMEOUT_MS, packageRoot } from "./core.ts";
+import loom, { HOOK_TIMEOUT_MS, stageThinking } from "./index.ts";
 
 interface Registered {
   description: string;
@@ -412,6 +412,141 @@ test("a turn_end inject surfaces the stage block as a hidden custom message", as
       },
     ],
   });
+});
+
+test("the completion hook runs with the long guard budget, not the quick command budget", async () => {
+  const { pi, handlers } = fakeApi();
+  const budgets: (number | undefined)[] = [];
+  loom(pi, {
+    runCore: async (_args, options): Promise<CoreResult> => {
+      budgets.push(options.timeoutMs);
+      return {
+        ok: true,
+        code: 0,
+        stdout: '{"decision":"inject","text":"[Loom] stage: build"}',
+        stderr: "",
+        decision: { decision: "inject", text: "[Loom] stage: build" },
+      };
+    },
+  });
+
+  await handlers.get("turn_end")!(
+    { entries: [] },
+    { cwd: "/tmp/project", ui: { notify: () => {} } },
+  );
+
+  assert.deepEqual(budgets, [HOOK_TIMEOUT_MS]);
+  assert.ok(HOOK_TIMEOUT_MS >= 600_000);
+  assert.ok(DEFAULT_TIMEOUT_MS < HOOK_TIMEOUT_MS);
+});
+
+test("a quick command keeps the short budget and fails promptly", async () => {
+  const { pi, commands } = fakeApi();
+  const notifications: { text: string; level?: string }[] = [];
+  const budgets: (number | undefined)[] = [];
+  loom(pi, {
+    runCore: async (_args, options): Promise<CoreResult> => {
+      budgets.push(options.timeoutMs);
+      return {
+        ok: false,
+        code: 1,
+        stdout: "",
+        stderr: "not a loom project",
+        error: "not a loom project",
+      };
+    },
+  });
+
+  await commands.get("loom:status")!.handler("", {
+    cwd: "/tmp/project",
+    isIdle: () => true,
+    ui: { notify: (text, level) => notifications.push({ text, level }) },
+  });
+
+  assert.deepEqual(budgets, [DEFAULT_TIMEOUT_MS]);
+  assert.ok(DEFAULT_TIMEOUT_MS < HOOK_TIMEOUT_MS);
+  assert.deepEqual(notifications, [{ text: "not a loom project", level: "error" }]);
+});
+
+test("a timed-out completion guard is named to the human and blocks the turn", async () => {
+  const { pi, handlers } = fakeApi();
+  const notifications: { text: string; level?: string }[] = [];
+  loom(pi, {
+    runCore: async (): Promise<CoreResult> => ({
+      ok: false,
+      code: 124,
+      stdout: "",
+      stderr: "",
+      error: `core timed out after ${HOOK_TIMEOUT_MS / 1000}s`,
+    }),
+  });
+
+  const result = await handlers.get("turn_end")!(
+    { entries: [] },
+    { cwd: "/tmp/project", ui: { notify: (text, level) => notifications.push({ text, level }) } },
+  );
+
+  assert.deepEqual(notifications, [
+    { text: `core timed out after ${HOOK_TIMEOUT_MS / 1000}s`, level: "error" },
+  ]);
+  assert.deepEqual(result, {
+    block: true,
+    reason: `core timed out after ${HOOK_TIMEOUT_MS / 1000}s`,
+  });
+});
+
+test("a failing completion check blocks with its tail instead of a bare core error", async () => {
+  const { pi, handlers } = fakeApi();
+  const notifications: { text: string; level?: string }[] = [];
+  const reason = "[Loom] make check failed during S18\n\nmake: *** [check] Error 2";
+  loom(pi, {
+    runCore: async (): Promise<CoreResult> => ({
+      ok: true,
+      code: 0,
+      stdout: JSON.stringify({ decision: "block", reason }),
+      stderr: "",
+      decision: { decision: "block", reason },
+    }),
+  });
+
+  const result = await handlers.get("turn_end")!(
+    { entries: [] },
+    { cwd: "/tmp/project", ui: { notify: (text, level) => notifications.push({ text, level }) } },
+  );
+
+  assert.deepEqual(result, { block: true, reason });
+  assert.deepEqual(notifications, []);
+});
+
+test("a failed hook outside the completion guard stays inert", async () => {
+  const { pi, handlers } = fakeApi();
+  const notifications: { text: string; level?: string }[] = [];
+  loom(pi, {
+    runCore: async (): Promise<CoreResult> => ({
+      ok: false,
+      code: 124,
+      stdout: "",
+      stderr: "",
+      error: "core timed out after 10s",
+    }),
+  });
+  const ctx = {
+    cwd: "/tmp/project",
+    ui: { notify: (text: string, level?: string) => notifications.push({ text, level }) },
+  };
+
+  assert.deepEqual(
+    await handlers.get("input")!({ text: "approve", source: "interactive" }, ctx),
+    { action: "continue" },
+  );
+  assert.equal(
+    await handlers.get("tool_call")!({ toolName: "write", input: {} }, ctx),
+    undefined,
+  );
+  assert.deepEqual(notifications, [
+    { text: "core timed out after 10s", level: "error" },
+    { text: "core timed out after 10s", level: "error" },
+  ]);
 });
 
 test("/loom:spec injects the real stage prompt with package root and free text", async () => {

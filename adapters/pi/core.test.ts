@@ -73,6 +73,14 @@ test("runCore reports an exec failure without throwing", async () => {
   assert.equal(result.error, "core invocation failed: python3 not found");
 });
 
+test("runCore names an exec timeout instead of a bare exit code", async () => {
+  const exec: CoreExec = async () => ({ stdout: "", stderr: "", code: 124, timedOut: true });
+  const result = await runCore(["hook"], { cwd: "/tmp", timeoutMs: 900_000, exec });
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 124);
+  assert.equal(result.error, "core timed out after 900s");
+});
+
 test("runCore rejects malformed hook output", async () => {
   const result = await runCore(["hook"], {
     cwd: "/tmp",
