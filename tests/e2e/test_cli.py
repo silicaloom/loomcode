@@ -56,6 +56,39 @@ def test_config_names_bad_setting_lines(tmp_path: Path) -> None:
         assert result.stderr.strip() == expected
 
 
+def test_context_prints_the_resolved_policy_for_a_window(tmp_path: Path) -> None:
+    """Test the context report resolves a window and names each source (R12, R14)."""
+    make_project(
+        tmp_path,
+        settings=SETTINGS + "context:\n  compaction-trigger: 0.1\n",
+    )
+    result = core("context", "--window", "200000", cwd=tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert "window: 200000 tokens" in result.stdout
+    assert "compaction-trigger: 20000 tokens (.loom:" in result.stdout
+    assert "keep-recent: 20000 tokens (default:" in result.stdout
+    assert "free context above trigger: 180000 tokens" in result.stdout
+
+
+def test_context_check_fails_when_the_trigger_starves_the_smallest_window(
+    tmp_path: Path,
+) -> None:
+    """Test make check's context gate names the offending .loom key (R14, R19)."""
+    make_project(tmp_path, settings=SETTINGS + "context:\n  compaction-trigger: 0.9\n")
+    result = core("context", "--check", cwd=tmp_path)
+    assert result.returncode == 1
+    assert ".loom: context.compaction-trigger:" in result.stderr
+    assert "64000" in result.stderr
+
+
+def test_context_check_passes_the_documented_default(tmp_path: Path) -> None:
+    """Test the default context policy passes the free-context floor (R14, R19)."""
+    make_project(tmp_path)
+    result = core("context", "--check", cwd=tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert "free context above trigger: 68000 tokens" in result.stdout
+
+
 def test_gate_names_malformed_status_documents(tmp_path: Path) -> None:
     make_project(tmp_path)
     cases = (
@@ -554,6 +587,10 @@ def test_hook_records_turn_end_usage_and_reports_the_final_step(
 ) -> None:
     """Test hook records turn end usage and reports the final step (R12)."""
     make_project(tmp_path)
+    write_backlog(
+        tmp_path,
+        "## S01: One\n\nStatus: In progress\n\nNotes:\n- Closing turn.\n",
+    )
     first = {
         "protocol": 1,
         "kind": "turn_end",
@@ -576,7 +613,7 @@ def test_hook_records_turn_end_usage_and_reports_the_final_step(
     ledger = tmp_path / ".git" / "loom" / "usage.jsonl"
     assert ledger.is_file()
     assert json.loads(ledger.read_text(encoding="utf-8").splitlines()[0]) == {
-        "step": "build",
+        "step": "S01",
         "role": "builder",
         "input": 12480,
         "output": 3902,
@@ -586,16 +623,18 @@ def test_hook_records_turn_end_usage_and_reports_the_final_step(
         "cost": 0.0214,
     }
 
+    closed = core("set-status", "S01", "Done", cwd=tmp_path)
+    assert closed.returncode == 0, closed.stderr
     final = {"protocol": 1, "kind": "turn_end", "cwd": str(tmp_path), "final": True}
     result = core("hook", cwd=tmp_path, stdin=json.dumps(final))
     assert result.returncode == 0, result.stderr
     body = json.loads(result.stdout)
     assert body["decision"] == "allow"
-    assert "build builder 12480   3902" in body["report"]
+    assert "S01 builder 12480   3902" in body["report"]
     assert "n/a" not in body["report"]
     assert [json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines()] == [
         {
-            "step": "build",
+            "step": "S01",
             "role": "builder",
             "input": 12480,
             "output": 3902,
@@ -604,7 +643,7 @@ def test_hook_records_turn_end_usage_and_reports_the_final_step(
             "reasoning": 1204,
             "cost": 0.0214,
         },
-        {"step": "build", "role": "builder", "final": True},
+        {"step": "S01", "role": "builder", "final": True},
     ]
 
 

@@ -72,7 +72,7 @@ ALLOWED_INTERNAL_IMPORTS: dict[str, set[str]] = {
 
 LINT_RULE_BASELINE = {"E", "F", "I", "UP", "B", "SIM"}
 COVERAGE_FLOOR_BASELINE = 85
-REQUIRED_CHECK_TARGETS = {"format", "lint", "unit", "adapter", "docs", "trace", "budget"}
+REQUIRED_CHECK_TARGETS = {"format", "lint", "unit", "adapter", "docs", "trace", "context", "budget"}
 
 
 def _module_name(path: Path) -> str:
@@ -389,6 +389,7 @@ def test_make_check_runs_every_required_surface() -> None:
         ],
         "docs": ["scripts/check-docs.py"],
         "trace": ["scripts/loom.py", "trace"],
+        "context": ["scripts/loom.py", "context", "--check"],
         "budget": ["scripts/loom.py", "budget"],
         "e2e": ["tests/e2e"],
     }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
@@ -79,7 +79,7 @@ test("the pi package registers /loom:status, the five stage commands, /loom:expl
     .filter(
       (name) =>
         name.startsWith("loom:") &&
-        !["loom:status", "loom:explore", "loom:review"].includes(name),
+        !["loom:status", "loom:explore", "loom:review", "loom:context"].includes(name),
     )
     .map((name) => name.slice("loom:".length));
 
@@ -95,6 +95,7 @@ test("the pi package registers /loom:status, the five stage commands, /loom:expl
     "loom:release",
     "loom:explore",
     "loom:review",
+    "loom:context",
   ]);
   assert.match(commands.get("loom:status")!.description, /stage and gate/);
   for (const stage of ["spec", "design", "build", "fix", "release"]) {
@@ -504,4 +505,197 @@ test("/loom:explore refuses while the agent is busy", async () => {
   });
 
   assert.match(notifications[0].text, /wait for it to settle/);
+});
+
+test("a build in a fresh session injects the prompt without asking to replace the session", async () => {
+  const { pi, commands, sent } = fakeApi();
+  const notifications: { text: string; level?: string }[] = [];
+  let confirmations = 0;
+  loom(pi, {
+    runCore: async () => ({ ok: true, code: 0, stdout: "build prompt", stderr: "" }),
+  });
+
+  await commands.get("loom:build")!.handler("focus", {
+    cwd: "/tmp/project",
+    isIdle: () => true,
+    ui: {
+      notify: (text, level) => notifications.push({ text, level }),
+      confirm: async () => {
+        confirmations += 1;
+        return true;
+      },
+    },
+  });
+
+  assert.equal(confirmations, 0);
+  assert.deepEqual(sent, ["build prompt"]);
+  assert.equal(notifications.length, 0);
+});
+
+test("a build after a prior step confirms and starts a replacement session", async () => {
+  const { pi, commands, handlers, sent } = fakeApi();
+  const notifications: { text: string; level?: string }[] = [];
+  const calls: string[][] = [];
+  let confirmations = 0;
+  let sessions = 0;
+  let kickoff = "";
+  loom(pi, {
+    runCore: async (args) => {
+      calls.push(args);
+      if (args[0] === "hook") {
+        return { ok: true, code: 0, stdout: '{"decision":"allow"}', decision: { decision: "allow" } };
+      }
+      if (args[0] === "status") {
+        return { ok: true, code: 0, stdout: "gate docs/requirements.md: Approved", stderr: "" };
+      }
+      return { ok: true, code: 0, stdout: "build prompt", stderr: "" };
+    },
+  });
+  await handlers.get("turn_end")!(
+    {},
+    { cwd: "/tmp/project", ui: { notify: () => {} } },
+  );
+
+  await commands.get("loom:build")!.handler("focus", {
+    cwd: "/tmp/project",
+    isIdle: () => true,
+    ui: {
+      notify: (text, level) => notifications.push({ text, level }),
+      confirm: async () => {
+        confirmations += 1;
+        return true;
+      },
+    },
+    newSession: async ({ withSession }) => {
+      sessions += 1;
+      await withSession({
+        cwd: "/tmp/project",
+        isIdle: () => true,
+        ui: { notify: () => {} },
+        sendUserMessage: async (value: string) => {
+          kickoff = value;
+        },
+      });
+      return {};
+    },
+  });
+
+  assert.equal(confirmations, 1);
+  assert.equal(sessions, 1);
+  assert.equal(sent.length, 0);
+  assert.match(kickoff, /build prompt/);
+  assert.match(kickoff, /gate docs\/requirements.md: Approved/);
+  assert.deepEqual(calls, [["hook"], ["stage", "build", "focus"], ["status"]]);
+});
+
+test("a build never starts a replacement session without human confirmation", async () => {
+  const { pi, commands, handlers, sent } = fakeApi();
+  const notifications: { text: string; level?: string }[] = [];
+  let sessions = 0;
+  loom(pi, {
+    runCore: async (args) =>
+      args[0] === "hook"
+        ? { ok: true, code: 0, stdout: '{"decision":"allow"}', decision: { decision: "allow" } }
+        : { ok: true, code: 0, stdout: "build prompt", stderr: "" },
+  });
+  await handlers.get("turn_end")!(
+    {},
+    { cwd: "/tmp/project", ui: { notify: () => {} } },
+  );
+
+  await commands.get("loom:build")!.handler("", {
+    cwd: "/tmp/project",
+    isIdle: () => true,
+    ui: {
+      notify: (text, level) => notifications.push({ text, level }),
+      confirm: async () => false,
+    },
+    newSession: async () => {
+      sessions += 1;
+      return {};
+    },
+  });
+
+  assert.equal(sessions, 0);
+  assert.equal(sent.length, 0);
+  assert.match(notifications.at(-1)!.text, /cancelled/);
+});
+
+test("/loom:context resolves against the selected model window and only writes on request", async () => {
+  const { pi, commands } = fakeApi();
+  const root = mkdtempSync(join(tmpdir(), "loom-context-"));
+  const settingsPath = join(root, ".pi", "settings.json");
+  const notifications: { text: string; level?: string }[] = [];
+  const calls: string[][] = [];
+  const policy = {
+    window: 200000,
+    trigger: 20000,
+    keep_recent: 20000,
+    trigger_source: ".loom",
+    keep_source: "default",
+    free: 180000,
+  };
+  try {
+    mkdirSync(dirname(settingsPath), { recursive: true });
+    writeFileSync(
+      settingsPath,
+      JSON.stringify({ defaultTools: ["+grep"], compaction: { keepRecentTokens: 20000 } }),
+    );
+    loom(pi, {
+      runCore: async (args) => {
+        calls.push(args);
+        return {
+          ok: true,
+          code: 0,
+          stdout: JSON.stringify(policy),
+          stderr: "",
+          decision: policy,
+        };
+      },
+    });
+
+    const ctx = {
+      cwd: root,
+      isIdle: () => true,
+      model: { contextWindow: 200000 },
+      ui: {
+        notify: (text: string, level?: string) => notifications.push({ text, level }),
+      },
+    };
+
+    await commands.get("loom:context")!.handler("", ctx);
+    assert.deepEqual(calls, [["context", "--window", "200000", "--json"]]);
+    assert.match(notifications[0].text, /window 200000/);
+    assert.match(notifications[0].text, /trigger 20000/);
+    assert.equal(
+      JSON.parse(readFileSync(settingsPath, "utf8")).compaction.reserveTokens,
+      undefined,
+    );
+
+    await commands.get("loom:context")!.handler("--apply", ctx);
+    const settings = JSON.parse(readFileSync(settingsPath, "utf8"));
+    assert.deepEqual(settings.defaultTools, ["+grep"]);
+    assert.equal(settings.compaction.reserveTokens, 180000);
+    assert.equal(settings.compaction.keepRecentTokens, 20000);
+    assert.match(notifications.at(-1)!.text, /applied/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("/loom:context never writes harness settings on session start", async () => {
+  const { pi, handlers } = fakeApi();
+  const root = mkdtempSync(join(tmpdir(), "loom-context-"));
+  try {
+    loom(pi, {
+      runCore: async () => ({ ok: true, code: 0, stdout: '{"decision":"allow"}', decision: { decision: "allow" } }),
+    });
+    await handlers.get("session_start")!(
+      {},
+      { cwd: root, ui: { notify: () => {} } },
+    );
+    assert.equal(existsSync(join(root, ".pi", "settings.json")), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
