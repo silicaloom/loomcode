@@ -1042,3 +1042,28 @@ Acceptance criteria:
 Notes:
 - Completed on branch slice/S17; red test commit 02d0925 and reviewed candidate 064bddf. .loom now parses an optional thinking: section mapping spec/design/build/fix/release to off, minimal, low, medium, high; unknown stages and levels fail with .loom line errors, and absent stages fall back to medium. loom stage reports thinking: <level> (.loom|default) before the prompt. The pi adapter exports stageThinking(), strips the report line, applies the level with pi.setThinkingLevel() before injecting, warns when it differs from the startup level, and keeps a level the human changed during the session. Self-audit: loom verify S17 passes; make check and make e2e pass. R14/R16 by the parsing, validation, resolution, and adapter tests; R12/R14 by the stage report; R15 by the offline CLI tests. One independent review at 064bddf returned VERDICT: approved with no blocking findings; cached at .git/loom/review-S17.md. Deferred minor findings: the core-adapter report-line separator is pinned only by literals and no test feeds real loom stage output into stageThinking; the same-level, missing-startup, and missing-setThinkingLevel apply branches are untested; the build replacement session applies the level before ctx.newSession so a later startup comparison may name loom's own level; context diagnostics for an unknown-and-empty key now say empty value instead of unknown setting; docs/design/pi-adapter.md and docs/architecture.md do not list the new PiApi thinking methods or Project.thinking()/thinking_level()/thinking_report(). Next: no later slice is planned; S17 is the last.
 
+## S18: Completion guard survives a full check run
+
+Status: Done
+Fixes: #17
+
+Acceptance criteria:
+- A dirty `turn_end` during an in-progress slice still runs the project's full
+  `make check`; the pi adapter does not kill the hook before that check
+  finishes, so a passing check injects the stage block and a failing check
+  blocks with the failure tail instead of showing a bare core error. (R9)
+- The hook's time budget is separate from the short budget used by quick
+  commands such as `status`, and a check still running at the hook timeout
+  produces a decision that names the timeout rather than the unexplained
+  `core exited 1`. (R9, R14)
+- When the completion guard cannot finish because the core timed out, the
+  adapter reports that reason to the human and still prevents the turn from
+  ending silently, while non-`turn_end` hooks stay inert as before. (R9, R16)
+- Offline tests with a fake core runner and a simulated timeout prove the
+  hook uses the longer budget, that a timeout on `turn_end` is named and
+  blocks the turn, and that an ordinary quick command still fails promptly
+  without waiting for the guard budget. (R15)
+
+Notes:
+- Completed on branch slice/S18; red test commit d8337f1 and reviewed candidate d740c6b. The core now runs the completion check with CHECK_TIMEOUT=600s and returns a block decision naming 'make check timed out after 600s' (exit 124 flag) instead of a bare core error, with timeout output appended to the failure tail. The pi adapter gives turn_end/agent_settled a separate HOOK_TIMEOUT_MS=900s hook budget while input/tool_call/session_start and /loom:status keep DEFAULT_TIMEOUT_MS=10s; core.ts reports a killed child as 'core timed out after Ns', and a failed guard hook is reported to the human and returned as {block:true, reason} while other hooks stay inert. Self-audit: make check, make e2e, and loom verify S18 pass at d740c6b; criteria are proved by the simulated-timeout and check-budget tests in tests/unit/test_guard.py plus the fake-runner budget, timeout-naming, block, and inert-hook tests in adapters/pi/index.test.ts and core.test.ts. One independent review at d740c6b returned VERDICT: approved with no blocking findings; cached at .git/loom/review-S18.md. Deferred minor findings: the adapter and core budget constants are only lower-bounded, not related to each other, so an inverted pair could pass; defaultExec's killed/ETIMEDOUT detection is untested because the runCore test injects timedOut directly; exit status 124 from a real check is indistinguishable from a timeout; agent_settled's guard-hook behavior is documented but untested.
+

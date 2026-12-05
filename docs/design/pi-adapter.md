@@ -22,8 +22,9 @@ resolving `scripts/loom.py` relative to the package root and passing the
 target project's `cwd`. `input` feeds the hook event to the core's stdin, and
 the default `exec` launches `python3` (or `$PYTHON`). Non-zero exits, timeouts,
 or malformed output return structured results rather than throwing, so the
-adapter never crashes a session; hook output must be a well-formed protocol
-decision with no unknown fields.
+adapter never crashes a session; a child killed by its own time budget is
+reported as `core timed out after Ns` rather than a bare exit code, and hook
+output must be a well-formed protocol decision with no unknown fields.
 
 ## Self-hosting
 
@@ -59,6 +60,23 @@ and `reasoning` apart and taking the numeric total from the native `cost`
 object. Absent metrics are omitted, not sent as zero. `agent_settled` closes
 the step with `final: true` and no usage; the core reports the records already
 in the ledger.
+
+## Completion guard hooks
+
+`input`, `tool_call`, and `session_start` hooks run on the short
+`DEFAULT_TIMEOUT_MS` budget (10s) that quick commands such as `/loom:status`
+also use. `turn_end` and `agent_settled` may run the project's full
+`make check` through the core's completion guard, so the adapter gives them
+`HOOK_TIMEOUT_MS` (900s) instead; a passing check still injects the stage
+block and a failing one blocks with the failure tail.
+
+The core stops a check still running after `CHECK_TIMEOUT` (600s) and returns
+a `block` decision whose reason names the timeout and the slice, so a slow
+check never surfaces as a bare `core exited 1`. If the core itself still
+times out or otherwise fails, the adapter reports the reason to the human and
+returns `{ block: true, reason }` for a guard hook, so the turn never ends
+silently; every other hook stays inert after reporting (`input` continues and
+`tool_call` returns nothing).
 
 ## Stage commands
 
