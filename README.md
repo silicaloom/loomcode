@@ -127,7 +127,7 @@ python3 scripts/loom.py trace
 
 ## Workflow stages
 
-The six human-triggered stages are pi commands that inject the matching prompt
+The five human-triggered stages are pi commands that inject the matching prompt
 from `stages/`. The core checks each stage's prerequisite gates first and
 stops, naming the closed gate and the prior stage, when an earlier stage is
 not approved. Free text after the command is appended to the prompt:
@@ -135,7 +135,7 @@ not approved. Free text after the command is appended to the prompt:
 ```text
 /loom:spec                 clarify and approve user-visible requirements
 /loom:design               architecture and the vertical-slice backlog
-/loom:build                select one slice, red-before-green TDD, one review
+/loom:build                select and confirm one slice, red-before-green TDD, one review
 /loom:fix                  triage issues into prioritized fix slices
 /loom:release              changelog, archive, tag, and release report
 /loom:explore              bounded read-only exploration; keeps only the summary

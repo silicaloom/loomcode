@@ -679,7 +679,7 @@ Notes:
 
 ## S12: Five-stage workflow
 
-Status: Todo
+Status: In progress
 
 Acceptance criteria:
 - `loom/stages.py` exposes exactly `spec`, `design`, `build`, `fix`, and

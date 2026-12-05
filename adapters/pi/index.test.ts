@@ -84,7 +84,7 @@ test("the pi package registers /loom:status, the five stage commands, /loom:expl
     .map((name) => name.slice("loom:".length));
 
   assert.deepEqual(stageFiles, ["build", "design", "fix", "release", "spec"]);
-  assert.deepEqual(registeredStages, stageFiles);
+  assert.deepEqual(registeredStages.sort(), stageFiles);
   assert.ok(!commands.has("loom:slice"));
   assert.deepEqual([...commands.keys()], [
     "loom:status",

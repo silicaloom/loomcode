@@ -24,6 +24,11 @@ the core inspects the project's plain-text files and prints **one protocol
 decision**, and the adapter surfaces that decision natively. The core never
 imports, names, detects, or guesses a harness.
 
+The workflow has five human-triggered stages: `spec`, `design`, `build`,
+`fix`, and `release`. Slice selection is folded into `build`, which begins by
+selecting and confirming exactly one backlog slice and marking it `In
+progress`; there is no separate `slice` stage or command.
+
 ## Terminology: slice delivery vs release
 
 - **Slice delivery** (`loom deliver Snn`, R20): the per-slice pre-merge path.
