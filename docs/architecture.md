@@ -57,7 +57,7 @@ behind it (R19). Tests exercise modules through their public interfaces.
 
 | Module | Public Interface | Hides |
 |---|---|---|
-| `loom/project.py` | `find(start)`, `Project.settings()`, `Project.gated()`, `Project.status(path)`, `Project.status_or_none(path)`, `Project.approve()`, `Project.attempted_status(tool, input)`, `Project.stage()` | `.loom` parsing and validation, gated document paths, status-line parsing and rewriting |
+| `loom/project.py` | `find(start)`, `Project.file(path)`, `Project.settings()`, `Project.gated()`, `Project.status(path)`, `Project.status_or_none(path)`, `Project.approve()`, `Project.attempted_status(tool, input)`, `Project.stage()` | `.loom` parsing and validation, gated document paths, status-line parsing and rewriting |
 | `loom/backlog.py` | `Slice`, `slices(project)`, `next_slice(project)`, `set_status(project, id, status)`, `notes_naming(project, id)`, `problems(project)`, `archive(project, version)` | Slice section parsing, status validation, single-`In progress` invariant, `Notes:` validation, note carry-forward, release archiving |
 | `loom/trace.py` | `build(project)`, `problems(trace)`, `report(trace)` | Extracting `R<n>` from requirements (FR and NFR), backlog criteria `(R<n>)`, and test markers `(R<n>)` |
 | `loom/stages.py` | `stage_names()`, `get(name)`, `render(name, request)`, `prerequisite_problem(project, name)`, `prompt_problems(root)` | Stage frontmatter, line budgets, package-root substitution, prerequisite gate mapping |
@@ -65,7 +65,7 @@ behind it (R19). Tests exercise modules through their public interfaces.
 | `loom/child.py` | `run(argv, *, input, cwd, timeout)`, `summary(stream)`, `usage_objects(stream)`, `messages_end(text, *, characters, lines)` | The bounded child-session boundary: spawning one sub-session, reading only its final summary, extracting one usage object per completed response, and hard character/line limits |
 | `loom/protocol.py` | `PROTOCOL_VERSION`, `decode_event(text)`, `Decision`, `encode(decision)` | Event schema, tool normalization (`edit`, `write`, `bash`), validation errors, JSON serialization |
 | `loom/rules.py` | `decide(event, view) -> Decision` | Approval matching, gated-document write protection, `main`/force-push protection, stop-guard logic. Pure: no I/O, no harness, no clock |
-| `loom/verify.py` | `verify_slice(project, slice_id)` | Temporary git worktree replay of test commit (must fail), `HEAD` run (must pass), anti-weakening test/config diff check |
+| `loom/verify.py` | `verify_slice(project, slice_id, *, test_commit=None)`, `record_test_commit(project, slice_id, commit)`, `format_verdicts(verdicts)` | Temporary git worktree replay of the test commit (slice's own tests must fail) and `HEAD` (must pass), per-criterion verdicts, deletion/skip, lint-rule, and coverage-floor anti-weakening, the `.git/loom/verify` test-commit marker |
 | `loom/review.py` | `build_prompt(project, slice_id)`, `saved_review(project, slice_id, commit)`, `save_review(...)` | Four-path read-only review set assembly, path-only prompts, commit-keyed caching under `.git/loom/review-Snn.md`, input-size reporting |
 | `loom/deliver.py` | `deliver_slice(project, slice_id)` | Approved-review gate, PR creation/reuse, required-check watch, squash merge, branch cleanup, local `main` fast-forward, failure reporting |
 | `loom/runtime.py` | `main(argv)` — `config`, `gate`, `stage`, `next`, `set-status`, `archive`, `status`, `trace`, `usage`, `usage-record`, `budget`, `explore`, `hook`, `verify`, `review`, `deliver` | CLI dispatch, filesystem and git I/O, state under `.git/loom/` |
@@ -110,8 +110,9 @@ serial handoff chain with two roles and deterministic tooling:
      per batch.
 2. **Deterministic Verification (`loom verify Snn` — zero model calls):**
    - Confirms the slice's test commit fails in a temporary worktree, `HEAD`
-     passes, no test was deleted/skipped/loosened, and `loom trace` binds
-     every `(R<n>)` criterion to a passing test.
+     passes, no test was deleted/skipped/loosened, no lint rule or coverage
+     floor was lowered, and `loom trace` binds every `(R<n>)` criterion to a
+     passing test. See [design/verify.md](design/verify.md).
 3. **Independent Reviewer (one fresh read-only context spawned by the adapter):**
    - Reads only four declared paths: the slice diff, the slice backlog
      section, `docs/architecture.md`, and the touched module design document
@@ -195,5 +196,5 @@ A repository adopting `loom` stores its plain-text state at fixed paths
 - `CHANGELOG.md` — release history
 - `scripts/check-docs.py` — vendored standalone document checker
 - `.git/loom/` — local ephemeral state (usage ledger, active-step pin, cached
-  reviews, stop-guard counter); never committed and never injected into agent
-  context.
+  reviews, stop-guard counter, the per-slice red test commit); never committed
+  and never injected into agent context.

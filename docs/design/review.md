@@ -20,7 +20,7 @@ high-signal while preventing multi-round nitpick loops (R8, R14).
 ```text
 [Gate 0: Deterministic Pre-Review Gate — 0 model calls]
   1. `make check` and `make e2e` pass on the candidate commit.
-  2. `loom verify Snn` passes (from S09 onward).
+  2. `loom verify Snn` passes.
   3. Builder self-audits every `(R<n>)` criterion against a proving test.
   (If any check fails, fix it first; never invoke the reviewer on a red tree.)
         |
@@ -126,8 +126,8 @@ reviewer. It never calls a model by itself:
 
 1. **Cache first.** `.git/loom/review-Snn.md` wins while its `commit:` header
 ties it to `HEAD` (R14). `--fresh` ignores it.
-2. **Gate second.** `make check`, `make e2e`, and `loom verify Snn` (once
-S09 lands) must pass; a red tree stops before any reviewer runs (R6).
+2. **Gate second.** `make check`, `make e2e`, and `loom verify Snn`
+must pass; a red tree stops before any reviewer runs (R6).
 3. **Prompt third.** The four declared inputs are assembled as absolute
 paths into `.git/loom/review-Snn-prompt.md`, the slice diff is saved to
 `.git/loom/<slice>.diff`, and their size is reported. Nothing is inlined.

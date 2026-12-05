@@ -470,7 +470,7 @@ Notes:
 
 ## S09: Deterministic red-before-green and anti-weakening verification
 
-Status: Todo
+Status: Done
 
 Acceptance criteria:
 - `python3 scripts/loom.py verify Snn` proves per criterion that a test
@@ -485,6 +485,62 @@ Acceptance criteria:
   zero network access, proven by an end-to-end test. (R15)
 - Verification runs purely deterministically before any model-based review,
   avoiding model cost on mechanical checks. (R14)
+
+Notes:
+- Completed on branch `slice/S09`; the red test commit is `30ae6bb` and it is
+  recorded in `.git/loom/verify` (S09=30ae6bb) so `python3 scripts/loom.py
+  verify S09` reruns with no arguments. `loom/verify.py` is the whole module:
+  `verify_slice(project, slice_id, *, test_commit=None)` replays the slice in
+  a temporary `git worktree` at the red commit and at `HEAD`, and
+  `record_test_commit` / `--record --test-commit <sha>` writes the per-slice
+  marker. `loom verify Snn` prints one block per criterion and exits 1 naming
+  every unproven or weakened check.
+- A red state is a `FAILED` node or a node whose own file cannot import yet
+  (`ERROR <file>`), the normal red state for a slice that adds a new module;
+  `TestRun` keeps `failing`, `errored`, and `errors` apart so a node pytest
+  never collected can never be read as "failed". A slice's proving tests are
+  only the tests in test files it introduced at the red commit or changed
+  since (`<red>^..HEAD`), so a pre-existing test that merely shares a
+  requirement marker never stands in for it; every red-first test must also
+  pass at `HEAD`.
+- Anti-weakening compares the red commit with `HEAD`: a deleted test file or
+  test function (trace of both trees), a skip/xfail decorator added, a test
+  left with no assertion, a shrunken `ruff` lint rule set, and a lowered or
+  removed `COVERAGE_FLOOR`. Assertion *rewrite* is deliberately the
+  reviewer's call, not this gate's (see `docs/design/verify.md`).
+- `loom review` now gates on `verify_slice` directly (the old "not
+  implemented yet" placeholder is gone) so a red or unproven tree never
+  reaches the reviewer. The offline proof runs verify under a
+  `sitecustomize.py` that blocks `connect`/`create_connection` in every
+  spawned process, so zero network access is proven end to end, not proxied.
+- Self-audit (`loom verify S09` passes): R5 by `test_verify_proves_every_criterion_failed_red_and_passes_green`,
+  `test_verify_fails_when_a_test_passes_at_the_red_commit`,
+  `test_verify_fails_when_one_of_several_red_tests_stays_red`, the
+  collection-error tests, and the e2e proof; R6 by
+  `test_verify_rejects_a_test_deleted_between_red_and_head`,
+  `test_verify_rejects_a_skipped_proving_test`,
+  `test_verify_rejects_a_loosened_proving_test`,
+  `test_verify_rejects_a_lowered_coverage_floor`,
+  `test_verify_rejects_a_removed_lint_rule`; R15 by the socket-blocking e2e;
+  R14 by `test_verify_runs_purely_before_any_model_review` and
+  `test_verify_gate_calls_verify_and_refuses_an_unproven_slice`, plus
+  `docs/design/verify.md`.
+- Independent read-only review ran three passes on the final candidate
+  commit; pass 1 found the missing per-criterion red/green separation and
+  the proxy R15 proof, torn up; pass 2 found the multi-candidate green bug and
+  the placeholder review gate; pass 3
+  returned `VERDICT: approved` with no blocking findings; the output is cached
+  at `.git/loom/review-S09.md` for the reviewed code commit. Minor findings
+  deferred per the convergence rules: `record_test_commit` has no direct test,
+  some unit tests reach private helpers (`_pytest`), the architecture table
+  omits `verify_slice`'s `environ` kwarg, `verify_slice` reuses the name `red`
+  for the SHA and a list, the parent-process socket monkeypatch in the unit
+  test is near-tautological (the e2e proof is the real one), and loosening is
+  only caught when every assertion disappears.
+- Next (S10): `loom review` and `loom deliver` already have their core shell
+  in `loom/review.py` and `loom/deliver.py`; `verify` is the deterministic
+  gate they reuse, so do not duplicate it. The `.git/loom/verify` marker and
+  `verify_slice` are the seam a resumed slice reads.
 
 ## S10: One independent read-only review and automated slice delivery
 

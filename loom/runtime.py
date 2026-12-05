@@ -46,6 +46,7 @@ from loom.usage import (
     steps,
     total,
 )
+from loom.verify import VerifyError, format_verdicts, record_test_commit, verify_slice
 
 USAGE = """\
 usage: loom.py <command> [arguments]
@@ -65,6 +66,7 @@ commands:
   explore          run a bounded read-only child session for one slice and print
                    only its summary, recording the child's token usage
   budget           print the per-step context budget as a regression line
+  verify           prove per criterion that a test failed red and passes green
   hook             read one protocol:1 event on stdin, print one decision
   help             show this message
 """
@@ -413,21 +415,18 @@ def _review_diff(project: Project, slice_id: str) -> tuple[list[str], str]:
 
 
 def _verify_gate(project: Project, slice_id: str) -> str | None:
-    """The deterministic verification gate, skipped only while `verify` is unimplemented."""
+    """The deterministic red-before-green gate: nothing reviews an unproven slice."""
 
-    module = Path(__file__).with_name("verify.py")
-    if not module.is_file():
-        print(
-            f"[review] loom verify is not implemented yet; self-audit {slice_id} "
-            "against a proving test for every criterion",
-            file=sys.stderr,
-        )
+    try:
+        result = verify_slice(project, slice_id)
+    except VerifyError as error:
+        return f"refusing to review {slice_id}: loom verify failed\n\n{error}"
+    if result.ok:
         return None
-    script = Path(__file__).resolve().parents[1] / "scripts" / "loom.py"
-    code, output = _run_target(project, (sys.executable, str(script), "verify", slice_id))
-    if code == 0:
-        return None
-    return f"refusing to review {slice_id}: loom verify failed\n\n{_check_tail(output, code)}"
+    return (
+        f"refusing to review {slice_id}: loom verify failed\n\n"
+        f"{_check_tail(chr(10).join(result.problems), result.exit_code)}"
+    )
 
 
 def _review_gate(project: Project, slice_id: str) -> str | None:
@@ -662,6 +661,56 @@ def _explore(project: Project, args: list[str]) -> int:
     if text:
         print(text)
     return result.status
+
+
+def _verify(project: Project, args: list[str]) -> int:
+    """Prove per criterion a red-then-green test and that no check was weakened."""
+
+    slice_id: str | None = None
+    test_commit: str | None = None
+    remember = False
+    index = 0
+    while index < len(args):
+        argument = args[index]
+        if argument == "--test-commit":
+            if index + 1 >= len(args):
+                return _usage_error("--test-commit requires a commit")
+            test_commit = args[index + 1]
+            index += 2
+            continue
+        if argument == "--record":
+            remember = True
+            index += 1
+            continue
+        if argument.startswith("-"):
+            return _usage_error(f"unknown option '{argument}'")
+        if slice_id is not None:
+            return _usage_error("verify accepts exactly one slice id")
+        slice_id = argument
+        index += 1
+    if slice_id is None:
+        return _usage_error("verify requires a slice id (Snn)")
+
+    try:
+        if remember:
+            if test_commit is None:
+                return _usage_error("--record requires --test-commit <sha>")
+            try:
+                recorded = record_test_commit(project, slice_id, test_commit)
+            except OSError as error:
+                return _fail(f"cannot record the test commit: {error}")
+            print(f"[verify] recorded {recorded}", file=sys.stderr)
+        result = verify_slice(project, slice_id, test_commit=test_commit)
+    except VerifyError as error:
+        return _fail(str(error))
+
+    verdicts = format_verdicts(result.verdicts)
+    if verdicts:
+        print(verdicts)
+    if result.problems:
+        return _fail("\n".join(result.problems))
+    print(f"\n[verify] {slice_id}: every criterion is red-first and green at HEAD")
+    return 0
 
 
 def _trace(project: Project) -> int:
@@ -914,6 +963,8 @@ def main(argv: list[str] | None = None) -> int:
             return _explore(project, rest)
         if command == "budget":
             return _budget(project)
+        if command == "verify":
+            return _verify(project, rest)
     except LoomError as error:
         return _fail(str(error))
 
