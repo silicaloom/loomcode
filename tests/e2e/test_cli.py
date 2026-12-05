@@ -725,6 +725,33 @@ def test_stage_rejects_an_unknown_name(tmp_path: Path) -> None:
     assert "unknown stage 'nope'" in result.stderr
 
 
+def test_stage_reports_the_resolved_thinking_level_and_default_fallback(
+    tmp_path: Path,
+) -> None:
+    """Test stage reports the resolved level and names its default fallback (R12, R14)."""
+    make_project(tmp_path, settings=SETTINGS + "thinking:\n  spec: high\n")
+
+    configured = core("stage", "spec", cwd=tmp_path)
+    assert configured.returncode == 0, configured.stderr
+    assert configured.stdout.splitlines()[0] == "thinking: high (.loom)"
+    assert "# Spec stage" in configured.stdout
+
+    fallback = core("stage", "design", cwd=tmp_path)
+    assert fallback.returncode == 0, fallback.stderr
+    assert fallback.stdout.splitlines()[0] == "thinking: medium (default)"
+
+
+def test_stage_names_an_invalid_thinking_setting(tmp_path: Path) -> None:
+    """Test an invalid thinking setting is named with its .loom line (R14, R16)."""
+    make_project(tmp_path, settings=SETTINGS + "thinking:\n  build: turbo\n")
+
+    result = core("stage", "spec", cwd=tmp_path)
+
+    assert result.returncode == 1
+    assert result.stderr.startswith(".loom: line 5: invalid value for 'thinking.build'")
+    assert "# Spec stage" not in result.stdout
+
+
 def git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         ["git", "-C", str(root), *args], capture_output=True, text=True, check=False
