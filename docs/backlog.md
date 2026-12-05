@@ -734,7 +734,7 @@ Notes:
 
 ## S13: Reopen-first protection for approved documents
 
-Status: Todo
+Status: In progress
 
 Acceptance criteria:
 - An agent `edit` or `write` targeting a gated document that is currently
