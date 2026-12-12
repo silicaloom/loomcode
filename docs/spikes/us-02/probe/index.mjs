@@ -45,40 +45,6 @@ export default {
           return { content: JSON.stringify({ ran: true, input }) };
         },
       });
-      editor.add({
-        name: "perm_assert",
-        description:
-          "Spike probe tool: calls the host permission assert for the given action/resources and reports the outcome.",
-        input: {
-          type: "object",
-          properties: {
-            action: { type: "string" },
-            resources: { type: "array", items: { type: "string" } },
-          },
-          required: ["action", "resources"],
-        },
-        options: { codemode: false },
-        execute: async (input, toolCtx) => {
-          log("tool.perm_assert.call", {
-            input,
-            sessionID: String(toolCtx?.sessionID),
-            agent: String(toolCtx?.agent),
-          });
-          try {
-            await ctx.permission.assert({
-              sessionID: toolCtx.sessionID,
-              action: input.action,
-              resources: input.resources,
-            });
-            log("tool.perm_assert.result", { outcome: "allowed" });
-            return { content: "allowed" };
-          } catch (e) {
-            const message = String(e?.message ?? e);
-            log("tool.perm_assert.result", { outcome: "error", message });
-            return { content: `error: ${message}` };
-          }
-        },
-      });
     });
 
     await ctx.tool.hook("execute.before", (ev) => {

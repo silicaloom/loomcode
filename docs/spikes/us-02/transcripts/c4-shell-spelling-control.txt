@@ -10,15 +10,15 @@ zzspike-spelling-control
 DONE
 
 ## probe events.ndjson
-{"ts":"2026-12-12T12:13:47.850Z","kind":"setup","directory":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-mZl1qV"}
-{"ts":"2026-12-12T12:13:50.461Z","kind":"hook.tool.execute.before","tool":"shell","codemode":false,"sessionID":"ses_d95d38d09ffenyYzmcHuSg9udf","agent":"build","messageID":"msg_26a2c7492001GdwC0FnKpjFPxI","id":"toolu_01PQoNnvKS6T1uvCDeMz5qHA","input":{"command":"echo zzspike-spelling-control"},"hasInfo":true,"infoName":"shell","infoId":"shell"}
-{"ts":"2026-12-12T12:13:50.462Z","kind":"hook.shell.create.before","command":"echo zzspike-spelling-control","cwd":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-mZl1qV","timeout":120000,"shell":"/bin/zsh"}
-{"ts":"2026-12-12T12:13:50.464Z","kind":"hook.permission.evaluate","sessionID":"ses_d95d38d09ffenyYzmcHuSg9udf","agent":"build","action":"shell","resources":["echo zzspike-spelling-control"],"source":{"type":"tool","messageID":"msg_26a2c7492001GdwC0FnKpjFPxI","id":"toolu_01PQoNnvKS6T1uvCDeMz5qHA"},"effectIn":"allow"}
-{"ts":"2026-12-12T12:13:50.464Z","kind":"hook.permission.evaluate.out","action":"shell","resources":["echo zzspike-spelling-control"],"effectOut":"allow","message":null}
+{"ts":"2026-12-12T12:19:03.875Z","kind":"setup","directory":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-BPXqNc"}
+{"ts":"2026-12-12T12:19:07.354Z","kind":"hook.tool.execute.before","tool":"shell","codemode":false,"sessionID":"ses_d95ceba94ffejRVETS7UdDg108","agent":"build","messageID":"msg_26a314717001gn2lhbgldn222s","id":"toolu_01My8PLoMdf9mwLXyheVKZMz","input":{"command":"echo zzspike-spelling-control"},"hasInfo":true,"infoName":"shell","infoId":"shell"}
+{"ts":"2026-12-12T12:19:07.357Z","kind":"hook.shell.create.before","command":"echo zzspike-spelling-control","cwd":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-BPXqNc","timeout":120000,"shell":"/bin/zsh"}
+{"ts":"2026-12-12T12:19:07.359Z","kind":"hook.permission.evaluate","sessionID":"ses_d95ceba94ffejRVETS7UdDg108","agent":"build","action":"shell","resources":["echo zzspike-spelling-control"],"source":{"type":"tool","messageID":"msg_26a314717001gn2lhbgldn222s","id":"toolu_01My8PLoMdf9mwLXyheVKZMz"},"effectIn":"allow"}
+{"ts":"2026-12-12T12:19:07.359Z","kind":"hook.permission.evaluate.out","action":"shell","resources":["echo zzspike-spelling-control"],"effectOut":"allow","message":null}
 
 ## marker files
 tool-ran.txt: ABSENT
 ZZSPIKE_SHELL_HOOK_DENY_marker: ABSENT
 ZZSPIKE_PERM_DENY_marker: ABSENT
 
-## verdict: PASS — permission.evaluate action="shell" resources=["echo zzspike-spelling-control"] effectIn=allow agent=build source={"type":"tool","messageID":"msg_26a2c7492001GdwC0FnKpjFPxI","id":"toolu_01PQoNnvKS6T1uvCDeMz5qHA"}
+## verdict: PASS — permission.evaluate action="shell" resources=["echo zzspike-spelling-control"] effectIn=allow agent=build source={"type":"tool","messageID":"msg_26a314717001gn2lhbgldn222s","id":"toolu_01My8PLoMdf9mwLXyheVKZMz"}

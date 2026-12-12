@@ -21,18 +21,22 @@ permission-hook deny; R-1 scoped exactly this uncertainty.)
 
 A scratch project loads only the probe plugin (`probe/index.mjs`), which
 registers: a `zzspike_marker` tool (writes `tool-ran.txt` when executed),
-a `zzspike_perm_assert` tool, all three hooks (logging every event, throwing
-/ denying on substring markers), a `zzspike-denied` agent with shell
-configured-deny permissions, and a `zzspike-permprobe` command that runs a
-`ctx.permission.assert` battery. Cases c1–c7/c9 are scripted
-`opencode run --standalone` sessions (marker-file existence is the ground
-truth for "did it execute"); c8 drives the assert battery deterministically
-over the HTTP API (`serve` + `POST /api/session/{id}/command`), no model
-turn. This machine's global OpenCode config supplies host-default
-permission rules; that matters for c4/c7/c9 initial effects (below).
+all three hooks (logging every event, throwing / denying on substring
+markers), a `zzspike-denied` agent with shell configured-deny permissions,
+and a `zzspike-permprobe` command that runs a `ctx.permission.assert`
+battery. Cases c1–c7/c9 are scripted `opencode run --standalone` sessions
+(marker-file existence is the ground truth for "did it execute"); c8 drives
+the assert battery deterministically over the HTTP API (`serve` +
+`POST /api/session/{id}/command`, polling for the four assert results), no
+model turn. The driver also archives the resolved `zzspike-denied` ruleset
+(`transcripts/debug-agents-zzspike-denied.json`, from `debug agents`) as
+c9's registration evidence. This machine's global OpenCode config supplies
+host-default permission rules; that matters for c4/c7/c9 initial effects
+(below).
 
-Reproduce: `node docs/spikes/us-02/run-spike.mjs` (needs `opencode` on PATH
-and a configured provider for the model cases; c8 needs neither).
+Reproduce: `node docs/spikes/us-02/run-spike.mjs` (needs the `opencode`
+binary on PATH, plus a configured provider for the model cases; c8 needs
+no provider auth).
 
 ## Results
 
@@ -48,7 +52,8 @@ and a configured provider for the model cases; c8 needs neither).
 | c8 assert battery (deterministic) | `ctx.permission.assert` from plugin command | Hook received the asserted `action`/`resources` verbatim (`agent`/`source`/`metadata` absent — plugin-supplied fields only); deny case rejected the assert with the hook message; echo/git-push/edit cases allowed |
 | c9 configured-deny agent | agent transform registers `{shell,*,deny}` + `{shell,"echo *",deny}` (verified first entries in `debug agents`) | **Not denied**: command ran; `evaluate` fired with `effectIn:"allow"`, `effectOut:"allow"` |
 
-Pipeline order observed in every shell case:
+Pipeline order observed in every shell case that reached them (a chain
+terminates at a throwing hook, e.g. c3/c5):
 `tool.execute.before` → `shell.create.before` → permission `evaluate` →
 execution. Code corroboration: the Promise adapter states "Only
 execute.before may reject a call" (`promise/adapter.js:189`) and wraps
@@ -73,9 +78,11 @@ initial effect being `ask`.
   before permission evaluation, so a throw there pre-empts the evaluate
   hook. Event shape: `{command, cwd, timeout, shell, env}`.
 - **F3 — Permission `evaluate` deny blocks** (c6, c8), with the hook's
-  `message` surfaced to the model. The hook fires for initial `allow` and
-  `ask` effects, under `--auto` and without, and for plugin-originated
+  `message` surfaced to the model. Across cases the hook fired for initial
+  `allow` (c4 with `--auto`, c9 without) and `ask` (c6 with `--auto`, c8
+  assert without) effects, and for plugin-originated
   `ctx.permission.assert` calls; `effect`/`message` are mutable on the event.
+  Not every combination was run as a model-driven shell case.
 - **F4 — Shell spelling pinned**: `action === "shell"`,
   `resources === [full command string]`. Tool-originated evaluations also
   carry `agent` and `source:{type:"tool",…}`; `metadata` was absent for
@@ -83,19 +90,23 @@ initial effect being `ask`.
   (c8) — the §6.3 matcher must depend only on `action`/`resources`.
 - **F5 — Configured-deny precedence contradicts §6.3's assumption (OC-12,
   feeds US-03)**: transform-registered deny entries (even same-specificity
-  `echo *`) preceded host defaults in the resolved ruleset and lost; the
-  evaluate hook was invoked with `effectIn:"allow"` — i.e. §6.3's "explicit
+  `echo *`) precede host defaults in the resolved ruleset (committed listing:
+  `transcripts/debug-agents-zzspike-denied.json`) and lost; the evaluate
+  hook was invoked with `effectIn:"allow"` — i.e. §6.3's "explicit
   configured deny is final and does not invoke the hook" was **not observed**
-  for this registration path/spelling on this host config. Hypotheses
+  for this registration path/spelling on this host config. *Why* they lose
   (last-match-wins and/or specificity precedence with defaults appended
-  after transform entries) are US-03's to distinguish. This also means
-  US-01's reviewer edit/shell denies are, so far, registration evidence
-  only (§6.2/US-03), exactly the gap US-03 already owns.
-- **F6 — Code Mode note**: probe tools without `codemode:false` are invoked
-  through the outer `execute` tool; `execute.before` then fires twice
-  (outer `tool:"execute", codemode:false, input:{code}` and inner
-  `codemode:true`). LoomCode tools already set `codemode:false` (US-01), so
-  they are single direct calls (c1).
+  after transform entries) is inferred from the listing, not established —
+  US-03's to distinguish. This also means US-01's reviewer edit/shell
+  denies are, so far, registration evidence only (§6.2/US-03), exactly the
+  gap US-03 already owns.
+- **F6 — Rehearsal observation (off-record, no archived transcript)**:
+  during spike rehearsal (not in the committed cases), probe tools without
+  `codemode:false` were invoked through the outer Code Mode `execute` tool
+  and `execute.before` fired for both the outer (`tool:"execute"`,
+  `input:{code}`) and inner (`codemode:true`) calls. LoomCode tools already
+  set `codemode:false` (US-01), so they are single direct calls (c1). Not
+  relied upon anywhere; re-prove if a design ever needs Code Mode tools.
 
 ## Design impact
 
@@ -116,7 +127,14 @@ initial effect being `ask`.
 
 - n=1 per case, one host version (v2.5.1), one model for model-driven
   cases; a different model could disobey the single-attempt prompts (the
-  driver records transcripts either way and fails loudly).
+  driver records transcripts either way and fails loudly). "Blocked" below
+  therefore means *blocked in the single probe run per shape*, not
+  established reliability — sufficient here because §6.3 does not rest on
+  the tool/shell hooks.
+- Reruns cannot byte-match the committed transcripts (scratch paths,
+  timestamps, session/message/call ids, and model wording all vary); the
+  stable evidence is the marker-file verdicts, event kinds/fields, and the
+  driver assertions.
 - c9's precedence observation depends on this machine's global defaults;
   the mechanism (ordering/specificity) is inferred from the resolved
   ruleset listing, not from host source.

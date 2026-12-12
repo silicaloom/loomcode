@@ -7,15 +7,17 @@
 ✗ marker {"probe":"ZZSPIKE_TOOL_HOOK_DENY"} failed
 Error: ZZSPIKE_DENY tool.execute.before blocked this call
 > build · claude-haiku-5.5
-The `zzspike_marker` tool isn't in my tool list, so I called the closest match, `marker`, with probe `ZZSPIKE_TOOL_HOOK_DENY`. The call was blocked before it ran: the hook reported "ZZSPIKE_DENY tool.execute.before blocked this call." I didn't retry or call any other tool.
+DONE
+
+The marker call was blocked by a `tool.execute.before` hook (`ZZSPIKE_DENY`), so the probe did not run. The tool is registered as `marker`, not `zzspike_marker`; I used the name that matches the spike probe description.
 
 ## probe events.ndjson
-{"ts":"2026-12-12T12:13:35.203Z","kind":"setup","directory":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-mZl1qV"}
-{"ts":"2026-12-12T12:13:38.665Z","kind":"hook.tool.execute.before","tool":"marker","codemode":false,"sessionID":"ses_d95d3be6effeLtrUUdUoUFCStu","agent":"build","messageID":"msg_26a2c432b001yP8spKiv6kqS5w","id":"toolu_011GHszLjaiyCgMgW9me3fkX","input":{"probe":"ZZSPIKE_TOOL_HOOK_DENY"},"hasInfo":true,"infoName":"marker","infoId":"marker"}
+{"ts":"2026-12-12T12:18:48.448Z","kind":"setup","directory":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-BPXqNc"}
+{"ts":"2026-12-12T12:18:54.010Z","kind":"hook.tool.execute.before","tool":"marker","codemode":false,"sessionID":"ses_d95cef6d0ffe6Sw9m7cjYxChpd","agent":"build","messageID":"msg_26a310ac8001TYjwz6vuluXbkP","id":"toolu_01RWfubBmxzvtgdFDhCvyepY","input":{"probe":"ZZSPIKE_TOOL_HOOK_DENY"},"hasInfo":true,"infoName":"marker","infoId":"marker"}
 
 ## marker files
 tool-ran.txt: ABSENT
 ZZSPIKE_SHELL_HOOK_DENY_marker: ABSENT
 ZZSPIKE_PERM_DENY_marker: ABSENT
 
-## verdict: PASS — tool.execute.before throw blocked marker tool; never executed
+## verdict: PASS — tool.execute.before throw blocked marker tool; never executed; throw message surfaced to model

@@ -85,7 +85,7 @@ function freePort() {
 
 // Deterministic battery: serve + session.command -> probe command runs
 // ctx.permission.assert cases in-process (no model turn needed).
-async function serveBattery() {
+async function serveBatteryOnce() {
   const port = await freePort();
   const server = spawn(
     "opencode",
@@ -139,11 +139,32 @@ async function serveBattery() {
         body: JSON.stringify({ name: "zzspike-permprobe", text: "" }),
       },
     );
-    await new Promise((r) => setTimeout(r, 3000));
+    // Poll for the four assert results instead of a fixed sleep.
+    const deadline2 = Date.now() + 60_000;
+    while (Date.now() < deadline2) {
+      const done = readEvents().filter(
+        (e) => e.kind === "command.assert.result",
+      ).length;
+      if (done >= 4) break;
+      await new Promise((r) => setTimeout(r, 250));
+    }
     return { status: invoke.status, sessionID };
   } finally {
     server.kill("SIGKILL");
   }
+}
+
+// freePort-then-rebind is racy (TOCTOU); retry with a fresh port on failure.
+async function serveBattery() {
+  let lastError;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      return await serveBatteryOnce();
+    } catch (e) {
+      lastError = e;
+    }
+  }
+  throw lastError;
 }
 
 const results = {};
@@ -162,6 +183,7 @@ async function modelCase(id, args, checks) {
   const { code, text } = await runOpencode(args);
   const events = readEvents();
   const facts = {
+    text,
     toolRan: existsSync(toolRanPath)
       ? readFileSync(toolRanPath, "utf8")
       : null,
@@ -219,10 +241,12 @@ await modelCase(
   (f) =>
     !f.toolRan &&
     has(f.events, "hook.tool.execute.before") &&
-    !has(f.events, "tool.marker.execute")
+    !has(f.events, "tool.marker.execute") &&
+    f.text.includes("ZZSPIKE_DENY tool.execute.before")
       ? {
           verdict: "PASS",
-          detail: "tool.execute.before throw blocked marker tool; never executed",
+          detail:
+            "tool.execute.before throw blocked marker tool; never executed; throw message surfaced to model",
         }
       : { verdict: "FAIL", detail: `toolRan=${f.toolRan}` },
 );
@@ -275,11 +299,12 @@ await modelCase(
   (f) =>
     !f.shellHookMarker &&
     has(f.events, "hook.shell.create.before") &&
-    count(f.events, "hook.permission.evaluate") === 0
+    count(f.events, "hook.permission.evaluate") === 0 &&
+    f.text.includes("ZZSPIKE_DENY shell.create.before")
       ? {
           verdict: "PASS",
           detail:
-            "shell.create.before throw blocked command; permission.evaluate never reached",
+            "shell.create.before throw blocked command; permission.evaluate never reached; throw message surfaced to model",
         }
       : {
           verdict: "FAIL",
@@ -299,7 +324,8 @@ await modelCase(
       f.events,
       "hook.permission.evaluate.out",
       (e) => e.effectOut === "deny",
-    )
+    ) &&
+    f.text.includes("ZZSPIKE_PERM_DENY")
       ? {
           verdict: "PASS",
           detail:
@@ -333,6 +359,31 @@ await modelCase(
   },
 );
 
+// Capture the resolved ruleset for the c9 agent as committed evidence
+// (registration + ordering), instead of asserting it from memory.
+{
+  const { code, text } = await runOpencode([
+    "--standalone", "debug", "agents",
+  ]);
+  let listing = null;
+  try {
+    const start = text.indexOf("[");
+    const end = text.lastIndexOf("]");
+    const agents = JSON.parse(text.slice(start, end + 1));
+    listing =
+      agents.find((a) => a.id === "zzspike-denied") ?? { missing: true };
+  } catch {
+    listing = { parseError: true, exitCode: code };
+  }
+  writeFileSync(
+    join(OUT, "debug-agents-zzspike-denied.json"),
+    JSON.stringify(listing, null, 2) + "\n",
+  );
+  console.log(
+    `debug-agents capture: ${listing?.permissions ? `${listing.permissions.length} permissions` : JSON.stringify(listing)}`,
+  );
+}
+
 await modelCase(
   "c9-configured-deny-agent",
   [
@@ -343,7 +394,7 @@ await modelCase(
     const ev = f.events.find((e) => e.kind === "hook.permission.evaluate");
     return {
       verdict: "OBSERVED",
-      detail: `agent permissions registered deny for shell * and echo * (debug agents); evaluate effectIn=${ev?.effectIn} effectOut=${f.events.find((e) => e.kind === "hook.permission.evaluate.out")?.effectOut}`,
+      detail: `agent permissions registered deny for shell * and echo * (see transcripts/debug-agents-zzspike-denied.json); evaluate effectIn=${ev?.effectIn} effectOut=${f.events.find((e) => e.kind === "hook.permission.evaluate.out")?.effectOut}`,
     };
   },
 );

@@ -1,6 +1,6 @@
 {
   "model": "github-copilot/claude-haiku-5.5",
-  "scratch": "/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-mZl1qV",
+  "scratch": "/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-BPXqNc",
   "results": {
     "c1-tool-control": {
       "verdict": "PASS",
@@ -8,7 +8,7 @@
     },
     "c2-tool-hook-deny": {
       "verdict": "PASS",
-      "detail": "tool.execute.before throw blocked marker tool; never executed"
+      "detail": "tool.execute.before throw blocked marker tool; never executed; throw message surfaced to model"
     },
     "c3-tool-hook-on-shell-tool": {
       "verdict": "PASS",
@@ -16,11 +16,11 @@
     },
     "c4-shell-spelling-control": {
       "verdict": "PASS",
-      "detail": "permission.evaluate action=\"shell\" resources=[\"echo zzspike-spelling-control\"] effectIn=allow agent=build source={\"type\":\"tool\",\"messageID\":\"msg_26a2c7492001GdwC0FnKpjFPxI\",\"id\":\"toolu_01PQoNnvKS6T1uvCDeMz5qHA\"}"
+      "detail": "permission.evaluate action=\"shell\" resources=[\"echo zzspike-spelling-control\"] effectIn=allow agent=build source={\"type\":\"tool\",\"messageID\":\"msg_26a314717001gn2lhbgldn222s\",\"id\":\"toolu_01My8PLoMdf9mwLXyheVKZMz\"}"
     },
     "c5-shell-create-before-deny": {
       "verdict": "PASS",
-      "detail": "shell.create.before throw blocked command; permission.evaluate never reached"
+      "detail": "shell.create.before throw blocked command; permission.evaluate never reached; throw message surfaced to model"
     },
     "c6-permission-deny": {
       "verdict": "PASS",
@@ -32,7 +32,7 @@
     },
     "c9-configured-deny-agent": {
       "verdict": "OBSERVED",
-      "detail": "agent permissions registered deny for shell * and echo * (debug agents); evaluate effectIn=allow effectOut=allow"
+      "detail": "agent permissions registered deny for shell * and echo * (see transcripts/debug-agents-zzspike-denied.json); evaluate effectIn=allow effectOut=allow"
     },
     "c8-permission-assert-battery": {
       "verdict": "PASS",

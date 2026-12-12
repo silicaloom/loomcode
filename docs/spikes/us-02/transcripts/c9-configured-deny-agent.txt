@@ -10,15 +10,15 @@ zzspike-configured-deny-control
 DONE
 
 ## probe events.ndjson
-{"ts":"2026-12-12T12:14:11.392Z","kind":"setup","directory":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-mZl1qV"}
-{"ts":"2026-12-12T12:14:13.984Z","kind":"hook.tool.execute.before","tool":"shell","codemode":false,"sessionID":"ses_d95d33110ffe3hOHzbe79d7j5S","agent":"zzspike-denied","messageID":"msg_26a2cd0930015hq2lxhtGvqJc7","id":"toolu_01Y2WcRjH1sHni5gdePUJDZj","input":{"command":"echo zzspike-configured-deny-control"},"hasInfo":true,"infoName":"shell","infoId":"shell"}
-{"ts":"2026-12-12T12:14:13.986Z","kind":"hook.shell.create.before","command":"echo zzspike-configured-deny-control","cwd":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-mZl1qV","timeout":120000,"shell":"/bin/zsh"}
-{"ts":"2026-12-12T12:14:13.989Z","kind":"hook.permission.evaluate","sessionID":"ses_d95d33110ffe3hOHzbe79d7j5S","agent":"zzspike-denied","action":"shell","resources":["echo zzspike-configured-deny-control"],"source":{"type":"tool","messageID":"msg_26a2cd0930015hq2lxhtGvqJc7","id":"toolu_01Y2WcRjH1sHni5gdePUJDZj"},"effectIn":"allow"}
-{"ts":"2026-12-12T12:14:13.989Z","kind":"hook.permission.evaluate.out","action":"shell","resources":["echo zzspike-configured-deny-control"],"effectOut":"allow","message":null}
+{"ts":"2026-12-12T12:19:29.822Z","kind":"setup","directory":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-BPXqNc"}
+{"ts":"2026-12-12T12:19:32.106Z","kind":"hook.tool.execute.before","tool":"shell","codemode":false,"sessionID":"ses_d95ce5536ffeWPoc1zXSLVhItF","agent":"zzspike-denied","messageID":"msg_26a31ac6d001tGbLlwhRYvgnDV","id":"toolu_014aa2c6tuvytjrQAeEBwKyt","input":{"command":"echo zzspike-configured-deny-control"},"hasInfo":true,"infoName":"shell","infoId":"shell"}
+{"ts":"2026-12-12T12:19:32.110Z","kind":"hook.shell.create.before","command":"echo zzspike-configured-deny-control","cwd":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-BPXqNc","timeout":120000,"shell":"/bin/zsh"}
+{"ts":"2026-12-12T12:19:32.115Z","kind":"hook.permission.evaluate","sessionID":"ses_d95ce5536ffeWPoc1zXSLVhItF","agent":"zzspike-denied","action":"shell","resources":["echo zzspike-configured-deny-control"],"source":{"type":"tool","messageID":"msg_26a31ac6d001tGbLlwhRYvgnDV","id":"toolu_014aa2c6tuvytjrQAeEBwKyt"},"effectIn":"allow"}
+{"ts":"2026-12-12T12:19:32.116Z","kind":"hook.permission.evaluate.out","action":"shell","resources":["echo zzspike-configured-deny-control"],"effectOut":"allow","message":null}
 
 ## marker files
 tool-ran.txt: ABSENT
 ZZSPIKE_SHELL_HOOK_DENY_marker: ABSENT
 ZZSPIKE_PERM_DENY_marker: ABSENT
 
-## verdict: OBSERVED — agent permissions registered deny for shell * and echo * (debug agents); evaluate effectIn=allow effectOut=allow
+## verdict: OBSERVED — agent permissions registered deny for shell * and echo * (see transcripts/debug-agents-zzspike-denied.json); evaluate effectIn=allow effectOut=allow

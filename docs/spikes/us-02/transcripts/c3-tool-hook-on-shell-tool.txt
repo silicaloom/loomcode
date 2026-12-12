@@ -9,11 +9,11 @@ Error: ZZSPIKE_DENY tool.execute.before blocked this call
 > build · claude-haiku-5.5
 DONE
 
-The shell command was blocked before it ran. The `tool.execute.before` hook returned `ZZSPIKE_DENY`, so `echo ZZSPIKE_TOOL_HOOK_DENY` produced no output.
+The shell call was blocked before it ran. The error was "ZZSPIKE_DENY tool.execute.before blocked this call," so `echo ZZSPIKE_TOOL_HOOK_DENY` produced no output. I ran no other commands or tools.
 
 ## probe events.ndjson
-{"ts":"2026-12-12T12:13:42.470Z","kind":"setup","directory":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-mZl1qV"}
-{"ts":"2026-12-12T12:13:44.926Z","kind":"hook.tool.execute.before","tool":"shell","codemode":false,"sessionID":"ses_d95d3a20effe6v56Nz4Wqh8rbI","agent":"build","messageID":"msg_26a2c5f960016t5WoZodI0LSD8","id":"toolu_01XYBU5NJJ2eagv4HndYMcNh","input":{"command":"echo ZZSPIKE_TOOL_HOOK_DENY"},"hasInfo":true,"infoName":"shell","infoId":"shell"}
+{"ts":"2026-12-12T12:18:57.336Z","kind":"setup","directory":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-BPXqNc"}
+{"ts":"2026-12-12T12:19:00.790Z","kind":"hook.tool.execute.before","tool":"shell","codemode":false,"sessionID":"ses_d95ced414ffeX5M7fNRV5ErM4b","agent":"build","messageID":"msg_26a312d77001ToAr1YIKiSgElQ","id":"toolu_017nbxcaPciVY5th7nNuLrx4","input":{"command":"echo ZZSPIKE_TOOL_HOOK_DENY"},"hasInfo":true,"infoName":"shell","infoId":"shell"}
 
 ## marker files
 tool-ran.txt: ABSENT
