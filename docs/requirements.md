@@ -440,10 +440,11 @@ step is no longer performed manually for LoomCode.
 
 - Repository `silicaloom/loomcode` exists with `main` and `docs/idea.md`.
 - This requirements document is the first workflow artifact; `release/0.1.0`
-  was created by PR #2, and no plugin code or automated gates exist yet.
+  existed as the target branch of PR #2, and no plugin code or automated gates
+  exist yet.
 - Manual evidence for this draft: traceability check against every section of
   `idea.md` (§9; 38/38 clause checks) and link/anchor validation, recorded
-  with the PR that proposes this document.
+  with PR #2, which proposed this document.
 - Approval and merge (post-draft): the developer approved this requirements
   revision on 2026-12-11 ("approve requirements", recorded in the approving
   PR). Per DEC-01 the approval binds to the exact revision merged into
