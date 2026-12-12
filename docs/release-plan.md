@@ -74,7 +74,7 @@ author/reviewer rubric (the design-principles skill) already exists to apply.*
 - Refs: DEC-03/04/06/10/11, REQ-2.5, REQ-2.7, QG-4, QG-8; detailed design
   §2, §9, §11.
 - Depends on: — (first story; manual-phase PRs until US-08 lands).
-- Status: In review (PR #7; merges to `release/0.1.0` to complete).
+- Status: Done (PR #7 merged `e59143a`).
 - Note: deliverable includes the full skill *content* (architecture §7
   checklist), so US-10 can cite its version from day one; registration
   mechanics are the skeleton's, precedence is US-03's question.
