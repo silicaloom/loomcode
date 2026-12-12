@@ -116,7 +116,7 @@ permission rulesets are enforced — the four mechanics §6.1/§6.2 rest on.*
   as US-02 (no product behavior changes).
 - Refs: architecture §7, §10; REQ-2.7.
 - Depends on: US-01.
-- Status: In progress.
+- Status: In review (PR #12).
 
 ### US-04 — Command-execution port + Git adapter (`ports/exec`, `adapters/exec-cli`, `ports/git`, `adapters/git-cli`)
 
