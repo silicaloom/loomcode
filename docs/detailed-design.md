@@ -122,8 +122,9 @@ identical. Execution procedure for every mutating tool:
     resolution is an evidence name or a commit SHA (a fix; deferral is not
     permitted, REQ-4.2a/QG-2); deferral rationale text is accepted only for
     `non_blocking` findings. Required for every previously raised blocking finding), `developerDirection` (evidence name; required iff the subject is escalated, §6.4) | Subject PR open; its head == latest subject commit; every prior blocking finding has a resolution entry; escalated subjects carry `developerDirection` | Spawns the reviewer session (§6.1), awaits it, validates its single submitted verdict, records the round bound to the reviewed SHA, posts the round summary to the PR (above) |
-| `loomcode_submit_review` | 4, 5 | `roundId*`, `verdict*` (`pass` \| `changes_requested` \| `failed` — `failed` = the
-    session submitted no valid verdict, §6.1), `findings[]` (`{id, severity:
+| `loomcode_submit_review` | 4, 5 | `roundId*`, `verdict*` (`pass` \| `changes_requested` \| `failed` — `failed` = no valid verdict from the session — recorded by the plugin
+    itself via an internal path when the session submits nothing, twice,
+    or for a stale round (§6.1); no caller check applies to that path), `findings[]` (`{id, severity:
     blocking\|non_blocking, summary, refs[]}`). `skillVersion` is **not** an
     input: the plugin stamps it from its constant (architecture §7, REQ-2.7)
     into the review record | Caller is the plugin-created reviewer session for `roundId` (tool context exposes `sessionID`/`agent`; spike US-03 verifies, fallback §6.1) | Records findings verbatim; advances the review loop (§6.4). The reviewer agent's only write-capable tool |
@@ -183,7 +184,14 @@ Invalidated bindings on reconcile (§4.2) return the stage to the invalidated
 approval's gate (requirements → 1, architecture → 2) and likewise clear the
 binding, starting a fresh stage pass for that kind (the pass counter
 increments) — so a normal Stage-6 change and an invalidated binding converge
-on the same re-approval path.
+on the same re-approval path. A cleared binding is represented
+in §4.1 as `{commitSha: null, sourcePr: null, recordedAt: null, pass: n}`
+(the counter is retained; only the binding fields null out). Cascade:
+a requirements-only Stage-6 change leaves the architecture binding
+untouched, so re-binding requirements returns the stage straight to 3
+(no re-recording of the standing architecture approval is needed or
+accepted — `record_approval` with the same oid in a later pass is a
+no-op success only if that pass was opened for that kind).
 
 ## 3. Project configuration — `loomcode.json` (architecture §10 item 3)
 
@@ -236,10 +244,13 @@ project the release branch has no `loomcode.json` yet — `loomcode_init`
 just wrote it to the working tree. Until a config-bearing commit merges
 into the release branch, verification may fall back to the canonical
 checkout's working-tree `loomcode.json` **iff** its SHA-256 equals
-`project.configSha256` recorded by init at write time (§4.1). The fallback
-lapsing condition is presence: the first successful
-`git show <releaseBranch>:loomcode.json` retires it permanently, and from
-then on only the base-branch read applies. A task branch still never
+`project.configSha256` recorded by init at write time (§4.1). Lapse is
+recorded, not re-derived: the first successful
+`git show <releaseBranch>:loomcode.json` sets `project.configSource` to
+`"base-branch"` persistently (§4.1) and the fallback is never used again;
+if the file later disappears from the release branch, verification fails
+closed (`CONFIG_INVALID`) rather than resurrecting the fallback. A task
+branch still never
 supplies config in either mode.
 
 LoomCode's own values for this schema are the single normative statement in
@@ -255,7 +266,7 @@ LoomCode's own values for this schema are the single normative statement in
   "project": { "releaseBranch": "release/0.1.0", "defaultBranch": "main",
                "expectedStories": ["US-01", "…"],
                "verification": { "…": "the object as passed to init (§3 shape)" },
-               "configSha256": "…" },
+               "configSha256": "…", "configSource": "bootstrap-fallback" },
   "stage": 2,                                  // 1..7, transitions §2.5
   "approvals": {
     "requirements": { "commitSha": "…", "sourcePr": 2, "recordedAt": "…", "pass": 1 },
@@ -322,7 +333,9 @@ reaches the canonical store only through `loomcode_record_evidence`
 (§2.2): the agent writes output to `<worktree>/.loomcode/evidence-inbox/`
 (inside the worktree, never committed — covered twice over: init's
 root `.gitignore` entry `.loomcode/` (§2.2) and a self-ignoring
-`.gitignore` (`*` except `!.gitignore`) the plugin writes into the inbox
+`.gitignore` (a bare `*` — deliberately no `!.gitignore` negation,
+which would leave that file itself untracked and dirtying the tree in
+exactly the pre-merge window this covers) the plugin writes into the inbox
 on first use, so the guarantee holds in any worktree regardless of whether
 the root entry has merged yet), and the plugin **moves** it to
 `.loomcode/state/evidence/<name>` (copy, hash, then remove the inbox
@@ -366,7 +379,7 @@ after resolutions, so the PR record is complete even if local state is lost:
 
 `plan(config)` returns the ordered command list
 (`format, lint, syntax, boundaries?, unit, e2e`) from the validated §3 config
-read from the base branch; `boundaries` runs before `unit` so layering
+read from the base branch (§3, incl. the bootstrap fallback); `boundaries` runs before `unit` so layering
 violations fail fast. `loomcode_run_verification` executes them sequentially
 in the task worktree through `ports/exec` (shell string, cwd = worktree,
 per-command timeout from config; on timeout the process group is terminated
@@ -486,7 +499,11 @@ history is retained in the rounds list, only the counter restarts).
 round is followed by a fix commit, derived — never hand-set — by
 `core/review-loop`. Remember §2.2's resolution rule: a blocking finding
 closes only with fix evidence/SHA plus a passing re-review; deferral
-rationale closes `non_blocking` findings only.
+rationale closes `non_blocking` findings only. The reset is at
+acceptance by design: a `failed` round right after a developer-directed
+resume leaves the subject de-escalated with its fresh window (no second
+`developerDirection` needed) — merge stays blocked regardless, since a
+pass on that SHA is still required.
 
 ## 7. Git and GitHub adapters (architecture §5.1/§5.2)
 
@@ -593,7 +610,7 @@ Release-notes format (PR body of `release/*` → `main`, generated from state):
 ```markdown
 ## Release v<version>
 ### Stories merged
-- US-xx <title> (PR #n, commit <sha7>)
+- <US-id> <title> (PR #n, commit <sha7>)
 ### Verification
 - <per-command summary for the release head> (evidence refs)
 ### Reviews
