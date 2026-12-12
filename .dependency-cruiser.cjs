@@ -67,5 +67,8 @@ module.exports = {
   ],
   options: {
     doNotFollow: { path: "node_modules" },
+    // Include type-only dependencies in the graph so `import type` edges are
+    // rule-checked too (SS3.1 bans the import, not just value edges).
+    tsPreCompilationDeps: true,
   },
 };

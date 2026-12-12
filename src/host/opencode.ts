@@ -241,7 +241,12 @@ export async function register(
       agent.system =
         "You are the LoomCode reviewer. Review only; make no edits. Submit exactly one loomcode_submit_review verdict applying the design-principles skill.";
       agent.hidden = false;
-      agent.permissions = [];
+      // Empty permissions would inherit host defaults allowing edit/shell;
+      // deny both explicitly (exact tool-permission spellings are US-03's pin).
+      agent.permissions = [
+        { action: "edit", resource: "*", effect: "deny" },
+        { action: "shell", resource: "*", effect: "deny" },
+      ];
     });
     editor.update("loomcode-implementer", (agent) => {
       agent.name = "loomcode-implementer" as Agent.Name;

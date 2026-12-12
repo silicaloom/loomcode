@@ -11,7 +11,7 @@
     "format:check": "prettier --check \"src/**/*.{ts,js}\" \"test/**/*.ts\" \"scripts/*.mjs\" \"skills/**/*.md\" \"*.{json,js,cjs,ts}\"",
     "lint": "eslint src test scripts vitest.config.ts eslint.config.js .dependency-cruiser.cjs",
     "typecheck": "tsc --noEmit",
-    "boundaries": "depcruise src --config .dependency-cruiser.cjs",
+    "boundaries": "depcruise src skills --config .dependency-cruiser.cjs",
     "test:unit": "vitest run --project unit --coverage && node scripts/coverage-line.mjs",
     "test:e2e": "vitest run --project e2e"
   },

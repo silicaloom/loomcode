@@ -15,7 +15,7 @@ async function runBoundaries(
   try {
     const { stdout, stderr } = await execFileAsync(
       DEPCRUISE,
-      ["src", "--config", ".dependency-cruiser.cjs"],
+      ["src", "skills", "--config", ".dependency-cruiser.cjs"],
       { cwd },
     );
     return { code: 0, output: `${stdout}\n${stderr}` };
@@ -36,6 +36,7 @@ describe("AC-2.5 boundary proof (detailed design SS11.2)", () => {
       join(REPO_ROOT, ".dependency-cruiser.cjs"),
       join(dir, ".dependency-cruiser.cjs"),
     );
+    await mkdir(join(dir, "skills"), { recursive: true });
 
     const clean = await runBoundaries(dir);
     expect(clean.code).toBe(0);
@@ -54,5 +55,47 @@ describe("AC-2.5 boundary proof (detailed design SS11.2)", () => {
     const violated = await runBoundaries(dir);
     expect(violated.code).not.toBe(0);
     expect(violated.output).toContain("core-no-host-or-adapter");
+  }, 120_000);
+
+  it("a type-only core->adapter import also fails (SS3.1 rule 1 bans the import, not just value edges)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "loomcode-boundaries-type-"));
+    await cp(join(REPO_ROOT, "src"), join(dir, "src"), { recursive: true });
+    await cp(
+      join(REPO_ROOT, ".dependency-cruiser.cjs"),
+      join(dir, ".dependency-cruiser.cjs"),
+    );
+    await mkdir(join(dir, "skills"), { recursive: true });
+    await mkdir(join(dir, "src/adapters"), { recursive: true });
+    await mkdir(join(dir, "src/core"), { recursive: true });
+    await writeFile(
+      join(dir, "src/adapters/scratch-adapter.ts"),
+      "export interface ScratchAdapter { run(): void }\n",
+    );
+    await writeFile(
+      join(dir, "src/core/violation.ts"),
+      'import type { ScratchAdapter } from "../adapters/scratch-adapter.js";\nexport type Violation = ScratchAdapter;\n',
+    );
+
+    const violated = await runBoundaries(dir);
+    expect(violated.code).not.toBe(0);
+    expect(violated.output).toContain("core-no-host-or-adapter");
+  }, 120_000);
+
+  it("a skills->src import fails (SS3.1 rule 5 enforced in both directions)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "loomcode-boundaries-skills-"));
+    await cp(join(REPO_ROOT, "src"), join(dir, "src"), { recursive: true });
+    await cp(
+      join(REPO_ROOT, ".dependency-cruiser.cjs"),
+      join(dir, ".dependency-cruiser.cjs"),
+    );
+    await mkdir(join(dir, "skills"), { recursive: true });
+    await writeFile(
+      join(dir, "skills/evil.ts"),
+      'import { SKILL_ID } from "../src/host/opencode.js";\nexport const evil = SKILL_ID;\n',
+    );
+
+    const violated = await runBoundaries(dir);
+    expect(violated.code).not.toBe(0);
+    expect(violated.output).toContain("no-skills-to-src-imports");
   }, 120_000);
 });

@@ -114,6 +114,25 @@ describe("host registration (US-01 skeleton)", () => {
     for (const agent of fake.agents) {
       expect(agent.mode).toBe("subagent");
     }
+    // Reviewer independence must be permission-enforced, not prompt-only (SS6.2):
+    // empty permissions would inherit host defaults that allow edit and shell.
+    const reviewer = fake.agents.find((a) => a.id === "loomcode-reviewer");
+    expect(reviewer?.permissions).toContainEqual({
+      action: "edit",
+      resource: "*",
+      effect: "deny",
+    });
+    expect(reviewer?.permissions).toContainEqual({
+      action: "shell",
+      resource: "*",
+      effect: "deny",
+    });
+    const implementer = fake.agents.find(
+      (a) => a.id === "loomcode-implementer",
+    );
+    expect(implementer?.permissions).not.toContainEqual(
+      expect.objectContaining({ action: "edit", effect: "deny" }),
+    );
   });
 
   it("registers the design-principles skill under its architecture SS7 id", async () => {

@@ -27,6 +27,7 @@ const EXPECTED_TOOLS = [
 interface AgentInfo {
   id: string;
   mode: string;
+  permissions: Array<{ action: string; resource: string; effect: string }>;
 }
 
 function runOpencode(
@@ -177,6 +178,19 @@ describe("real OpenCode process load (US-01, detailed design SS11.3)", () => {
       "loomcode-reviewer",
     ]);
     expect(loomAgents.every((a) => a.mode === "subagent")).toBe(true);
+    // Reviewer must be permission-denied edit/shell in the real host, not prompt-only.
+    const reviewer = loomAgents.find((a) => a.id === "loomcode-reviewer");
+    const reviewerPermissions = reviewer?.permissions ?? [];
+    expect(
+      reviewerPermissions.some(
+        (p) => p.action === "edit" && p.effect === "deny",
+      ),
+    ).toBe(true);
+    expect(
+      reviewerPermissions.some(
+        (p) => p.action === "shell" && p.effect === "deny",
+      ),
+    ).toBe(true);
 
     // Tools + skill via the probe plugin's in-process transform snapshots.
     const toolIds = JSON.parse(
