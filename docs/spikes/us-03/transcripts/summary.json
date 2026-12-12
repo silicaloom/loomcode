@@ -1,0 +1,42 @@
+{
+  "model": "opencode/mimo-v2.6-flash-free",
+  "scratch": "/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us03-8c3Y6e",
+  "results": {
+    "serve-main": {
+      "verdict": "PASS",
+      "detail": "skillprobe=204 permbattery=204 reviewmech=204; 20 perm cases"
+    },
+    "serve-clean": {
+      "verdict": "PASS",
+      "detail": "skillprobe=204 permbattery=204 reviewmech=204; 20 perm cases"
+    },
+    "m1-identity-marker-build": {
+      "verdict": "PASS",
+      "detail": "execute ctx sessionID=ses_d95a884e3ffeRWISzUzXN1ei65 agent=build messageID=msg_26a577cd8001VbTjLd0wCtohP8 id=call_4cffcdd1fa55438e95b49d28 codemode=null keys=agent,id,messageID,progress,sessionID,signal,tool; hook sessionID=ses_d95a884e3ffeRWISzUzXN1ei65 agent=build"
+    },
+    "m2-reviewlike-shell": {
+      "verdict": "OBSERVED",
+      "detail": "shell marker present=true; evaluate effectIn=ask agents=zz03-reviewlike"
+    },
+    "m3-reviewlike-edit": {
+      "verdict": "OBSERVED",
+      "detail": "edit marker present=true; evaluate actions=shell:ask"
+    },
+    "m4-guarded-under-reviewlike": {
+      "verdict": "OBSERVED",
+      "detail": "guarded ran=false; evaluate=none"
+    },
+    "m5-guarded-under-build": {
+      "verdict": "OBSERVED",
+      "detail": "guarded ran=true; evaluate=none"
+    },
+    "m6-marker-under-reviewlike": {
+      "verdict": "OBSERVED",
+      "detail": "marker executed=true; evaluate=none; execute ctx agent=zz03-reviewlike"
+    },
+    "m7-clean-reviewlike-shell": {
+      "verdict": "OBSERVED",
+      "detail": "CLEAN config: shell marker present=true; evaluate effectIn=allow agents=zz03-cfgxform"
+    }
+  }
+}

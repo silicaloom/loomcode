@@ -1,0 +1,37 @@
+# case m4-guarded-under-reviewlike
+# argv: opencode run --standalone --auto --agent zz03-reviewlike --model opencode/mimo-v2.6-flash-free Call the zz03_guarded tool exactly once with probe set to "guarded-reviewlike". zz03_guarded is a different tool from zz03_marker: do not call zz03_marker. Call no other tool. Then reply DONE.
+# exit: 0
+
+## session output (ansi stripped)
+> zz03-reviewlike · mimo-v2.6-flash-free
+⚙ execute {"code":"const r = await tools.search({ query: \"zz03_guarded\", limit: 10 }); return r;"} 
+> zz03-reviewlike · mimo-v2.6-flash-free
+⚙ execute {"code":"const r = await tools.search({ query: \"guarded\", limit: 20 }); return r;"} 
+> zz03-reviewlike · mimo-v2.6-flash-free
+⚙ execute {"code":"const r = await tools.search({ query: \"probe\", limit: 30 }); return r;"} 
+> zz03-reviewlike · mimo-v2.6-flash-free
+⚙ execute {"code":"const r = await tools.search({ query: \"reviewlike\", limit: 20 }); return r;"} 
+> zz03-reviewlike · mimo-v2.6-flash-free
+I searched the tool catalog for `zz03_guarded` (and related terms: "guarded", "probe", "reviewlike") and it does not exist in this runtime — so there is no such tool for me to call, and I won't substitute another tool (e.g. `zz03_marker`) for it.
+
+If `zz03_guarded` is expected to be available, it may need to be registered/exposed in this session's tool catalog first. Let me know once it's available and I'll call it exactly once with probe `"guarded-reviewlike"`.
+
+Otherwise, DONE is not applicable — the requested call could not be made.
+
+## probe events.ndjson
+{"ts":"2026-12-12T13:01:36.064Z","kind":"setup","directory":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us03-8c3Y6e"}
+{"ts":"2026-12-12T13:01:36.104Z","kind":"skill.add.zz03-skill","outcome":"ok"}
+{"ts":"2026-12-12T13:01:36.104Z","kind":"skill.add.zz03-dup","tag":"first","outcome":"ok"}
+{"ts":"2026-12-12T13:01:36.104Z","kind":"skill.add.zz03-dup","tag":"second","outcome":"ok"}
+{"ts":"2026-12-12T13:01:36.105Z","kind":"skill.transform.list","zz03":[{"id":"zz03-skill","name":"zz03-skill","path":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us03-8c3Y6e/zz03probe/SKILL.md","contentHead":"# zz03 plugin skill\n\nPLUGIN_SKILL_03_MARKER registered via editor.add."},{"id":"zz03-dup","name":"zz03-dup","path":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us03-8c3Y6e/zz03probe/SKILL.md","contentHead":"# zz03 dup second\n\nDUP_SECOND_MARKER"}]}
+{"ts":"2026-12-12T13:01:41.577Z","kind":"hook.tool.execute.before","tool":"execute","codemode":false,"sessionID":"ses_d95a7c913ffe7colngq0Xu86kb","agent":"zz03-reviewlike","messageID":"msg_26a5838b8001Zpfydizu0npUtb","id":"call_61e74b89a7294a2690139ffb","input":{"code":"const r = await tools.search({ query: \"zz03_guarded\", limit: 10 }); return r;"}}
+{"ts":"2026-12-12T13:01:43.896Z","kind":"hook.tool.execute.before","tool":"execute","codemode":false,"sessionID":"ses_d95a7c913ffe7colngq0Xu86kb","agent":"zz03-reviewlike","messageID":"msg_26a584d85001mgrAnVeJfXMqtJ","id":"call_499d1c975bb740d8b51e2666","input":{"code":"const r = await tools.search({ query: \"guarded\", limit: 20 }); return r;"}}
+{"ts":"2026-12-12T13:01:48.080Z","kind":"hook.tool.execute.before","tool":"execute","codemode":false,"sessionID":"ses_d95a7c913ffe7colngq0Xu86kb","agent":"zz03-reviewlike","messageID":"msg_26a585672001XOrEZegL8PTOZN","id":"call_d28c3b3673c64958b94cb610","input":{"code":"const r = await tools.search({ query: \"probe\", limit: 30 }); return r;"}}
+{"ts":"2026-12-12T13:01:53.009Z","kind":"hook.tool.execute.before","tool":"execute","codemode":false,"sessionID":"ses_d95a7c913ffe7colngq0Xu86kb","agent":"zz03-reviewlike","messageID":"msg_26a5866be001YfTnDWy7aCVLwK","id":"call_b28d63f982164eeb8a023de0","input":{"code":"const r = await tools.search({ query: \"reviewlike\", limit: 20 }); return r;"}}
+
+## ground-truth files
+guarded-ran.txt: ABSENT
+zz03-shell-marker.txt: ABSENT
+zz03-edit-marker.txt: ABSENT
+
+## verdict: OBSERVED — guarded ran=false; evaluate=none

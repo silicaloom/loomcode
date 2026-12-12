@@ -1,0 +1,6 @@
+{
+  "name": "zz03-probe",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./index.mjs" }
+}

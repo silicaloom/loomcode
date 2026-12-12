@@ -1,0 +1,25 @@
+# case m5-guarded-under-build
+# argv: opencode run --standalone --auto --model opencode/mimo-v2.6-flash-free Call the zz03_guarded tool exactly once with probe set to "guarded-build". Call no other tool. Then reply DONE.
+# exit: 0
+
+## session output (ansi stripped)
+> build · mimo-v2.6-flash-free
+⚙ guarded {"probe":"guarded-build"} 
+> build · mimo-v2.6-flash-free
+DONE
+
+## probe events.ndjson
+{"ts":"2026-12-12T13:02:07.988Z","kind":"setup","directory":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us03-8c3Y6e"}
+{"ts":"2026-12-12T13:02:08.029Z","kind":"skill.add.zz03-skill","outcome":"ok"}
+{"ts":"2026-12-12T13:02:08.029Z","kind":"skill.add.zz03-dup","tag":"first","outcome":"ok"}
+{"ts":"2026-12-12T13:02:08.029Z","kind":"skill.add.zz03-dup","tag":"second","outcome":"ok"}
+{"ts":"2026-12-12T13:02:08.029Z","kind":"skill.transform.list","zz03":[{"id":"zz03-skill","name":"zz03-skill","path":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us03-8c3Y6e/zz03probe/SKILL.md","contentHead":"# zz03 plugin skill\n\nPLUGIN_SKILL_03_MARKER registered via editor.add."},{"id":"zz03-dup","name":"zz03-dup","path":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us03-8c3Y6e/zz03probe/SKILL.md","contentHead":"# zz03 dup second\n\nDUP_SECOND_MARKER"}]}
+{"ts":"2026-12-12T13:02:12.494Z","kind":"hook.tool.execute.before","tool":"guarded","codemode":false,"sessionID":"ses_d95a74c5cffelTJ7bU5YLMKu3k","agent":"build","messageID":"msg_26a58b563001hwHfxGq598a6LR","id":"call_f0551528f4244eb396b95d46","input":{"probe":"guarded-build"}}
+{"ts":"2026-12-12T13:02:12.498Z","kind":"tool.guarded.execute","input":{"probe":"guarded-build"},"ctx":{"present":true,"sessionID":"ses_d95a74c5cffelTJ7bU5YLMKu3k","agent":"build","messageID":"msg_26a58b563001hwHfxGq598a6LR","id":"call_f0551528f4244eb396b95d46","codemode":null,"hasSignal":true,"signalAbortedType":"boolean","hasProgress":true,"hasTool":true,"keys":["agent","id","messageID","progress","sessionID","signal","tool"]}}
+
+## ground-truth files
+guarded-ran.txt: {"input":{"probe":"guarded-build"},"ctx":{"present":true,"sessionID":"ses_d95a74c5cffelTJ7bU5YLMKu3k","agent":"build","messageID":"msg_26a58b563001hwHfxGq598a6LR","id":"call_f0551528f4244eb396b95d46","codemode":null,"hasSignal":true,"signalAbortedType":"boolean","hasProgress":true,"hasTool":true,"keys":["agent","id","messageID","progress","sessionID","signal","tool"]}}
+zz03-shell-marker.txt: ABSENT
+zz03-edit-marker.txt: ABSENT
+
+## verdict: OBSERVED — guarded ran=true; evaluate=none
