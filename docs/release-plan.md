@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Draft — for independent review (REQ-2.2, QG-2) |
+| Status | Independently reviewed and merged into `release/0.1.0` by PR #6 (REQ-2.2, QG-2); entry gates satisfied — implementation stories in SS3 proceed serially |
 | Date | 2026-12-12 |
 | Requirements | [requirements.md](requirements.md) v0.1.0 (approved; PR #2) |
 | Architecture | [architecture.md](architecture.md) (approved 2026-12-12; PR #3 merged into `release/0.1.0`) |

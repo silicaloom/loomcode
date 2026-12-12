@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "verification": {
+    "commands": {
+      "format": "npm run format:check",
+      "lint": "npm run lint",
+      "syntax": "npm run typecheck",
+      "boundaries": "npm run boundaries",
+      "unit": "npm run test:unit",
+      "e2e": "npm run test:e2e"
+    }
+  },
+  "coverage": {
+    "target": { "lines": 0.8 }
+  }
+}
