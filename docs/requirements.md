@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Approved — developer approval recorded 2026-12-11 (bound to the exact merged revision of this document per DEC-01); architecture gate completes when this revision's PR merges into the target release branch (REQ-1.6) |
+| Status | Approved — developer approval recorded 2026-12-11 (bound to the exact merged revision of this document per DEC-01); REQ-1.6 gate completed when PR #2 merged this revision into `release/0.1.0` at `f700219` |
 | Version | 0.1.0 |
 | Date | 2026-12-11 |
 | Source | [idea.md](idea.md) |
@@ -12,8 +12,8 @@
 > approved a revision of this document and that revision's PR has merged into
 > the target release branch (see [REQ-1.6](#51-stage-1--define-and-approve-the-requirements)).
 > This revision was approved by the developer on 2026-12-11, adopting the
-> recommendations for DEC-01…DEC-11 as recorded in §11; the gate completes
-> when its PR merges into the target release branch.
+> recommendations for DEC-01…DEC-11 as recorded in §11; the gate completed
+> when PR #2 merged this revision into `release/0.1.0` at `f700219`.
 
 ## 1. Purpose and Vision
 
@@ -439,15 +439,17 @@ step is no longer performed manually for LoomCode.
 ### 7.3 Current state at draft creation (2026-12-11)
 
 - Repository `silicaloom/loomcode` exists with `main` and `docs/idea.md`.
-- This requirements document is the first workflow artifact; no release
-  branch, plugin code, or automated gates exist yet.
+- This requirements document is the first workflow artifact; `release/0.1.0`
+  existed as the target branch of PR #2, and no plugin code or automated gates
+  exist yet.
 - Manual evidence for this draft: traceability check against every section of
   `idea.md` (§9; 38/38 clause checks) and link/anchor validation, recorded
-  with the PR that proposes this document.
-- Approval (post-draft): the developer approved this requirements revision on
-  2026-12-11 ("approve requirements", recorded in the approving PR). Per
-  DEC-01 the approval binds to the exact revision merged into `release/0.1.0`;
-  architecture design begins only after that merge (REQ-1.6).
+  with PR #2, which proposed this document.
+- Approval and merge (post-draft): the developer approved this requirements
+  revision on 2026-12-11 ("approve requirements", recorded in the approving
+  PR). Per DEC-01 the approval binds to the exact revision merged into
+  `release/0.1.0`; PR #2 merged that revision at `f700219`, satisfying
+  REQ-1.6, and architecture design began after that merge.
 
 ### 7.4 Optional tooling
 
