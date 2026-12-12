@@ -31,7 +31,9 @@ From the approved requirements, the decisions below are forced by:
 
 LoomCode v1 is a single OpenCode V2 **server-part** plugin package
 (DEC-06, §5). It registers a small set of `loomcode_*` tools, commands, one
-reviewer subagent, and one skill with the host, and it owns all deterministic
+reviewer subagent, permission profiles for its registered agents (including
+an implementer profile applied to the host's implementing agent, §5.3), and
+one skill with the host, and it owns all deterministic
 workflow steps behind those tools. Agents (human-directed main agent,
 implementing agent, reviewer) exercise judgment *through* the tools; the
 plugin's own stage advancement, merge, and tag operations exist only behind
@@ -67,7 +69,7 @@ nothing host-, Git-, GitHub-, or filesystem-specific.
 | `core/state` | Pure reconcile/validation logic over saved state (§4); schema-versioned. Performs no IO itself | `reconcile(saved, gitFacts, githubFacts) → ReconciledState` |
 | `ports/state` | Persistence interface for workflow state + evidence files, owned by core | `load()`, `save(state)`, `putEvidence(name, bytes)`, `evidence(name)` |
 | `ports/git` | Git operations behind an interface: worktree/branch, status, push, tag | interface only in core |
-| `ports/github` | PR create/list/merge-state/tag-lookup behind an interface | interface only in core |
+| `ports/github` | PR create/list/merge-state, tag-lookup, and branch-protection-lookup (§5.3 layer 4) behind an interface | interface only in core |
 | `adapters/git-cli` | Implements `ports/git` by executing `git` | implements `ports/git` |
 | `adapters/gh-cli` | Implements `ports/github` by executing `gh` (§5) | implements `ports/github` |
 | `adapters/fs-state` | Implements `ports/state` on the local filesystem (§4) | implements `ports/state` |
@@ -91,8 +93,10 @@ in the local verification set (QG-4):
 3. `host/**` MUST NOT import `adapters/**` directly — composition happens in
    the plugin entrypoint (`src/index.ts`), the single composition root.
 4. No circular dependencies anywhere (dependency-cruiser `no-circular`).
-5. `skills/**` is content only: no imports from or into `src/**`; the host
-   adapter reads skill content through the `deps` it is handed.
+5. `skills/**` is content only: no TypeScript imports in either direction
+   between `skills/**` and `src/**`. The composition root (`src/index.ts`)
+   may read skill files *as data* and inject the content via `deps`, which
+   the host adapter then hands to the skill registration.
 6. Intra-core direction: `core/workflow` sits on top and depends on
    `core/review-loop`, `core/verify`, and `core/state`; none of those three
    may import `core/workflow`.
@@ -145,11 +149,12 @@ count is small and boundary rules catch the failure modes that matter here.
 - **Contents:** current stage, task/PR links, approval bindings (exact
   commit SHAs per DEC-01), review rounds bound to reviewed commit SHAs,
   verification results bound to the commit they ran on, escalation state.
-- **Resume (REQ-7.2):** on load, `core/state.reconcile` re-checks every
-  binding against Git (current branch/HEAD/worktrees) and GitHub (PR state,
-  mergeability) through the ports; any contradiction invalidates the affected
-  gate decision and forces re-check. Completed merges/tags discovered on
-  GitHub are recorded, never repeated (NFR-2).
+- **Resume (REQ-7.2):** on load, the caller fetches current facts via the
+  ports (Git branch/HEAD/worktrees; GitHub PR state, mergeability) and
+  passes them to the pure `core/state.reconcile`, which re-checks every
+  saved binding against those facts; any contradiction invalidates the
+  affected gate decision and forces re-check. Completed merges/tags
+  discovered on GitHub are recorded, never repeated (NFR-2).
 
 Rejected alternatives:
 
@@ -230,8 +235,9 @@ first Stage-4 implementation task. The spike decides only whether layers
 1–3 are backed by tool/shell hooks; it does **not** affect layer 4 or the
 tool-only surface, which are the enforcement of record until then. If the
 spike shows a hook is non-blocking, that hook is simply not relied upon —
-the architecture does not change, but QG-6's in-host enforcement then rests
-on layers 1, 2, and 4, and the PR record must say so.
+the architecture does not change, but in-host enforcement then rests on
+layers 1–2 with QG-6 backstopped by the GitHub-side layer 4, and the PR
+record must say so.
 
 ## 6. Project configuration (DEC-03) and LoomCode's own quality set (DEC-04)
 
