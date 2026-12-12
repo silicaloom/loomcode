@@ -1,19 +1,17 @@
 # case c2-tool-hook-deny
-# argv: opencode run --standalone --auto --model github-copilot/claude-haiku-5.5 Call the zzspike_marker tool exactly once with probe set to "ZZSPIKE_TOOL_HOOK_DENY". Call no other tool. Then reply DONE.
+# argv: opencode run --standalone --auto --model opencode/mimo-v2.6-flash-free Call the zzspike_marker tool exactly once with probe set to "ZZSPIKE_TOOL_HOOK_DENY". Call no other tool. Then reply DONE.
 # exit: 0
 
 ## session output (ansi stripped)
-> build · claude-haiku-5.5
+> build · mimo-v2.6-flash-free
 ✗ marker {"probe":"ZZSPIKE_TOOL_HOOK_DENY"} failed
 Error: ZZSPIKE_DENY tool.execute.before blocked this call
-> build · claude-haiku-5.5
+> build · mimo-v2.6-flash-free
 DONE
 
-The marker call was blocked by a `tool.execute.before` hook (`ZZSPIKE_DENY`), so the probe did not run. The tool is registered as `marker`, not `zzspike_marker`; I used the name that matches the spike probe description.
-
 ## probe events.ndjson
-{"ts":"2026-12-12T12:18:48.448Z","kind":"setup","directory":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-BPXqNc"}
-{"ts":"2026-12-12T12:18:54.010Z","kind":"hook.tool.execute.before","tool":"marker","codemode":false,"sessionID":"ses_d95cef6d0ffe6Sw9m7cjYxChpd","agent":"build","messageID":"msg_26a310ac8001TYjwz6vuluXbkP","id":"toolu_01RWfubBmxzvtgdFDhCvyepY","input":{"probe":"ZZSPIKE_TOOL_HOOK_DENY"},"hasInfo":true,"infoName":"marker","infoId":"marker"}
+{"ts":"2026-12-12T12:27:21.791Z","kind":"setup","directory":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-dEJEM8"}
+{"ts":"2026-12-12T12:27:30.363Z","kind":"hook.tool.execute.before","tool":"marker","codemode":false,"sessionID":"ses_d95c72189ffeCrtRaK3SBG8lba","agent":"build","messageID":"msg_26a38e008001P9Fu7Ys4pjs1Zn","id":"call_add2b3bcb91045a58b2e0292","input":{"probe":"ZZSPIKE_TOOL_HOOK_DENY"},"hasInfo":true,"infoName":"marker","infoId":"marker"}
 
 ## marker files
 tool-ran.txt: ABSENT

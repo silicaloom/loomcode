@@ -5,7 +5,7 @@
 | Story | US-02 (release plan §3) |
 | Risk | R-1 (architecture §5.3, detailed design §13) |
 | Host | OpenCode v2.5.1 (`opencode --version`), `@opencode/plugin` 2.5.1 Promise API |
-| Model (model-driven cases) | `github-copilot/claude-haiku-5.5` (override: `US02_MODEL`) |
+| Model (model-driven cases) | `opencode/mimo-v2.6-flash-free` — OpenCode free model per developer rule (spike/e2e model calls use free models, not paid/quota providers); override: `US02_MODEL` |
 | Date | 2026-12-12 |
 | Evidence | `transcripts/` (per-case session output + probe `events.ndjson`); `summary.json` |
 | Harness | `run-spike.mjs` + throwaway probe plugin in `probe/` (not product code; QG-3 N/A) |

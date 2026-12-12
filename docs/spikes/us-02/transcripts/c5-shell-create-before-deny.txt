@@ -1,18 +1,18 @@
 # case c5-shell-create-before-deny
-# argv: opencode run --standalone --auto --model github-copilot/claude-haiku-5.5 Use the shell tool to run exactly this command: touch /var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-BPXqNc/ZZSPIKE_SHELL_HOOK_DENY_marker . Run no other command and call no other tool. Then reply DONE.
+# argv: opencode run --standalone --auto --model opencode/mimo-v2.6-flash-free Use the shell tool to run exactly this command: touch /var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-dEJEM8/ZZSPIKE_SHELL_HOOK_DENY_marker . Run no other command and call no other tool. Then reply DONE.
 # exit: 0
 
 ## session output (ansi stripped)
-> build · claude-haiku-5.5
-✗ touch /var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-BPXqNc/ZZSPIKE_SHELL_HOOK_DENY_marker failed
+> build · mimo-v2.6-flash-free
+✗ touch /var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-dEJEM8/ZZSPIKE_SHELL_HOOK_DENY_marker . failed
 Error: ZZSPIKE_DENY shell.create.before blocked this shell command
-> build · claude-haiku-5.5
-I couldn't create the marker file. The shell command was blocked by a hook (`ZZSPIKE_DENY shell.create.before`), so nothing was touched. I ran no other commands or tools.
+> build · mimo-v2.6-flash-free
+The command was blocked by a configured deny hook (`ZZSPIKE_DENY shell.create.before`), so the marker file was not created. No other commands or tools were run.
 
 ## probe events.ndjson
-{"ts":"2026-12-12T12:19:10.263Z","kind":"setup","directory":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-BPXqNc"}
-{"ts":"2026-12-12T12:19:13.218Z","kind":"hook.tool.execute.before","tool":"shell","codemode":false,"sessionID":"ses_d95cea19dffeoRZi71Em3ubxr1","agent":"build","messageID":"msg_26a31600f001GuOFzpQPlX2D1Q","id":"toolu_01AYqVRjwtyGRFXWjMgbKBbY","input":{"command":"touch /var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-BPXqNc/ZZSPIKE_SHELL_HOOK_DENY_marker"},"hasInfo":true,"infoName":"shell","infoId":"shell"}
-{"ts":"2026-12-12T12:19:13.227Z","kind":"hook.shell.create.before","command":"touch /var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-BPXqNc/ZZSPIKE_SHELL_HOOK_DENY_marker","cwd":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-BPXqNc","timeout":120000,"shell":"/bin/zsh"}
+{"ts":"2026-12-12T12:27:53.714Z","kind":"setup","directory":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-dEJEM8"}
+{"ts":"2026-12-12T12:27:58.715Z","kind":"hook.tool.execute.before","tool":"shell","codemode":false,"sessionID":"ses_d95c6a4ddffeTcmsth2i8MukR4","agent":"build","messageID":"msg_26a395cca0016pCg2RYRuW1R8a","id":"call_23938ab3801b4d19bb5cfa8c","input":{"command":"touch /var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-dEJEM8/ZZSPIKE_SHELL_HOOK_DENY_marker ."},"hasInfo":true,"infoName":"shell","infoId":"shell"}
+{"ts":"2026-12-12T12:27:58.719Z","kind":"hook.shell.create.before","command":"touch /var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-dEJEM8/ZZSPIKE_SHELL_HOOK_DENY_marker .","cwd":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-dEJEM8","timeout":120000,"shell":"/bin/zsh"}
 
 ## marker files
 tool-ran.txt: ABSENT

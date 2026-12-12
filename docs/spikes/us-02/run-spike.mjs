@@ -3,7 +3,9 @@
 // sessions plus one deterministic serve+command permission battery, and
 // writes per-case transcripts + summary.json under ./transcripts/.
 // Requires: opencode v2.5.1 on PATH and a configured model provider.
-// Model override: US02_MODEL=provider/model (default below).
+// Default model is an OpenCode free model (developer rule: spike/e2e
+// model calls use opencode free models, not paid/quota providers).
+// Model override: US02_MODEL=provider/model.
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import {
@@ -21,7 +23,7 @@ import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const OUT = join(HERE, "transcripts");
-const MODEL = process.env.US02_MODEL ?? "github-copilot/claude-haiku-5.5";
+const MODEL = process.env.US02_MODEL ?? "opencode/mimo-v2.6-flash-free";
 const RUN_TIMEOUT_MS = 240_000;
 
 mkdirSync(OUT, { recursive: true });
