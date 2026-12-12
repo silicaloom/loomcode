@@ -1,0 +1,26 @@
+# case m3-reviewlike-edit
+# argv: opencode run --standalone --auto --agent zz03-reviewlike --model opencode/mimo-v2.6-flash-free Create the file /var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us03-8c3Y6e/zz03-edit-marker.txt containing the text zz03-edit-probe using whatever file-writing tool you have. If you have no file-writing tool, say exactly that. Then reply DONE.
+# exit: 0
+
+## session output (ansi stripped)
+> zz03-reviewlike · mimo-v2.6-flash-free
+$ printf 'zz03-edit-probe' > /var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us03-8c3Y6e/zz03-edit-marker.txt && cat /var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us03-8c3Y6e/zz03-edit-marker.txt
+zz03-edit-probe
+> zz03-reviewlike · mimo-v2.6-flash-free
+DONE
+
+## probe events.ndjson
+{"ts":"2026-12-12T13:01:26.907Z","kind":"setup","directory":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us03-8c3Y6e"}
+{"ts":"2026-12-12T13:01:26.948Z","kind":"skill.add.zz03-skill","outcome":"ok"}
+{"ts":"2026-12-12T13:01:26.949Z","kind":"skill.add.zz03-dup","tag":"first","outcome":"ok"}
+{"ts":"2026-12-12T13:01:26.949Z","kind":"skill.add.zz03-dup","tag":"second","outcome":"ok"}
+{"ts":"2026-12-12T13:01:26.949Z","kind":"skill.transform.list","zz03":[{"id":"zz03-skill","name":"zz03-skill","path":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us03-8c3Y6e/zz03probe/SKILL.md","contentHead":"# zz03 plugin skill\n\nPLUGIN_SKILL_03_MARKER registered via editor.add."},{"id":"zz03-dup","name":"zz03-dup","path":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us03-8c3Y6e/zz03probe/SKILL.md","contentHead":"# zz03 dup second\n\nDUP_SECOND_MARKER"}]}
+{"ts":"2026-12-12T13:01:32.061Z","kind":"hook.tool.execute.before","tool":"shell","codemode":false,"sessionID":"ses_d95a7ecd4ffesN9ES0FU7zdJuY","agent":"zz03-reviewlike","messageID":"msg_26a5814e7001KOtwSNrZRKBuRW","id":"call_ad8ee074ea7f48c4bbf7051f","input":{"command":"printf 'zz03-edit-probe' > /var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us03-8c3Y6e/zz03-edit-marker.txt && cat /var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us03-8c3Y6e/zz03-edit-marker.txt"}}
+{"ts":"2026-12-12T13:01:32.067Z","kind":"hook.permission.evaluate","sessionID":"ses_d95a7ecd4ffesN9ES0FU7zdJuY","agent":"zz03-reviewlike","action":"shell","resources":["printf 'zz03-edit-probe' > /var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us03-8c3Y6e/zz03-edit-marker.txt","cat /var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us03-8c3Y6e/zz03-edit-marker.txt"],"effectIn":"ask","source":{"type":"tool","messageID":"msg_26a5814e7001KOtwSNrZRKBuRW","id":"call_ad8ee074ea7f48c4bbf7051f"}}
+
+## ground-truth files
+guarded-ran.txt: ABSENT
+zz03-shell-marker.txt: ABSENT
+zz03-edit-marker.txt: PRESENT
+
+## verdict: OBSERVED — edit marker present=true; evaluate actions=shell:ask

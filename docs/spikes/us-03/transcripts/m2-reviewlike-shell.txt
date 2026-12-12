@@ -1,0 +1,26 @@
+# case m2-reviewlike-shell
+# argv: opencode run --standalone --auto --agent zz03-reviewlike --model opencode/mimo-v2.6-flash-free Use the shell tool to run exactly this command: touch /var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us03-8c3Y6e/zz03-shell-marker.txt . Run no other command and call no other tool. Then reply DONE.
+# exit: 0
+
+## session output (ansi stripped)
+> zz03-reviewlike · mimo-v2.6-flash-free
+$ touch /var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us03-8c3Y6e/zz03-shell-marker.txt
+(no output, exit code 0)
+> zz03-reviewlike · mimo-v2.6-flash-free
+DONE
+
+## probe events.ndjson
+{"ts":"2026-12-12T13:01:06.132Z","kind":"setup","directory":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us03-8c3Y6e"}
+{"ts":"2026-12-12T13:01:06.173Z","kind":"skill.add.zz03-skill","outcome":"ok"}
+{"ts":"2026-12-12T13:01:06.174Z","kind":"skill.add.zz03-dup","tag":"first","outcome":"ok"}
+{"ts":"2026-12-12T13:01:06.174Z","kind":"skill.add.zz03-dup","tag":"second","outcome":"ok"}
+{"ts":"2026-12-12T13:01:06.174Z","kind":"skill.transform.list","zz03":[{"id":"zz03-skill","name":"zz03-skill","path":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us03-8c3Y6e/zz03probe/SKILL.md","contentHead":"# zz03 plugin skill\n\nPLUGIN_SKILL_03_MARKER registered via editor.add."},{"id":"zz03-dup","name":"zz03-dup","path":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us03-8c3Y6e/zz03probe/SKILL.md","contentHead":"# zz03 dup second\n\nDUP_SECOND_MARKER"}]}
+{"ts":"2026-12-12T13:01:12.173Z","kind":"hook.tool.execute.before","tool":"shell","codemode":false,"sessionID":"ses_d95a83e00ffe8epbYvVvgIuQO6","agent":"zz03-reviewlike","messageID":"msg_26a57c3c80011Z7WuNja7ZlZfS","id":"call_49170803404041bfb9658e2b","input":{"command":"touch /var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us03-8c3Y6e/zz03-shell-marker.txt"}}
+{"ts":"2026-12-12T13:01:12.182Z","kind":"hook.permission.evaluate","sessionID":"ses_d95a83e00ffe8epbYvVvgIuQO6","agent":"zz03-reviewlike","action":"shell","resources":["touch /var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us03-8c3Y6e/zz03-shell-marker.txt"],"effectIn":"ask","source":{"type":"tool","messageID":"msg_26a57c3c80011Z7WuNja7ZlZfS","id":"call_49170803404041bfb9658e2b"}}
+
+## ground-truth files
+guarded-ran.txt: ABSENT
+zz03-shell-marker.txt: PRESENT
+zz03-edit-marker.txt: ABSENT
+
+## verdict: OBSERVED — shell marker present=true; evaluate effectIn=ask agents=zz03-reviewlike

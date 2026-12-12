@@ -1,0 +1,25 @@
+# case m1-identity-marker-build
+# argv: opencode run --standalone --auto --model opencode/mimo-v2.6-flash-free Call the zz03_marker tool exactly once with probe set to "identity-check". Call no other tool. Then reply DONE.
+# exit: 0
+
+## session output (ansi stripped)
+> build · mimo-v2.6-flash-free
+⚙ marker {"probe":"identity-check"} 
+> build · mimo-v2.6-flash-free
+DONE
+
+## probe events.ndjson
+{"ts":"2026-12-12T13:00:47.979Z","kind":"setup","directory":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us03-8c3Y6e"}
+{"ts":"2026-12-12T13:00:48.020Z","kind":"skill.add.zz03-skill","outcome":"ok"}
+{"ts":"2026-12-12T13:00:48.020Z","kind":"skill.add.zz03-dup","tag":"first","outcome":"ok"}
+{"ts":"2026-12-12T13:00:48.020Z","kind":"skill.add.zz03-dup","tag":"second","outcome":"ok"}
+{"ts":"2026-12-12T13:00:48.020Z","kind":"skill.transform.list","zz03":[{"id":"zz03-skill","name":"zz03-skill","path":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us03-8c3Y6e/zz03probe/SKILL.md","contentHead":"# zz03 plugin skill\n\nPLUGIN_SKILL_03_MARKER registered via editor.add."},{"id":"zz03-dup","name":"zz03-dup","path":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us03-8c3Y6e/zz03probe/SKILL.md","contentHead":"# zz03 dup second\n\nDUP_SECOND_MARKER"}]}
+{"ts":"2026-12-12T13:01:01.276Z","kind":"hook.tool.execute.before","tool":"marker","codemode":false,"sessionID":"ses_d95a884e3ffeRWISzUzXN1ei65","agent":"build","messageID":"msg_26a577cd8001VbTjLd0wCtohP8","id":"call_4cffcdd1fa55438e95b49d28","input":{"probe":"identity-check"}}
+{"ts":"2026-12-12T13:01:01.279Z","kind":"tool.marker.execute","input":{"probe":"identity-check"},"ctx":{"present":true,"sessionID":"ses_d95a884e3ffeRWISzUzXN1ei65","agent":"build","messageID":"msg_26a577cd8001VbTjLd0wCtohP8","id":"call_4cffcdd1fa55438e95b49d28","codemode":null,"hasSignal":true,"signalAbortedType":"boolean","hasProgress":true,"hasTool":true,"keys":["agent","id","messageID","progress","sessionID","signal","tool"]}}
+
+## ground-truth files
+guarded-ran.txt: ABSENT
+zz03-shell-marker.txt: ABSENT
+zz03-edit-marker.txt: ABSENT
+
+## verdict: PASS — execute ctx sessionID=ses_d95a884e3ffeRWISzUzXN1ei65 agent=build messageID=msg_26a577cd8001VbTjLd0wCtohP8 id=call_4cffcdd1fa55438e95b49d28 codemode=null keys=agent,id,messageID,progress,sessionID,signal,tool; hook sessionID=ses_d95a884e3ffeRWISzUzXN1ei65 agent=build

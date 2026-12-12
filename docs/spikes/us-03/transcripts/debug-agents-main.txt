@@ -1,0 +1,2 @@
+# debug agents (main) exit=0 missing=none
+# full listing: debug-agents-main.json

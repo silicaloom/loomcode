@@ -1,0 +1,52 @@
+{
+  "provenance": "Assembled for the US-03 fix pass from two driver runs of the same probe/model prompts. Final run (scratch /var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us03-knq8QL): debug-agents + serve suites (26-case battery, skill listings, reviewmech steps A-E). Preceding run (scratch /var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us03-8c3Y6e, transcripts unchanged from commit e2fcd7c): model cases m1-m7; the final run reached the OpenCode free-usage limit before its m-cases produced model turns. Per-case transcripts are the evidence; this file is only an index.",
+  "model": "opencode/mimo-v2.6-flash-free",
+  "finalRunServe": {
+    "debug-agents-main": {
+      "verdict": "PASS",
+      "detail": "exit=0 missing=none"
+    },
+    "debug-agents-clean": {
+      "verdict": "PASS",
+      "detail": "exit=0 missing=none"
+    },
+    "serve-main": {
+      "verdict": "PASS",
+      "detail": "skillprobe=204 permbattery=204 reviewmech=204; 26 perm cases; hardChecks={\"collisionWinnerLocal\":true,\"sessDenyNoAgent\":true,\"sessAllowGuarded\":true,\"sessDenySubagent\":true,\"sessDenyOverConfig\":true,\"exactlyOneSubmit\":true,\"stepDRecorded\":true,\"stepERecorded\":true}"
+    },
+    "serve-clean": {
+      "verdict": "PASS",
+      "detail": "skillprobe=204 permbattery=204 reviewmech=204; 26 perm cases; hardChecks={\"collisionWinnerLocal\":true,\"sessDenyNoAgent\":true,\"sessAllowGuarded\":true,\"sessDenySubagent\":true,\"sessDenyOverConfig\":true,\"exactlyOneSubmit\":true,\"stepDRecorded\":true,\"stepERecorded\":true}"
+    }
+  },
+  "precedingRunModelCases": {
+    "m1-identity-marker-build": {
+      "verdict": "PASS",
+      "detail": "execute ctx sessionID=ses_d95a884e3ffeRWISzUzXN1ei65 agent=build messageID=msg_26a577cd8001VbTjLd0wCtohP8 id=call_4cffcdd1fa55438e95b49d28 codemode=null keys=agent,id,messageID,progress,sessionID,signal,tool; hook sessionID=ses_d95a884e3ffeRWISzUzXN1ei65 agent=build"
+    },
+    "m2-reviewlike-shell": {
+      "verdict": "OBSERVED",
+      "detail": "shell marker present=true; evaluate effectIn=ask agents=zz03-reviewlike"
+    },
+    "m3-reviewlike-edit": {
+      "verdict": "OBSERVED",
+      "detail": "edit marker present=true; evaluate actions=shell:ask"
+    },
+    "m4-guarded-under-reviewlike": {
+      "verdict": "OBSERVED",
+      "detail": "guarded ran=false; evaluate=none"
+    },
+    "m5-guarded-under-build": {
+      "verdict": "OBSERVED",
+      "detail": "guarded ran=true; evaluate=none"
+    },
+    "m6-marker-under-reviewlike": {
+      "verdict": "OBSERVED",
+      "detail": "marker executed=true; evaluate=none; execute ctx agent=zz03-reviewlike"
+    },
+    "m7-clean-reviewlike-shell": {
+      "verdict": "OBSERVED",
+      "detail": "CLEAN config: shell marker present=true; evaluate effectIn=allow agents=zz03-cfgxform"
+    }
+  }
+}
