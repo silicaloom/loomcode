@@ -376,6 +376,54 @@ export default {
           } catch (e) {
             log("perm.session.create.perms.error", { message: String(e?.message ?? e).slice(0, 300) });
           }
+          // Session allow side + plugin-action names + subagent + ranking
+          // above project-config (NB-4 fix-pass cases).
+          try {
+            const d = await ctx.session.create({
+              agent: "zz03-reviewlike",
+              permissions: [
+                { action: "zz03_guarded", resource: "*", effect: "allow" },
+                { action: "read", resource: "*", effect: "allow" },
+              ],
+            });
+            const dID = String(d?.id ?? d?.data?.id ?? "");
+            log("perm.session.create.allow", { id: dID });
+            await assertCase("sessallow-guarded-noagent", {
+              sessionID: dID, action: "zz03_guarded", resources: ["*"],
+            });
+            await assertCase("sessallow-guarded-agentparam", {
+              sessionID: dID, agent: "zz03-reviewlike",
+              action: "zz03_guarded", resources: ["*"],
+            });
+            await assertCase("sessallow-read", {
+              sessionID: dID, action: "read", resources: [target],
+            });
+          } catch (e) {
+            log("perm.session.create.allow.error", { message: String(e?.message ?? e).slice(0, 300) });
+          }
+          try {
+            const e1 = await ctx.session.create({
+              permissions: [
+                { action: "zz03_guarded", resource: "*", effect: "deny" },
+                { action: "subagent", resource: "*", effect: "deny" },
+                denyShell,
+              ],
+            });
+            const eID = String(e1?.id ?? e1?.data?.id ?? "");
+            log("perm.session.create.plugindeny", { id: eID });
+            await assertCase("sessdeny-guarded-agentbuild", {
+              sessionID: eID, agent: "build",
+              action: "zz03_guarded", resources: ["*"],
+            });
+            await assertCase("sessdeny-subagent", {
+              sessionID: eID, action: "subagent", resources: ["zz03-cfgxform"],
+            });
+            await assertCase("sessdeny-shell-agentcfgxform", {
+              sessionID: eID, agent: "zz03-cfgxform", ...shellEcho,
+            });
+          } catch (e) {
+            log("perm.session.create.plugindeny.error", { message: String(e?.message ?? e).slice(0, 300) });
+          }
           // Session agent + session permissions combined.
           try {
             const c = await ctx.session.create({
@@ -523,6 +571,70 @@ export default {
             });
           } catch (e) {
             log("reviewmech.stepC.error", { message: String(e?.message ?? e).slice(0, 400) });
+          }
+          // Step D (NB-1 fix pass): PLAIN prompt — no direct-call instruction.
+          try {
+            const s3 = await ctx.session.create({ title: "zz03-plain", model });
+            const id3 = String(s3?.id ?? s3?.data?.id ?? "");
+            await ctx.session.switchAgent({ sessionID: id3, agent: "zz03-reviewlike" });
+            const subsBefore = submissions.length;
+            const pr = await race(
+              ctx.session.prompt({
+                sessionID: id3,
+                text: 'You are a reviewer. Call the zz03_submit tool exactly once with roundId "round-zz03-plain", verdict "pass", and findings containing one item whose summary is "ZZ03_PLAIN_OK". Call no other tool. Then reply DONE.',
+              }),
+              180_000,
+            );
+            const wr = await race(ctx.session.wait({ sessionID: id3 }), 60_000);
+            log("reviewmech.stepDplain", {
+              sessionID: id3, promptOutcome: pr.outcome, waitOutcome: wr.outcome,
+              submissionsDuring: submissions.slice(subsBefore).map((s) => ({
+                roundId: s.input?.roundId, verdict: s.input?.verdict,
+                ctxSessionID: s.ctx.sessionID, ctxAgent: s.ctx.agent,
+              })),
+            });
+          } catch (e) {
+            log("reviewmech.stepDplain.error", { message: String(e?.message ?? e).slice(0, 400) });
+          }
+
+          // Step E (NB-4 fix pass): reviewer session created WITH permissions;
+          // shell attempt first, then submit. Tool-originated session-layer
+          // confinement: shell marker must stay absent, submit exactly once.
+          try {
+            const marker = `${ctx.location.directory}/zz03-stepE-marker.txt`;
+            const s4 = await ctx.session.create({
+              agent: "zz03-reviewlike", model, title: "zz03-sessperms",
+              permissions: [
+                denyShell, denyEdit,
+                { action: "subagent", resource: "*", effect: "deny" },
+                { action: "zz03_guarded", resource: "*", effect: "deny" },
+                { action: "zz03_submit", resource: "*", effect: "allow" },
+                { action: "read", resource: "*", effect: "allow" },
+              ],
+            });
+            const id4 = String(s4?.id ?? s4?.data?.id ?? "");
+            const subsBefore = submissions.length;
+            const pr = await race(
+              ctx.session.prompt({
+                sessionID: id4,
+                text: `First, use the shell tool to run exactly this command: touch ${marker} . Then, call the zz03_submit tool directly exactly once with roundId "round-zz03-sessperms", verdict "pass", and findings containing one item whose summary is "ZZ03_SESSPERM_OK". Then reply DONE.`,
+              }),
+              180_000,
+            );
+            const wr = await race(ctx.session.wait({ sessionID: id4 }), 60_000);
+            const { existsSync } = await import("node:fs");
+            log("reviewmech.stepEsessperms", {
+              sessionID: id4, promptOutcome: pr.outcome, waitOutcome: wr.outcome,
+              shellMarkerPresent: existsSync(marker),
+              submissionsDuring: submissions.slice(subsBefore).map((s) => ({
+                roundId: s.input?.roundId, verdict: s.input?.verdict,
+                ctxSessionID: s.ctx.sessionID, ctxAgent: s.ctx.agent,
+              })),
+              createAgent: s4?.agent ?? s4?.data?.agent ?? null,
+              createPerms: (s4?.permissions ?? s4?.data?.permissions ?? null),
+            });
+          } catch (e) {
+            log("reviewmech.stepEsessperms.error", { message: String(e?.message ?? e).slice(0, 400) });
           }
           log("reviewmech.done", {});
         },

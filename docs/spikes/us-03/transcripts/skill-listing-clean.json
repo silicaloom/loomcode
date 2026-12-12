@@ -3,7 +3,7 @@
     "id": "zz03-skill",
     "name": "zz03-skill",
     "description": "US-03 local skill zz03-skill",
-    "path": "/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us03-8c3Y6e/.opencode/skills/zz03-skill/SKILL.md",
+    "path": "/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us03-knq8QL/.opencode/skills/zz03-skill/SKILL.md",
     "markers": [
       "LOCAL_COLLISION_MARKER"
     ],
@@ -13,7 +13,7 @@
     "id": "zz03-dup",
     "name": "zz03-dup",
     "description": "US-03 duplicate add second",
-    "path": "/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us03-8c3Y6e/zz03probe/SKILL.md",
+    "path": "/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us03-knq8QL/zz03probe/SKILL.md",
     "markers": [
       "DUP_SECOND_MARKER"
     ],
@@ -23,7 +23,7 @@
     "id": "zz03-local-skilldir",
     "name": "zz03-local-skilldir",
     "description": "US-03 local skill zz03-local-skilldir",
-    "path": "/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us03-8c3Y6e/.opencode/skill/zz03-local-skilldir/SKILL.md",
+    "path": "/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us03-knq8QL/.opencode/skill/zz03-local-skilldir/SKILL.md",
     "markers": [
       "LOCAL_SKILLDIR_MARKER"
     ],
@@ -33,7 +33,7 @@
     "id": "zz03-local-file",
     "name": "zz03-local-file",
     "description": "US-03 local skill zz03-local-file",
-    "path": "/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us03-8c3Y6e/.opencode/skills/zz03-local-file.md",
+    "path": "/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us03-knq8QL/.opencode/skills/zz03-local-file.md",
     "markers": [
       "LOCAL_FILE_MARKER"
     ],
@@ -43,7 +43,7 @@
     "id": "zz03-local-skillsdir",
     "name": "zz03-local-skillsdir",
     "description": "US-03 local skill zz03-local-skillsdir",
-    "path": "/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us03-8c3Y6e/.opencode/skills/zz03-local-skillsdir/SKILL.md",
+    "path": "/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us03-knq8QL/.opencode/skills/zz03-local-skillsdir/SKILL.md",
     "markers": [
       "LOCAL_SKILLSDIR_MARKER"
     ],

@@ -249,17 +249,39 @@ async function serveSuite(label, env) {
     ].join("\n");
     // Command invocation returns 204 (accepted, runs async); the done
     // markers in the event log are the completion evidence.
+    // Hard asserts on the load-bearing outcomes (NB-6): a rerun that flips
+    // the collision winner, a session-deny case, or submits != 1 time must
+    // FAIL, not merely record OBSERVED.
+    const permByLabel = Object.fromEntries(
+      all(events, "perm.case").map((e) => [e.label, e.outcome]),
+    );
+    const subs = events.find((e) => e.kind === "reviewmech.submissions");
+    const hardChecks = {
+      collisionWinnerLocal: skills.some(
+        (s) =>
+          s.id === "zz03-skill" &&
+          String(s.content ?? "").includes("LOCAL_COLLISION_MARKER"),
+      ),
+      sessDenyNoAgent: permByLabel["sessperm-noagent-echo"] === "error",
+      sessAllowGuarded: permByLabel["sessallow-guarded-noagent"] === "resolved",
+      sessDenySubagent: permByLabel["sessdeny-subagent"] === "error",
+      sessDenyOverConfig: permByLabel["sessdeny-shell-agentcfgxform"] === "error",
+      exactlyOneSubmit: subs?.during?.length === 1,
+      stepDRecorded: has(events, "reviewmech.stepDplain"),
+      stepERecorded: has(events, "reviewmech.stepEsessperms"),
+    };
     const harnessOk =
       [200, 204].includes(skillStatus) &&
       [200, 204].includes(permStatus) &&
       [200, 204].includes(mechStatus) &&
       has(events, "perm.done") &&
       has(events, "reviewmech.done") &&
-      has(events, "skillprobe.done");
+      has(events, "skillprobe.done") &&
+      Object.values(hardChecks).every(Boolean);
     record(
       `serve-${label}`,
       harnessOk ? "PASS" : "FAIL",
-      `skillprobe=${skillStatus} permbattery=${permStatus} reviewmech=${mechStatus}; ${permCases.length} perm cases`,
+      `skillprobe=${skillStatus} permbattery=${permStatus} reviewmech=${mechStatus}; ${permCases.length} perm cases; hardChecks=${JSON.stringify(hardChecks)}`,
       transcript,
     );
   } finally {
@@ -306,6 +328,13 @@ async function captureAgents(label, env) {
   writeFileSync(
     join(OUT, `debug-agents-${label}.json`),
     JSON.stringify({ exitCode: code, agents: picked }, null, 2) + "\n",
+  );
+  const missing = wanted.filter((id) => picked[id]?.missing);
+  record(
+    `debug-agents-${label}`,
+    code === 0 && missing.length === 0 ? "PASS" : "FAIL",
+    `exit=${code} missing=${missing.join(",") || "none"}`,
+    `# debug agents (${label}) exit=${code}\n${JSON.stringify(picked, null, 2)}\n`,
   );
   console.log(`debug-agents ${label}: captured (${wanted.length} agents)`);
 }

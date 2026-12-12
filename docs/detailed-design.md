@@ -405,9 +405,11 @@ accepted (architecture §6).
 
 `loomcode_request_review` creates a fresh session via
 `ctx.session.create({agent: "loomcode-reviewer", permissions: <SS6.2 session
-layer>})` (create-with-agent and create+`switchAgent` are both proven on
-host v2.5.1; the create return omits `agent` until one of them sets it) and
-prompts it with a fixed plugin-constructed template:
+layer>})` (create-with-agent sets the agent at creation and
+create+`switchAgent` also works on host v2.5.1 — turn-level ctx
+confirmation exists for the switch path, step B; the create return omits
+`agent` when created bare) and prompts it with a fixed
+plugin-constructed template:
 
 1. role + read-only constraint (no edits, no merge-capable tools);
 2. the PR diff reference and reviewed commit SHA;
@@ -418,9 +420,10 @@ prompts it with a fixed plugin-constructed template:
    version referenced from architecture §7);
 7. output contract: exactly one **direct** `loomcode_submit_review` tool
    call (§2.2) — the prompt must say to call it directly and not via the
-   execute/Code Mode search tool (US-03 F10: a codemode:false tool is
-   absent from the Code Mode catalog, and a model sent searching for it
-   may never submit).
+   execute/Code Mode search tool (US-03 F10: with a plain prompt the model
+   submitted directly in one env and search-looped without submitting in
+   the other — a codemode:false tool is absent from the Code Mode catalog;
+   with the direct-call instruction it submitted exactly once in both).
 
 Independence comes from prompt construction + read-only permissions (freshness
 alone guarantees nothing — architecture §5.3 layer 2). Await mechanics
@@ -449,14 +452,18 @@ outstanding round beneath both. Either way the architecture (§5.3 layers
 
 Agent definitions use the host agent transform; `Agent.Info` carries a
 permissions ruleset (V2 does not document a separate per-agent tool
-allowlist — the ruleset below *is* the mechanism). US-03 pinned the
-evaluation mechanics (report F4–F9): the resolved agent array is ordered
+allowlist — the ruleset below *is* the mechanism). US-03 inferred the
+evaluation mechanics (report F4–F9; consistent with all 52 battery
+outcomes and the tool-originated checks, not host-source-verified): the
+resolved agent array is ordered
 `[transform entries][host/global config entries][project-config agent
 entries]` and the **last matching rule wins** (pattern specificity does not
 rescue an earlier entry); a final `deny` short-circuits before the §6.3
-evaluate hook and hides permission-named tools from the model;
-**session-create permissions evaluate above the agent ruleset** (a session
-deny held even against an assert naming a different agent). Registration
+evaluate hook (assert-observed, report F5); **session-create permissions
+evaluate above the agent ruleset and above project-config** (battery:
+session deny over config allow, session allow over agent deny, on
+shell/edit/plugin-tool/subagent actions; a session deny held even against
+an assert naming a different agent). Registration
 paths therefore rank: transform denies (final only where no later layer
 matches — environment-dependent) < host/global config < project-config
 agent permissions (final, but not plugin-owned) < session permissions
@@ -478,15 +485,21 @@ every action the reviewer legitimately needs is allowed explicitly below.
      and `subagent` (US-03 F9: delegation to a differently-ruled subagent
      otherwise escapes agent-local denies) and denying every write-capable
      `loomcode_*` tool action, while explicitly allowing
-     `loomcode_submit_review` and the read-class actions. Every loomcode
-     tool carries `options.permission` naming its action (US-03 F7: an
-     optionless plugin tool is callable under any agent; a
-     permission-named tool under a deny-final ruleset was not
-     discoverable/callable by the model, and its action asserts
-     deterministically). `submit_review` additionally carries the executor
-     caller check of §6.1. The §6.3 patterns match *shell* commands and
-     remain the layer for non-reviewer agents; they are not the mechanism
-     for loomcode-tool restriction here.
+     `loomcode_submit_review` and the read-class actions (both sides
+     battery-pinned on analogous actions, report F6). Every loomcode tool
+     carries `options.permission` naming its action (US-03 F7 at its
+     stated strength: the action asserts deterministically under the
+     ruleset, and a permission-named tool was called under an allow-final
+     agent but not under a deny-final one — catalog-filtering vs call-time
+     gating not separable from the transcripts; an optionless plugin tool
+     is callable under the agents tested regardless of ruleset entries).
+     `submit_review` additionally carries the executor caller check of
+     §6.1, which remains primary for tool-level enforcement. US-10 must
+     demonstrate a successful submit inside a permissions-carrying
+     reviewer session end-to-end (US-03 step E elicited none — report
+     F6/F10). The §6.3 patterns match *shell* commands and remain the
+     layer for non-reviewer agents; they are not the mechanism for
+     loomcode-tool restriction here.
 - `loomcode-implementer` — `mode: "subagent"`, full edit/test permissions
   for delegated tasks (REQ-3.4); the §6.3 deny patterns apply to it like
   every agent. Invocation path: the main agent delegates by creating/
@@ -498,12 +511,14 @@ every action the reviewer legitimately needs is allowed explicitly below.
 `ctx.permission.hook("evaluate")` runs after the host ruleset produces its
 initial effect, for `allow` and `ask` decisions alike (US-02 c4/c6), and sets
 `effect: "deny"` — with a reason naming the LoomCode tool to use instead —
-when the event matches. US-03 pinned the boundary US-02 c9/OC-12 raised
+when the event matches. US-03 inferred the boundary US-02 c9/OC-12 raised
 (report F4/F5): the hook fires **only when the resolved effect is not
 already deny** — a final deny from any layer (config, session, or an
-uncontested transform entry) short-circuits before the hook, while an
-`allow`/`ask` final (e.g. US-02 c9's global `echo * allow` winning over the
-transform deny by array order) reaches it with that effect in `effectIn`.
+uncontested transform entry) short-circuits before the hook (assert-
+observed across all battery cases; tool-originated calls observed from
+the allow/ask side only, report F5), while an `allow`/`ask` final (e.g.
+US-02 c9's global `echo * allow` winning over the transform deny by array
+order) reaches it with that effect in `effectIn`.
 This design relies on exactly that: ruleset-final denies need no hook, and
 the matcher governs everything the rulesets let through. Shell
 spelling is pinned by US-02 (F4): `action` is `"shell"` and `resources` is
@@ -751,4 +766,4 @@ scope decision (full design, 2026-12-12) is recorded in §1.
 | Spike | Story | Question | Design impact if the answer is "no" |
 |---|---|---|---|
 | US-02 (R-1) | Hook-blocking + permission hook action spelling | Do `tool.execute.before` / `shell.create.before` throws reliably block execution? What `action`/`resources` does the evaluate hook see for shell commands? | **Resolved by US-02** ([report](spikes/us-02/report.md)): both throws blocked in the single probe run per shape (tool hook earliest, shell-create before permission); spelling pinned (`action:"shell"`, `resources:[command]`). No change to §6.3's basis (documented permission deny + §7.2 backstop). One new finding handed to US-03: transform-registered configured denies lost to host defaults and the evaluate hook still ran (OC-12 — mechanism pinned by US-03: last-match over `[transform][global][project-config]` layers; the hook fires only on non-deny finals) |
-| US-03 | Skill precedence, reviewer mechanics, caller identity, per-agent permissions | Does a project-local skill with our id override the plugin registration? Can tool executors identify the calling agent/session? Does `ctx.session.wait` reliably await reviewer completion? Are per-agent permission rulesets enforced as §6.2 requires? (incl. OC-12 precedence: how to register denies that actually win over host defaults?) | **Resolved by US-03** ([report](spikes/us-03/report.md), transcripts in `docs/spikes/us-03/transcripts/`): local skill shadowing is real → `loomcode_status` foreign-path warning (§9, owner US-07). Caller identity verified → executor check primary (§6.1). `wait` works but has no timeout parameter → plugin-side bounded race + context confirm (§6.1). Permissions: last-match over `[transform][global][project-config]` layers, session permissions above all → §6.2 enforcement = transform registration + session-create permissions + permission-named tools; §6.3 deny-pattern fallback not needed as the reviewer mechanism (it remains the shell layer for all agents) |
+| US-03 | Skill precedence, reviewer mechanics, caller identity, per-agent permissions | Does a project-local skill with our id override the plugin registration? Can tool executors identify the calling agent/session? Does `ctx.session.wait` reliably await reviewer completion? Are per-agent permission rulesets enforced as §6.2 requires? (incl. OC-12 precedence: how to register denies that actually win over host defaults?) | **Resolved by US-03** ([report](spikes/us-03/report.md), transcripts in `docs/spikes/us-03/transcripts/`): local skill shadowing is real → `loomcode_status` foreign-path warning (§9, owner US-07). Caller identity verified → executor check primary (§6.1). `wait` works but has no timeout parameter → plugin-side bounded race + context confirm (§6.1). Permissions: last-match over `[transform][global][project-config]` layers, session permissions above all (battery-observed both sides; US-10 demonstrates tool-originated submit under session perms) → §6.2 enforcement = transform registration + session-create permissions + permission-named tools; §6.3 deny-pattern fallback not needed as the reviewer mechanism (it remains the shell layer for all agents) |
