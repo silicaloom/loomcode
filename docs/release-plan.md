@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Draft — for independent review (REQ-2.2, QG-2) |
+| Status | Independently reviewed and merged into `release/0.1.0` by PR #6 (REQ-2.2, QG-2); entry gates satisfied — implementation stories in SS3 proceed serially |
 | Date | 2026-12-12 |
 | Requirements | [requirements.md](requirements.md) v0.1.0 (approved; PR #2) |
 | Architecture | [architecture.md](architecture.md) (approved 2026-12-12; PR #3 merged into `release/0.1.0`) |
@@ -55,6 +55,9 @@ Each story is one task (REQ-2.3): one worktree, one `task/*` branch, one PR,
 TDD red/green evidence before implementation (QG-3), full local verification
 before the PR (QG-4), and one end-to-end-testable scenario. Stories run
 **serially** in the order listed (REQ-3.1); dependencies are also the schedule.
+Each story carries a `Status:` line — `Todo`, `In progress`,
+`In review (PR #n)`, or `Done (PR #n merged <sha7>)` — updated when the
+story starts, opens its PR, and merges.
 
 ### US-01 — Plugin skeleton, own quality set, and design-principles skill content
 
@@ -71,6 +74,7 @@ author/reviewer rubric (the design-principles skill) already exists to apply.*
 - Refs: DEC-03/04/06/10/11, REQ-2.5, REQ-2.7, QG-4, QG-8; detailed design
   §2, §9, §11.
 - Depends on: — (first story; manual-phase PRs until US-08 lands).
+- Status: In review (PR #7; merges to `release/0.1.0` to complete).
 - Note: deliverable includes the full skill *content* (architecture §7
   checklist), so US-10 can cite its version from day one; registration
   mechanics are the skeleton's, precedence is US-03's question.
@@ -91,6 +95,7 @@ on documented behavior.*
   the scripted transcripts, reviewed like any spike result.
 - Refs: architecture §5.3 R-1, §10; NFR-1.
 - Depends on: US-01.
+- Status: Todo.
 
 ### US-03 — Spike: skill precedence, reviewer mechanics, caller identity, per-agent permissions
 
@@ -106,6 +111,7 @@ permission rulesets are enforced — the four mechanics §6.1/§6.2 rest on.*
   as US-02 (no product behavior changes).
 - Refs: architecture §7, §10; REQ-2.7.
 - Depends on: US-01.
+- Status: Todo.
 
 ### US-04 — Command-execution port + Git adapter (`ports/exec`, `adapters/exec-cli`, `ports/git`, `adapters/git-cli`)
 
@@ -118,6 +124,7 @@ interfaces, testable without real subprocess effects escaping the tests.*
   behavior.
 - Refs: REQ-3.2, AC-3.2; detailed design §1, §5, §7.1.
 - Depends on: US-01.
+- Status: Todo.
 
 ### US-05 — GitHub adapter + branch-protection verification (`ports/github`, `adapters/gh-cli`)
 
@@ -132,6 +139,7 @@ depend on any agent.*
   (`mergeCommit`, `mergeable`, `headRefOid`) parse correctly.
 - Refs: QG-6, NFR-6; architecture §5.3 layer 4; detailed design §7.2.
 - Depends on: US-01, US-04.
+- Status: Todo.
 
 ### US-06 — Filesystem state store + pure reconcile (`core/state`, `adapters/fs-state`)
 
@@ -144,6 +152,7 @@ trusting a review of a superseded commit.*
   behavior (torn write leaves previous state intact).
 - Refs: REQ-7.1/7.2, AC-7.1/7.2, NFR-2, NFR-3; DEC-05.
 - Depends on: US-01, US-04, US-05 (fact sources).
+- Status: Todo.
 
 ### US-07 — Workflow gate matrix, Stages 1–2 + 6 (`core/workflow.decide`)
 
@@ -160,6 +169,7 @@ code, not prompts.*
   so re-approval can bind the new revision (§2.5).
 - Refs: REQ-1.6, REQ-2.1, REQ-6.2, QG-1, NFR-1; detailed design §2.2/§2.5.
 - Depends on: US-05, US-06.
+- Status: Todo.
 
 ### US-08 — Serial task lifecycle (`loomcode_start_task`, worktrees, delegation record)
 
@@ -172,6 +182,7 @@ my involvement, each recording who implemented it and why.*
   delegation rationale is recorded and reviewable (REQ-3.4).
 - Refs: REQ-3.1, REQ-3.2, REQ-3.4; detailed design §2.2/§2.4/§8.
 - Depends on: US-04, US-06, US-07.
+- Status: Todo.
 
 ### US-09 — Evidence, TDD binding, verification engine, PR opening
 
@@ -188,6 +199,7 @@ bound to the right commits — and no PR opens on a failing or unrun local set.*
 - Refs: REQ-3.3, REQ-3.5, REQ-4.1, QG-3/4/5; DEC-03/04; detailed design
   §2.2, §4.1/§4.3, §5.
 - Depends on: US-06, US-07, US-08.
+- Status: Todo.
 
 ### US-10 — Review loop: plugin-spawned reviewer, re-review, escalation
 
@@ -205,6 +217,7 @@ merging.*
   per architecture §7 (content shipped by US-01).
 - Refs: REQ-4.2, 4.2a, 4.2b; REQ-2.7; DEC-09, DEC-11; detailed design §6.
 - Depends on: US-03 (mechanics), US-08, US-09.
+- Status: Todo.
 
 ### US-11 — Gated merge + bypass deny patterns
 
@@ -217,6 +230,7 @@ and agents cannot route around it with raw `git push` / `gh pr merge`.*
   attempts, resting on US-02's recorded findings about what the hook sees.
 - Refs: REQ-4.3, QG-2, QG-6, NFR-1, NFR-6.
 - Depends on: US-02, US-05, US-10.
+- Status: Todo.
 
 ### US-12 — Release flow (initiation, release PR, tag)
 
@@ -233,6 +247,7 @@ tag appears only after GitHub confirms the merge.*
   detailed design (an agent inducing the invocation remains possible).
 - Refs: REQ-5.1–5.3, QG-2, QG-6; DEC-02/07; detailed design §2.2/§2.3/§10.
 - Depends on: US-11.
+- Status: Todo.
 
 ### US-13 — Acceptance e2e + packaged-artifact verification
 
@@ -250,6 +265,7 @@ items 3–7) run end to end against the packaged plugin, not a dev checkout.*
 - Refs: requirements §10 items 3–7, REQ-6.2; NFR-2, NFR-3, NFR-5; detailed
   design §11.3, §2.5.
 - Depends on: US-12.
+- Status: Todo.
 
 ## 4. Bootstrap adoption log (REQ-7A.2)
 
@@ -281,3 +297,26 @@ own process adopts the step (evidence format: the manual PRs up to that point).
 - **Fabricated agent-run logs (§4.3 residual):** TDD evidence files are
   agent-written; the plugin binds commit/tree/order and runs verification
   itself, and QG-2 review is the backstop. Accepted for v1.
+
+## 6. OpenCode host findings (backlog input for the spikes)
+
+Encountered while implementing US-01 against OpenCode v2.5.1 /
+`@opencode/plugin` 2.5.1. Each entry: what the host actually does, the
+evidence, the adopted resolution, and the story that owns any remainder.
+US-02/US-03 spike briefs must start from this list rather than rediscovering
+it; US-13's harness rules (OC-04/05/06/08) are already proven in
+`test/e2e/plugin-load.test.ts`.
+
+| ID | Finding | Resolution / status | Feeds |
+|---|---|---|---|
+| OC-01 | A `plugins` entry pointing at a **file** (`src/index.ts`) is rejected — server log WARN `configured plugin path must be a directory` — and the plugin silently never loads. Entries must name a **package directory**. | Resolved US-01: entry is the repo root; `package.json` `exports: { ".": "./src/index.ts" }` (§11.1) is exactly the mechanism the loader resolves. | US-13 packaging |
+| OC-02 | `AgentEditor` has **no `add`** (only `list/get/default/update/remove`) in both Promise and Effect APIs, although `ToolEditor`/`SkillEditor` do. | Resolved US-01: `editor.update(id, mutate)` upserts (creates the default agent, then mutates); verified `loomcode-reviewer`/`loomcode-implementer` in a real `opencode --standalone debug agents` listing. Per-agent permission *spellings* still open (§6.2). | US-03 |
+| OC-03 | `editor.namespace()` takes a `Tool.Namespace` object `{name, description}`, not a string (TS2345 on a string). Registered tool ids in `editor.list()` are **bare** names (`status`, `merge`); the `loomcode_` effective prefix is composed by the host elsewhere. Tools with `options.codemode: false` are also absent from the Code Mode catalog count, so catalog counts are not registration evidence. | Resolved US-01: pass the namespace object; assert bare names via probe snapshot (OC-05). | US-02, US-13 |
+| OC-04 | Transforms apply **lazily**: a freshly started server returns empty `/api/skill` and `/api/command` data until the first session/agent resolution; after `POST /api/session` the loomcode entries appear. | Resolved US-01 (harness rule): create a session first, then poll the listing with a deadline instead of asserting the first response. | US-02, US-13 |
+| OC-05 | The HTTP surface (Experimental HttpApi, "selected instance routes") has **no tool-list endpoint**: `/api/agent`, `/api/skill`, `/api/command`, `/api/plugin` exist, but no `/api/tool*`; `GET /api/session/{id}/context` returns messages (`Session.Message.Info[]`), not tool context. | Workaround adopted US-01: a probe plugin snapshots `ctx.tool`/`ctx.skill` transform editors in-process (`editor.list()`), which is also the documented `ctx.tool.list()` route. Revisit if the host adds an endpoint. | US-13 |
+| OC-06 | `opencode serve` **rejects `--standalone`** (accepted before `debug` subcommands); HTTP APIs require Basic auth `opencode:<server password>` (password printed at startup, 401 otherwise); unknown paths return the SPA HTML with 200, which looks like success. | Resolved US-01 (harness rule): parse the `server password` line, send Basic auth, assert on parsed JSON/content, never on status alone. | US-02, US-13 |
+| OC-07 | Host schema types are Effect **brands** (`Skill.ID/Name`, `Agent.Name/ID`, `AbsolutePath`): plain strings fail typecheck at every registration site. | Resolved US-01: brand casts confined to `src/host/opencode.ts` (the only `@opencode/plugin` importer, §3.1). | US-04+ host work |
+| OC-08 | Plugin load failure is **WARN-only** in server logs (visible with `--print-logs`); a misconfigured entry (OC-01) otherwise looks like a clean start with missing registrations. | Harness rule adopted US-01: always run with `--print-logs` and assert positive listing evidence, never exit code or absence of errors. | US-02, US-13 |
+| OC-09 | Effect v4 `Schema` API differs from v3 habits: `Schema.pattern` is not a function (pattern checks go through `.check(...)`), and `JsonSchema.make` does not exist (v4 exposes `toDocumentDraft07` etc.). | US-01 ships plain `Schema.Struct` fields; §2.1 regex patterns (taskId, story, version) are deferred — US-07 must pin the v4 spelling in its brief. Open. | US-07 |
+| OC-10 | Command result surfacing via `ctx.session.synthetic({sessionID, text})` is typed and compiles, but was **not exercised in a real invocation** (needs a model-driven call); thrown tool errors are converted by the Promise adapter (`toolError` wraps non-`Tool.Error` throws with the message preserved). | Open: US-13 must prove invocation + surfacing end-to-end in a real process; until then §2.1 refusal surfacing rests on adapter code reading + typecheck. | US-12, US-13 |
+| OC-11 | (Adjacent tooling, not OpenCode) dependency-cruiser v17 rejects array/`anyOf` `to` criteria (single object only) and excludes type-only dependencies unless `tsPreCompilationDeps: true` — the latter silently voided SS3.1 rules for `import type` edges until the US-01 final review caught it. | Resolved US-01 fix pass: split rule 1, `tsPreCompilationDeps: true`, boundaries cruises `src skills`; e2e proofs for value, type-only, and skills→src violations. | US-04+ new modules |

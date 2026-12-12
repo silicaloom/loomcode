@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Draft — for independent review (REQ-2.2, QG-2). No developer approval gate applies to this document |
+| Status | Independently reviewed and merged into `release/0.1.0` by PR #6 (REQ-2.2, QG-2). No developer approval gate applies to this document |
 | Date | 2026-12-12 |
 | Requirements | [requirements.md](requirements.md) v0.1.0 (approved 2026-12-11; merged into `release/0.1.0` by PR #2 at `f700219`) |
 | Architecture | [architecture.md](architecture.md) — approved by the developer 2026-12-12; approval binds to the exact revision merged into `release/0.1.0` by PR #3 (content commit `5746e50`, merge commit `296184a`) |
