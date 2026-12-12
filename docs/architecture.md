@@ -2,14 +2,15 @@
 
 | Field | Value |
 |---|---|
-| Status | Draft — awaiting developer approval (REQ-2.1, QG-1). Approval is bound to the exact revision merged into `release/0.1.0` |
+| Status | Approved — developer approval recorded 2026-12-12 (bound to the exact revision merged into `release/0.1.0` by PR #3: content commit `5746e50`, merge commit `296184a`; REQ-2.1, QG-1) |
 | Date | 2026-12-12 |
 | Requirements | [requirements.md](requirements.md) v0.1.0 (approved 2026-12-11; PR #2 merged into `release/0.1.0` at `f700219`, satisfying REQ-1.6) |
 | Scope | LoomCode v1: OpenCode V2 plugin, GitHub PR host, serial tasks (requirements §2) |
 
 > **Approval gate:** No detailed design, release plan, or implementation
 > begins until the developer has approved this revision and its PR has merged
-> into `release/0.1.0` (REQ-2.1, QG-1). This proposal was verified against
+> into `release/0.1.0` (REQ-2.1, QG-1). That gate completed when PR #3 merged
+> this revision (developer approval recorded 2026-12-12). This proposal was verified against
 > the installed OpenCode v2.5.1 and the [V2 plugin
 > documentation](https://opencode.ai/docs/build/plugins) (DEC-06).
 
