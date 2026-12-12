@@ -56,8 +56,13 @@ TDD red/green evidence before implementation (QG-3), full local verification
 before the PR (QG-4), and one end-to-end-testable scenario. Stories run
 **serially** in the order listed (REQ-3.1); dependencies are also the schedule.
 Each story carries a `Status:` line — `Todo`, `In progress`,
-`In review (PR #n)`, or `Done (PR #n merged <sha7>)` — updated when the
-story starts, opens its PR, and merges.
+`In review (PR #n)`, or `Done (PR #n)` — updated when the story
+starts, opens its PR, and just before merge (after review passes; the
+`Done` flip lands in the same PR — adopted after US-02, whose separate
+status PR #10 showed the merged-sha notation cannot be written before
+the merge exists; earlier `Done (PR #n merged <sha7>)` lines keep their
+notation as historical record, and the merge commit remains reachable
+from the PR).
 
 ### US-01 — Plugin skeleton, own quality set, and design-principles skill content
 
