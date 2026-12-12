@@ -236,8 +236,8 @@ first Stage-4 implementation task. The spike decides only whether layers
 tool-only surface, which are the enforcement of record until then. If the
 spike shows a hook is non-blocking, that hook is simply not relied upon —
 the architecture does not change, but in-host enforcement then rests on
-layers 1–2 with QG-6 backstopped by the GitHub-side layer 4, and the PR
-record must say so.
+layers 1–3 (layer 3 via the documented permission-hook `deny`) with QG-6
+backstopped by the GitHub-side layer 4, and the PR record must say so.
 
 ## 6. Project configuration (DEC-03) and LoomCode's own quality set (DEC-04)
 
