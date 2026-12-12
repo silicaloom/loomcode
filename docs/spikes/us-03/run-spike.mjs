@@ -249,7 +249,7 @@ async function serveSuite(label, env) {
     ].join("\n");
     // Command invocation returns 204 (accepted, runs async); the done
     // markers in the event log are the completion evidence.
-    // Hard asserts on the load-bearing outcomes (NB-6): a rerun that flips
+    // Hard asserts on the load-bearing outcomes (round-1 Nit-6): a rerun that flips
     // the collision winner, a session-deny case, or submits != 1 time must
     // FAIL, not merely record OBSERVED.
     const permByLabel = Object.fromEntries(
@@ -330,11 +330,13 @@ async function captureAgents(label, env) {
     JSON.stringify({ exitCode: code, agents: picked }, null, 2) + "\n",
   );
   const missing = wanted.filter((id) => picked[id]?.missing);
+  // Short transcript only: the full listing is debug-agents-<label>.json
+  // (duplicating it here would just double the artifact size).
   record(
     `debug-agents-${label}`,
     code === 0 && missing.length === 0 ? "PASS" : "FAIL",
     `exit=${code} missing=${missing.join(",") || "none"}`,
-    `# debug agents (${label}) exit=${code}\n${JSON.stringify(picked, null, 2)}\n`,
+    `# debug agents (${label}) exit=${code} missing=${missing.join(",") || "none"}\n# full listing: debug-agents-${label}.json\n`,
   );
   console.log(`debug-agents ${label}: captured (${wanted.length} agents)`);
 }

@@ -225,8 +225,10 @@ Battery pattern (main env → clean env):
   submitted nothing within the 60 s race. Direct-call instruction
   (step B): exactly one submission in both envs, both runs. Earlier
   development observations of the same failure shape (untranscribed) are
-  superseded by step D. `wait` settled correctly in every cell (turn end),
-  and zero-submission outcomes were countable as zero — the §6.1
+  superseded by step D. `wait` settled correctly in every cell (by turn
+  end or by the probe's bounded race — clean step D timed out at 60 s
+  while the model was still searching), and zero-submission outcomes were
+  countable as zero — the §6.1
   failed-round path works mechanically either way. The §6.1 template
   keeps the direct-call instruction; US-10's e2e must prove elicitation
   for its model rather than assume it.
