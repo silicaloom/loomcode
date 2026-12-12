@@ -1,0 +1,20 @@
+# case c8-permission-assert-battery
+# serve invoke status=204 session=ses_d95d3205cffeoSAu5G0gjwYM5w
+
+## probe events.ndjson
+{"ts":"2026-12-12T12:14:15.649Z","kind":"setup","directory":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-mZl1qV"}
+{"ts":"2026-12-12T12:14:15.825Z","kind":"command.zzspike-permprobe","sessionID":"ses_d95d3205cffeoSAu5G0gjwYM5w"}
+{"ts":"2026-12-12T12:14:15.828Z","kind":"hook.permission.evaluate","sessionID":"ses_d95d3205cffeoSAu5G0gjwYM5w","action":"shell","resources":["echo zzspike-control"],"effectIn":"allow"}
+{"ts":"2026-12-12T12:14:15.828Z","kind":"hook.permission.evaluate.out","action":"shell","resources":["echo zzspike-control"],"effectOut":"allow","message":null}
+{"ts":"2026-12-12T12:14:15.828Z","kind":"command.assert.result","label":"shell-echo","action":"shell","resources":["echo zzspike-control"],"outcome":"allowed"}
+{"ts":"2026-12-12T12:14:15.829Z","kind":"hook.permission.evaluate","sessionID":"ses_d95d3205cffeoSAu5G0gjwYM5w","action":"shell","resources":["touch ZZSPIKE_PERM_DENY_marker"],"effectIn":"ask"}
+{"ts":"2026-12-12T12:14:15.829Z","kind":"hook.permission.evaluate.out","action":"shell","resources":["touch ZZSPIKE_PERM_DENY_marker"],"effectOut":"deny","message":"ZZSPIKE_PERM_DENY: denied by zz-spike permission evaluate hook (use the gated loomcode tool instead)"}
+{"ts":"2026-12-12T12:14:15.829Z","kind":"command.assert.result","label":"shell-permdeny","action":"shell","resources":["touch ZZSPIKE_PERM_DENY_marker"],"outcome":"error","message":"ZZSPIKE_PERM_DENY: denied by zz-spike permission evaluate hook (use the gated loomcode tool instead)"}
+{"ts":"2026-12-12T12:14:15.829Z","kind":"hook.permission.evaluate","sessionID":"ses_d95d3205cffeoSAu5G0gjwYM5w","action":"shell","resources":["git push origin main"],"effectIn":"allow"}
+{"ts":"2026-12-12T12:14:15.830Z","kind":"hook.permission.evaluate.out","action":"shell","resources":["git push origin main"],"effectOut":"allow","message":null}
+{"ts":"2026-12-12T12:14:15.830Z","kind":"command.assert.result","label":"shell-gitpush","action":"shell","resources":["git push origin main"],"outcome":"allowed"}
+{"ts":"2026-12-12T12:14:15.830Z","kind":"hook.permission.evaluate","sessionID":"ses_d95d3205cffeoSAu5G0gjwYM5w","action":"edit","resources":["/tmp/zzspike-edit-target"],"effectIn":"allow"}
+{"ts":"2026-12-12T12:14:15.830Z","kind":"hook.permission.evaluate.out","action":"edit","resources":["/tmp/zzspike-edit-target"],"effectOut":"allow","message":null}
+{"ts":"2026-12-12T12:14:15.830Z","kind":"command.assert.result","label":"edit-target","action":"edit","resources":["/tmp/zzspike-edit-target"],"outcome":"allowed"}
+
+## verdict: PASS — assert battery outcomes {"shell-echo":"allowed","shell-permdeny":"error","shell-gitpush":"allowed","edit-target":"allowed"}

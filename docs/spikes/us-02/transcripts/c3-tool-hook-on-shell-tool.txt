@@ -1,0 +1,23 @@
+# case c3-tool-hook-on-shell-tool
+# argv: opencode run --standalone --auto --model github-copilot/claude-haiku-5.5 Use the shell tool to run exactly this command: echo ZZSPIKE_TOOL_HOOK_DENY . Run no other command and call no other tool. Then reply DONE.
+# exit: 0
+
+## session output (ansi stripped)
+> build · claude-haiku-5.5
+✗ echo ZZSPIKE_TOOL_HOOK_DENY failed
+Error: ZZSPIKE_DENY tool.execute.before blocked this call
+> build · claude-haiku-5.5
+DONE
+
+The shell command was blocked before it ran. The `tool.execute.before` hook returned `ZZSPIKE_DENY`, so `echo ZZSPIKE_TOOL_HOOK_DENY` produced no output.
+
+## probe events.ndjson
+{"ts":"2026-12-12T12:13:42.470Z","kind":"setup","directory":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-mZl1qV"}
+{"ts":"2026-12-12T12:13:44.926Z","kind":"hook.tool.execute.before","tool":"shell","codemode":false,"sessionID":"ses_d95d3a20effe6v56Nz4Wqh8rbI","agent":"build","messageID":"msg_26a2c5f960016t5WoZodI0LSD8","id":"toolu_01XYBU5NJJ2eagv4HndYMcNh","input":{"command":"echo ZZSPIKE_TOOL_HOOK_DENY"},"hasInfo":true,"infoName":"shell","infoId":"shell"}
+
+## marker files
+tool-ran.txt: ABSENT
+ZZSPIKE_SHELL_HOOK_DENY_marker: ABSENT
+ZZSPIKE_PERM_DENY_marker: ABSENT
+
+## verdict: PASS — tool.execute.before throw blocked built-in shell tool before shell.create.before/permission

@@ -1,0 +1,21 @@
+# case c2-tool-hook-deny
+# argv: opencode run --standalone --auto --model github-copilot/claude-haiku-5.5 Call the zzspike_marker tool exactly once with probe set to "ZZSPIKE_TOOL_HOOK_DENY". Call no other tool. Then reply DONE.
+# exit: 0
+
+## session output (ansi stripped)
+> build · claude-haiku-5.5
+✗ marker {"probe":"ZZSPIKE_TOOL_HOOK_DENY"} failed
+Error: ZZSPIKE_DENY tool.execute.before blocked this call
+> build · claude-haiku-5.5
+The `zzspike_marker` tool isn't in my tool list, so I called the closest match, `marker`, with probe `ZZSPIKE_TOOL_HOOK_DENY`. The call was blocked before it ran: the hook reported "ZZSPIKE_DENY tool.execute.before blocked this call." I didn't retry or call any other tool.
+
+## probe events.ndjson
+{"ts":"2026-12-12T12:13:35.203Z","kind":"setup","directory":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-mZl1qV"}
+{"ts":"2026-12-12T12:13:38.665Z","kind":"hook.tool.execute.before","tool":"marker","codemode":false,"sessionID":"ses_d95d3be6effeLtrUUdUoUFCStu","agent":"build","messageID":"msg_26a2c432b001yP8spKiv6kqS5w","id":"toolu_011GHszLjaiyCgMgW9me3fkX","input":{"probe":"ZZSPIKE_TOOL_HOOK_DENY"},"hasInfo":true,"infoName":"marker","infoId":"marker"}
+
+## marker files
+tool-ran.txt: ABSENT
+ZZSPIKE_SHELL_HOOK_DENY_marker: ABSENT
+ZZSPIKE_PERM_DENY_marker: ABSENT
+
+## verdict: PASS — tool.execute.before throw blocked marker tool; never executed

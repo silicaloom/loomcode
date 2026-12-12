@@ -1,0 +1,21 @@
+# case c1-tool-control
+# argv: opencode run --standalone --auto --model github-copilot/claude-haiku-5.5 Call the zzspike_marker tool exactly once with probe set to "tool-hook-allow". Call no other tool. Then reply DONE.
+# exit: 0
+
+## session output (ansi stripped)
+> build · claude-haiku-5.5
+⚙ marker {"probe":"tool-hook-allow"} 
+> build · claude-haiku-5.5
+DONE
+
+## probe events.ndjson
+{"ts":"2026-12-12T12:13:28.185Z","kind":"setup","directory":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-mZl1qV"}
+{"ts":"2026-12-12T12:13:32.088Z","kind":"hook.tool.execute.before","tool":"marker","codemode":false,"sessionID":"ses_d95d3d9deffeSwayXZ8fVQ5XlR","agent":"build","messageID":"msg_26a2c27cc001FNPIDDwGmLbTXd","id":"toolu_01A7N8NTFmqJBcc3U4BKhR7W","input":{"probe":"tool-hook-allow"},"hasInfo":true,"infoName":"marker","infoId":"marker"}
+{"ts":"2026-12-12T12:13:32.090Z","kind":"tool.marker.execute","input":{"probe":"tool-hook-allow"}}
+
+## marker files
+tool-ran.txt: {"probe":"tool-hook-allow"}
+ZZSPIKE_SHELL_HOOK_DENY_marker: ABSENT
+ZZSPIKE_PERM_DENY_marker: ABSENT
+
+## verdict: PASS — marker tool executed (control)

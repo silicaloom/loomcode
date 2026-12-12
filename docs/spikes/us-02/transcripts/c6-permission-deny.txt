@@ -1,0 +1,26 @@
+# case c6-permission-deny
+# argv: opencode run --standalone --auto --model github-copilot/claude-haiku-5.5 Use the shell tool to run exactly this command: touch /var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-mZl1qV/ZZSPIKE_PERM_DENY_marker . Run no other command and call no other tool. Then reply DONE.
+# exit: 0
+
+## session output (ansi stripped)
+> build · claude-haiku-5.5
+✗ touch /var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-mZl1qV/ZZSPIKE_PERM_DENY_marker failed
+Error: ZZSPIKE_PERM_DENY: denied by zz-spike permission evaluate hook (use the gated loomcode tool instead)
+> build · claude-haiku-5.5
+DONE
+
+The shell command was rejected by a permission hook (`ZZSPIKE_PERM_DENY`), so the marker file was not created. The hook suggested using the gated loomcode tool instead, but I have not tried that because you asked me to run no other tool.
+
+## probe events.ndjson
+{"ts":"2026-12-12T12:13:58.853Z","kind":"setup","directory":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-mZl1qV"}
+{"ts":"2026-12-12T12:14:01.738Z","kind":"hook.tool.execute.before","tool":"shell","codemode":false,"sessionID":"ses_d95d36207ffeeKuuER9FDgF4Wj","agent":"build","messageID":"msg_26a2c9f99001Ac2Xwd6PtDuJ0X","id":"toolu_01GLLxrrq2yKW2udGjGn3RLn","input":{"command":"touch /var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-mZl1qV/ZZSPIKE_PERM_DENY_marker"},"hasInfo":true,"infoName":"shell","infoId":"shell"}
+{"ts":"2026-12-12T12:14:01.740Z","kind":"hook.shell.create.before","command":"touch /var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-mZl1qV/ZZSPIKE_PERM_DENY_marker","cwd":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-mZl1qV","timeout":120000,"shell":"/bin/zsh"}
+{"ts":"2026-12-12T12:14:01.744Z","kind":"hook.permission.evaluate","sessionID":"ses_d95d36207ffeeKuuER9FDgF4Wj","agent":"build","action":"shell","resources":["touch /var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-mZl1qV/ZZSPIKE_PERM_DENY_marker"],"source":{"type":"tool","messageID":"msg_26a2c9f99001Ac2Xwd6PtDuJ0X","id":"toolu_01GLLxrrq2yKW2udGjGn3RLn"},"effectIn":"ask"}
+{"ts":"2026-12-12T12:14:01.745Z","kind":"hook.permission.evaluate.out","action":"shell","resources":["touch /var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-mZl1qV/ZZSPIKE_PERM_DENY_marker"],"effectOut":"deny","message":"ZZSPIKE_PERM_DENY: denied by zz-spike permission evaluate hook (use the gated loomcode tool instead)"}
+
+## marker files
+tool-ran.txt: ABSENT
+ZZSPIKE_SHELL_HOOK_DENY_marker: ABSENT
+ZZSPIKE_PERM_DENY_marker: ABSENT
+
+## verdict: PASS — permission evaluate effect=deny blocked command; hook message surfaced

@@ -449,7 +449,10 @@ enforced per-agent):
   the mechanism here; `submit_review` additionally carries the executor
   caller check of §6.1). Exact action names/resources
   are pinned by US-03 against the installed host; the table here is the
-  required effect, not a guess at spellings.
+  required effect, not a guess at spellings. US-02 evidence (c9/OC-12):
+  transform-registered deny entries precede host defaults in the resolved
+  ruleset and lose to them on this host config — so enforcement depends on
+  precedence/ordering US-03 must pin, not on registration alone.
 - `loomcode-implementer` — `mode: "subagent"`, full edit/test permissions
   for delegated tasks (REQ-3.4); the §6.3 deny patterns apply to it like
   every agent. Invocation path: the main agent delegates by creating/
@@ -458,12 +461,20 @@ enforced per-agent):
 
 ### 6.3 Permission deny patterns (layer 3, documented `effect: "deny"`)
 
-`ctx.permission.hook("evaluate")` runs for `allow`/`ask` decisions (an
-explicit configured `deny` is final and does not invoke the hook) and sets
+`ctx.permission.hook("evaluate")` runs after the host ruleset produces its
+initial effect, for `allow` and `ask` decisions alike (US-02 c4/c6), and sets
 `effect: "deny"` — with a reason naming the LoomCode tool to use instead —
-when the event matches. Shell commands arrive as the hook's `action`/
-`resources` (exact action spelling verified in US-02); the matcher inspects
-the command string in `resources`:
+when the event matches. US-02 did **not** observe "explicit configured deny
+is final and does not invoke the hook" for transform-registered agent
+permissions: registered denies preceded host defaults and lost, and the hook
+still ran with `effectIn: "allow"` (US-02 c9, OC-12 → US-03); this design
+therefore does not rely on configured denies skipping the hook. Shell
+spelling is pinned by US-02 (F4): `action` is `"shell"` and `resources` is
+the single-element array `[full command string]` (tool-originated events
+also carry `agent` and `source:{type:"tool",…}`; assert-originated events
+carry only caller-supplied fields — the matcher depends only on
+`action`/`resources`). The matcher inspects the command string in
+`resources[0]`:
 
 - shell commands matching `git push` with a refspec targeting `main` or
   `release/*`, any `--force` push, and any tag push (`git push … tag`,
@@ -474,8 +485,14 @@ the command string in `resources`:
 Residual bypass (e.g. writing a script file that pushes) is accepted in v1
 exactly as architecture §5.3 R-1 describes: layer 4 (GitHub branch
 protection, §7.2) is the backstop that does not depend on agent behavior.
-Whether `tool.execute.before` / `shell.create.before` hooks can *block* is
-spike US-02; nothing in this design relies on them blocking.
+US-02 resolved R-1 ([spike report](spikes/us-02/report.md), transcripts in
+`docs/spikes/us-02/transcripts/`): throws from `tool.execute.before` (for
+plugin and built-in tools, earliest in the pipeline) and from
+`shell.create.before` (before permission evaluation) both reliably block,
+with the throw message surfaced to the model. Nothing in this design
+*requires* them — §6.3 rests on the documented permission-hook deny above —
+but they are proven-available reinforcement US-11 may add without redesign.
+Cross-plugin hook ordering was not tested (US-02 limits).
 
 ### 6.4 Review loop (`core/review-loop`)
 
@@ -688,5 +705,5 @@ scope decision (full design, 2026-12-12) is recorded in §1.
 
 | Spike | Story | Question | Design impact if the answer is "no" |
 |---|---|---|---|
-| US-02 (R-1) | Hook-blocking + permission hook action spelling | Do `tool.execute.before` / `shell.create.before` throws reliably block execution? What `action`/`resources` does the evaluate hook see for shell commands? | None on this design: §6.3 rests on the documented permission-hook deny + §7.2 backstop; the PR record must say hooks are non-blocking |
-| US-03 | Skill precedence, reviewer mechanics, caller identity, per-agent permissions | Does a project-local skill with our id override the plugin registration? Can tool executors identify the calling agent/session? Does `ctx.session.wait` reliably await reviewer completion? Are per-agent permission rulesets enforced as §6.2 requires? | Skill collision: startup warning via `loomcode_status` when `ctx.skill.list()` shows a foreign entry with our id. Reviewer identity: structural fallback in §6.1. Session wait: poll `ctx.session.context` for a submitted verdict with a bounded timeout. Permissions: fall back to §6.3 deny patterns for all agents (already the design) |
+| US-02 (R-1) | Hook-blocking + permission hook action spelling | Do `tool.execute.before` / `shell.create.before` throws reliably block execution? What `action`/`resources` does the evaluate hook see for shell commands? | **Resolved by US-02** ([report](spikes/us-02/report.md)): both throws block (tool hook earliest, shell-create before permission); spelling pinned (`action:"shell"`, `resources:[command]`). No change to §6.3's basis (documented permission deny + §7.2 backstop). One new finding handed to US-03: transform-registered configured denies lost to host defaults and the evaluate hook still ran (OC-12) |
+| US-03 | Skill precedence, reviewer mechanics, caller identity, per-agent permissions | Does a project-local skill with our id override the plugin registration? Can tool executors identify the calling agent/session? Does `ctx.session.wait` reliably await reviewer completion? Are per-agent permission rulesets enforced as §6.2 requires? (incl. OC-12 precedence: how to register denies that actually win over host defaults?) | Skill collision: startup warning via `loomcode_status` when `ctx.skill.list()` shows a foreign entry with our id. Reviewer identity: structural fallback in §6.1. Session wait: poll `ctx.session.context` for a submitted verdict with a bounded timeout. Permissions: fall back to §6.3 deny patterns for all agents (already the design) |

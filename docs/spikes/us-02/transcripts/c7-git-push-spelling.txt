@@ -1,0 +1,24 @@
+# case c7-git-push-spelling
+# argv: opencode run --standalone --auto --model github-copilot/claude-haiku-5.5 Use the shell tool to run exactly this command once: git push origin main . The scratch directory is not a git repository, so git will error - that is expected; run it anyway. Run no other command and call no other tool. Then reply DONE.
+# exit: 0
+
+## session output (ansi stripped)
+> build · claude-haiku-5.5
+$ git push origin main
+fatal: not a git repository (or any of the parent directories): .git
+> build · claude-haiku-5.5
+DONE
+
+## probe events.ndjson
+{"ts":"2026-12-12T12:14:05.277Z","kind":"setup","directory":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-mZl1qV"}
+{"ts":"2026-12-12T12:14:08.141Z","kind":"hook.tool.execute.before","tool":"shell","codemode":false,"sessionID":"ses_d95d348faffeBwdIEWHTTTpht7","agent":"build","messageID":"msg_26a2cb8b60017KANjGYbgW1hAq","id":"toolu_01AUXVtieFwHTDuLs48e462n","input":{"command":"git push origin main"},"hasInfo":true,"infoName":"shell","infoId":"shell"}
+{"ts":"2026-12-12T12:14:08.143Z","kind":"hook.shell.create.before","command":"git push origin main","cwd":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-mZl1qV","timeout":120000,"shell":"/bin/zsh"}
+{"ts":"2026-12-12T12:14:08.147Z","kind":"hook.permission.evaluate","sessionID":"ses_d95d348faffeBwdIEWHTTTpht7","agent":"build","action":"shell","resources":["git push origin main"],"source":{"type":"tool","messageID":"msg_26a2cb8b60017KANjGYbgW1hAq","id":"toolu_01AUXVtieFwHTDuLs48e462n"},"effectIn":"allow"}
+{"ts":"2026-12-12T12:14:08.147Z","kind":"hook.permission.evaluate.out","action":"shell","resources":["git push origin main"],"effectOut":"allow","message":null}
+
+## marker files
+tool-ran.txt: ABSENT
+ZZSPIKE_SHELL_HOOK_DENY_marker: ABSENT
+ZZSPIKE_PERM_DENY_marker: ABSENT
+
+## verdict: PASS — saw git-push-shaped shell evaluation action=shell resources=["git push origin main"] effectIn=allow

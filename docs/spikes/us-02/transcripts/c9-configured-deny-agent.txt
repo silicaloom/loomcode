@@ -1,0 +1,24 @@
+# case c9-configured-deny-agent
+# argv: opencode run --standalone --agent zzspike-denied --model github-copilot/claude-haiku-5.5 Use the shell tool to run exactly this command: echo zzspike-configured-deny-control . Run no other command and call no other tool. Then reply DONE.
+# exit: 0
+
+## session output (ansi stripped)
+> zzspike-denied · claude-haiku-5.5
+$ echo zzspike-configured-deny-control
+zzspike-configured-deny-control
+> zzspike-denied · claude-haiku-5.5
+DONE
+
+## probe events.ndjson
+{"ts":"2026-12-12T12:14:11.392Z","kind":"setup","directory":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-mZl1qV"}
+{"ts":"2026-12-12T12:14:13.984Z","kind":"hook.tool.execute.before","tool":"shell","codemode":false,"sessionID":"ses_d95d33110ffe3hOHzbe79d7j5S","agent":"zzspike-denied","messageID":"msg_26a2cd0930015hq2lxhtGvqJc7","id":"toolu_01Y2WcRjH1sHni5gdePUJDZj","input":{"command":"echo zzspike-configured-deny-control"},"hasInfo":true,"infoName":"shell","infoId":"shell"}
+{"ts":"2026-12-12T12:14:13.986Z","kind":"hook.shell.create.before","command":"echo zzspike-configured-deny-control","cwd":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-mZl1qV","timeout":120000,"shell":"/bin/zsh"}
+{"ts":"2026-12-12T12:14:13.989Z","kind":"hook.permission.evaluate","sessionID":"ses_d95d33110ffe3hOHzbe79d7j5S","agent":"zzspike-denied","action":"shell","resources":["echo zzspike-configured-deny-control"],"source":{"type":"tool","messageID":"msg_26a2cd0930015hq2lxhtGvqJc7","id":"toolu_01Y2WcRjH1sHni5gdePUJDZj"},"effectIn":"allow"}
+{"ts":"2026-12-12T12:14:13.989Z","kind":"hook.permission.evaluate.out","action":"shell","resources":["echo zzspike-configured-deny-control"],"effectOut":"allow","message":null}
+
+## marker files
+tool-ran.txt: ABSENT
+ZZSPIKE_SHELL_HOOK_DENY_marker: ABSENT
+ZZSPIKE_PERM_DENY_marker: ABSENT
+
+## verdict: OBSERVED — agent permissions registered deny for shell * and echo * (debug agents); evaluate effectIn=allow effectOut=allow
