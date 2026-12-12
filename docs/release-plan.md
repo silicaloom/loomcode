@@ -95,7 +95,7 @@ on documented behavior.*
   the scripted transcripts, reviewed like any spike result.
 - Refs: architecture §5.3 R-1, §10; NFR-1.
 - Depends on: US-01.
-- Status: In review (PR #9).
+- Status: Done (PR #9 merged `9456eb4`).
 
 ### US-03 — Spike: skill precedence, reviewer mechanics, caller identity, per-agent permissions
 
