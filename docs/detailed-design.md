@@ -8,7 +8,9 @@
 | Architecture | [architecture.md](architecture.md) — approved by the developer 2026-12-12; approval binds to the exact revision merged into `release/0.1.0` by PR #3 (content commit `5746e50`, merge commit `296184a`) |
 | Release plan / backlog | [release-plan.md](release-plan.md) |
 
-> This document closes the items deferred in [architecture.md](architecture.md) §10.
+> This document closes the items deferred in [architecture.md](architecture.md) §10,
+> or converts them to scheduled implementation spikes with pre-designed fallbacks
+> (§1, §13).
 > Where it makes a within-architecture tradeoff, the rationale is recorded here for
 > the reviewer (REQ-2.6). Anything that would change an architecture boundary is
 > out of scope and must return to Stage 6 / REQ-6.2 re-approval.
@@ -57,7 +59,8 @@ captured in a transform closure.
 ### 2.1 Tool contract
 
 - Input is a JSON object; `additionalProperties: false` on every schema.
-  Shared patterns: `taskId` and story ids `^[a-z0-9][a-z0-9-]*$`;
+  Shared patterns: `taskId` `^[a-z0-9][a-z0-9-]*$`, story ids `^US-[0-9]+$`
+  (the backlog form used throughout the release plan, e.g. `US-04`);
   `commitSha` `^[0-9a-f]{40}$`; `version` `^\d+\.\d+\.\d+$` (the release
   branch `release/<version>` and tag `v<version>` are derived, never separate
   inputs — DEC-02).
@@ -86,7 +89,11 @@ identical. Execution procedure for every mutating tool:
 
 1. load state via `ports/state` (absent state ⇒ `NOT_FOUND`, except `loomcode_init`);
 2. fetch Git/GitHub facts via the ports; run `core/state.reconcile` (§4.2);
-3. `core/workflow.decide(state, action, input)` — refuse with `GATE_REFUSED` naming the failed predicate;
+3. `core/workflow.decide(state, action, input)` — refuse naming the failed
+   predicate: `GATE_REFUSED` generally, except the specific codes take
+   precedence where they apply (`TASK_ACTIVE` for an active-task predicate,
+   `ESCALATED` for an escalated subject, `STALE_EVIDENCE` when the predicate
+   fails because evidence binds to a superseded commit);
 4. perform port operations (§7);
 5. append evidence (§4.3), save state atomically.
 
@@ -94,17 +101,34 @@ identical. Execution procedure for every mutating tool:
 
 | Tool | Stage | Inputs (required *) | Gate (`decide` predicates) | Side effects |
 |---|---|---|---|---|
-| `loomcode_init` | — | `releaseBranch*` (`release/<version>`), `stories*` (array of backlog ids, §2.4), `verification*` (object validated per §3) | No state exists, or state exists for the same release branch **and** the same `stories`/`verification` (idempotent re-init; differing values refuse — reset is a manual `.loomcode/state` deletion); `release/<version>` branch exists on the remote (§7.2 precondition) | Fails closed unless branch protection verifies on `main` and `releaseBranch` (§7.2). Creates `.loomcode/state/`, writes initial `state.json` incl. the story registry, ensures `.gitignore` contains `.loomcode/state/`, writes `loomcode.json` (§3). **Mutates no Git history**: file changes stay in the working tree for the normal PR path (architecture §2.1) |
-| `loomcode_record_approval` | 1, 2, 6 | `kind*` (`requirements` \| `architecture`), `sourcePr*` (number) | `gh pr view <sourcePr>` (via `ports/github`) reports `state: merged` and a `mergeCommit` oid; that oid is reachable from `release/<version>`; no approval of the same `kind` already bound to a different oid this stage pass | Binds the approval to the PR's **merge commit oid** (the exact merged revision, DEC-01; the PR head SHA is not sufficient — squash/merge commits differ). Drives the stage transitions in §2.5 |
+| `loomcode_init` | — | `releaseBranch*` (`release/<version>`), `stories*` (array of backlog ids, §2.4), `verification*` (object validated per §3) | No state exists, or state exists for the same release branch **and** the same `stories` and
+    `verification` snapshot (idempotent re-init; differing values refuse —
+    reset is a manual `.loomcode/state` deletion); `release/<version>` branch exists on the remote (§7.2 precondition) | Fails closed unless branch protection verifies on `main` and `releaseBranch` (§7.2). Creates `.loomcode/state/`, writes initial `state.json` incl. the story registry, ensures `.gitignore` contains `.loomcode/` (covers the state store and the
+    §4.3 evidence inbox), writes `loomcode.json` (§3) and records the
+    `verification` snapshot plus the config file's SHA-256 in state
+    (`project.configSha256`, §4.1) for the §3 bootstrap rule. **Mutates no Git history**: file changes stay in the working tree for the normal PR path (architecture §2.1) |
+| `loomcode_record_approval` | 1, 2, 6 | `kind*` (`requirements` \| `architecture`), `sourcePr*` (number) | `gh pr view <sourcePr>` (via `ports/github`) reports `state: merged` and a `mergeCommit` oid; that oid is reachable from `release/<version>`; no approval of the same `kind` already bound to a different oid in the
+    current stage pass (a pass runs from entering the kind's gate until its
+    approval binds; §2.5 — `loomcode_begin_change` starts a Stage-6 pass and
+    clears the binding) | Binds the approval to the PR's **merge commit oid** (the exact merged revision, DEC-01; the PR head SHA is not sufficient — squash/merge commits differ). Drives the stage transitions in §2.5 |
+| `loomcode_begin_change` | 6 | `kind*` (`requirements` \| `architecture`), `reason*` | Both approvals currently bound (Stage 6 entered); no change already open for `kind` (binding not already cleared) | Starts a new stage pass for `kind`: clears the standing approval binding (increments its `pass`, §4.1), drops the stage to that kind's gate (§2.5). A later `record_approval` for the newly merged revision re-binds and returns the stage per §2.5. Records a `developer-direction`-style evidence note of the reason |
 | `loomcode_status` | 7 | — | — (read-only) | Returns `{initialized:false}` (success, not an error) before init; otherwise reconciles and returns stage, active task, story registry progress, open PRs, gate states, escalation state |
 | `loomcode_start_task` | 3 | `taskId*`, `story*`, `title*`, `implementer*` (`main` \| `subagent`), `delegationRationale*` | Both approvals bound; no active task (`TASK_ACTIVE`); `story` ∈ story registry and not already bound to a merged task; base branch is `state.project.releaseBranch` (derived, not an input) | Creates `task/<taskId>` branch + worktree (§7.1) at the release branch tip; records the task (§8) |
-| `loomcode_record_evidence` | 3, 4, 6 | `kind*` (`tdd-red` \| `tdd-green` \| `developer-direction` \| `note` \| `spike`), `sourcePath*` (path inside the task worktree, §4.3 protocol), `taskId` (required except `note`/`spike`) | Referenced file exists in the worktree; for a task, that task is active | Copies the file into the canonical evidence store; records `{name, kind, sha256, capturedAt, commitSha, treeSha}` (sha/tree computed by the plugin via `ports/git`); returns the evidence name for use by other tools |
+| `loomcode_record_evidence` | 3, 4, 6 | `kind*` (`tdd-red` \| `tdd-green` \| `developer-direction` \| `note` \| `spike`), `sourcePath*` (path inside the task worktree, §4.3 protocol), `taskId` (required except `note`/`spike`) | Referenced file exists in the worktree; for a task, that task is active | Moves the file (copy, hash, remove source — §4.3) into the canonical evidence store; records `{name, kind, sha256, capturedAt, commitSha, treeSha}` (sha/tree computed by the plugin via `ports/git`); returns the evidence name for use by other tools |
 | `loomcode_record_tdd` | 3 | `taskId*` | Active task; a `tdd-red` and a `tdd-green` evidence record exist for this task, red recorded **before** green, green's `commitSha` == current task HEAD, working tree clean | Binds TDD evidence to the task (§4.1). Red binds to the commit/tree at red-run time (tests predate the implementation commit); only green must equal HEAD — see §4.1 note |
 | `loomcode_run_verification` | 3, 5 | subject (§2.1) | Task active (or release initiated, for a release subject); TDD recorded with green at HEAD (task subjects); working tree **clean** (verification of uncommitted code binds to nothing) | Executes the §3 set **from the base-branch config** (§3) itself through `ports/exec` in the task worktree (release subject: canonical checkout); stores full logs + summary as evidence (§4.3/§5); returns per-command pass/fail. The agent never supplies results |
 | `loomcode_open_pr` | 4 | `taskId*` | Latest commit has TDD (green at that SHA) + verification evidence for that exact SHA; worktree clean | Pushes `task/*`; opens PR `task/*` → `release/*` via `ports/github` with the §4.3 PR-body format; idempotent. Every round transition then posts to the PR: `gh pr comment` after each review round (per-finding resolutions appended) and `gh pr edit --body-file` to refresh the durable-minimum summary (§4.3) |
-| `loomcode_request_review` | 4, 5 | subject, `resolutions[]` (`{findingId, resolution}` — resolution = evidence name, commit SHA, or deferral rationale text; required for every previously raised blocking finding), `developerDirection` (evidence name; required iff the subject is escalated, §6.4) | Subject PR open; its head == latest subject commit; every prior blocking finding has a resolution entry; escalated subjects carry `developerDirection` | Spawns the reviewer session (§6.1), awaits it, validates its single submitted verdict, records the round bound to the reviewed SHA, posts the round summary to the PR (above) |
-| `loomcode_submit_review` | 4, 5 | `roundId*`, `verdict*` (`pass` \| `changes_requested`), `findings[]` (`{id, severity: blocking\|non_blocking, summary, refs[]}`) | Caller is the plugin-created reviewer session for `roundId` (tool context exposes `sessionID`/`agent`; spike US-03 verifies, fallback §6.1) | Records findings verbatim; advances the review loop (§6.4). The reviewer agent's only write-capable tool |
-| `loomcode_record_resolution` | 4, 5 | subject, `findingId*`, `resolution*` (evidence name \| commit SHA \| deferral rationale) | Subject has a review round containing `findingId` with no resolution yet | Records the resolution durably in state + evidence, so `request_review`'s `resolutions[]` is a transport of already-recorded data, not the only copy |
+| `loomcode_request_review` | 4, 5 | subject, `resolutions[]` (`{findingId, resolution}` — for a **blocking** finding the
+    resolution is an evidence name or a commit SHA (a fix; deferral is not
+    permitted, REQ-4.2a/QG-2); deferral rationale text is accepted only for
+    `non_blocking` findings. Required for every previously raised blocking finding), `developerDirection` (evidence name; required iff the subject is escalated, §6.4) | Subject PR open; its head == latest subject commit; every prior blocking finding has a resolution entry; escalated subjects carry `developerDirection` | Spawns the reviewer session (§6.1), awaits it, validates its single submitted verdict, records the round bound to the reviewed SHA, posts the round summary to the PR (above) |
+| `loomcode_submit_review` | 4, 5 | `roundId*`, `verdict*` (`pass` \| `changes_requested` \| `failed` — `failed` = the
+    session submitted no valid verdict, §6.1), `findings[]` (`{id, severity:
+    blocking\|non_blocking, summary, refs[]}`). `skillVersion` is **not** an
+    input: the plugin stamps it from its constant (architecture §7, REQ-2.7)
+    into the review record | Caller is the plugin-created reviewer session for `roundId` (tool context exposes `sessionID`/`agent`; spike US-03 verifies, fallback §6.1) | Records findings verbatim; advances the review loop (§6.4). The reviewer agent's only write-capable tool |
+| `loomcode_record_resolution` | 4, 5 | subject, `findingId*`, `resolution*` (evidence name \| commit SHA for blocking findings; deferral
+    rationale additionally allowed for `non_blocking` findings only) | Subject has a review round containing `findingId` with no resolution yet | Records the resolution durably in state + evidence, so `request_review`'s `resolutions[]` is a transport of already-recorded data, not the only copy |
 | `loomcode_merge` | 4, 5 | subject | Subject commit: review passed with zero unresolved blocking findings **on that SHA**, verification passed on that SHA (task subjects also: TDD green at that SHA); GitHub reports mergeable; branch protection still verified (§7.2) | Calls `gh pr merge` once; records the merge and clears the active task (task subjects). GitHub's response is the final arbiter (REQ-4.3). Never merges with findings open at any round count (REQ-4.2b) |
 | `loomcode_open_release_pr` | 5 | `version*` | Release initiated (§2.3); all registered stories merged | Opens `release/*` → `main` PR with release notes (§10); idempotent. Reviewed/merged via the subject tools above (DEC-07) |
 | `loomcode_create_tag` | 5 | `version*` | GitHub confirms the release PR merged into `main` (`mergeCommit` known); existing tag `v<version>`, if any, points at that merge commit (else `GATE_REFUSED`) | Creates and pushes tag `v<version>` at the merge commit (DEC-02); looked up via `ports/git`/`ports/github` (§7.1) so retries are no-ops |
@@ -152,35 +176,39 @@ silent edit.
 | `loomcode_merge` (task) | 4 → 3 (ready for next task) |
 | `loomcode_start_release` (all stories merged) | → 5 |
 | Gate 5 complete (tag created) | → 6-ready (idle; stage stays 5 until a Stage-6 change re-enters) |
-| Stage-6 `record_approval` for a changed kind | stage drops to that kind's gate (1 or 2) until re-approval, then returns per the rows above |
+| `loomcode_begin_change(kind)` (Stage 6) | clears that kind's approval binding, bumps its stage-pass counter, stage drops to that kind's gate (1 or 2) |
+| `record_approval` for the re-merged revision | returns per the rows above (1→2→3 as applicable) |
 
 Invalidated bindings on reconcile (§4.2) return the stage to the invalidated
-approval's gate (requirements → 1, architecture → 2).
+approval's gate (requirements → 1, architecture → 2) and likewise clear the
+binding, starting a fresh stage pass for that kind (the pass counter
+increments) — so a normal Stage-6 change and an invalidated binding converge
+on the same re-approval path.
 
 ## 3. Project configuration — `loomcode.json` (architecture §10 item 3)
 
-Exact schema (JSON, committed at the managed project's root). The example
-coverage value is **illustrative only** — targets are per-project (DEC-04,
-architecture §6):
+Exact schema (JSON, committed at the managed project's root). Command and
+coverage values below are placeholders — actual values are per-project
+(DEC-04, architecture §6) and, for LoomCode itself, stated only in §11.1:
 
 ```jsonc
 {
   "schemaVersion": 1,
   "verification": {
     "commands": {
-      "format":    "npm run format:check",     // required
-      "lint":      "npm run lint",             // required
-      "syntax":    "npm run typecheck",        // required
-      "unit":      "npm run test:unit",        // required; must emit the
+      "format":    "<shell command>",          // required
+      "lint":      "<shell command>",          // required
+      "syntax":    "<shell command>",          // required
+      "unit":      "<shell command>",          // required; must emit the
                                                // coverage line (§5)
-      "e2e":       "npm run test:e2e",         // required
-      "boundaries": "npm run boundaries"       // optional; required when the
+      "e2e":       "<shell command>",          // required
+      "boundaries": "<shell command>"          // optional; required when the
                                                // approved architecture declares
                                                // automatic boundary checks (REQ-2.5)
     },
     "timeoutSecondsPerCommand": 600            // optional, default 600, 1..3600
   },
-  "coverage": { "target": { "lines": 0.80 } }  // required, 0 < lines <= 1
+  "coverage": { "target": { "lines": "<number>" } }  // required, 0 < lines <= 1
 }
 ```
 
@@ -203,6 +231,17 @@ tree file is used only by `loomcode_init` (to write it) and by
 `loomcode_status` (display). Commands are opaque strings run by `ports/exec`
 (DEC-10).
 
+**Bootstrap rule (fresh project, pre-first-merge):** on a new managed
+project the release branch has no `loomcode.json` yet — `loomcode_init`
+just wrote it to the working tree. Until a config-bearing commit merges
+into the release branch, verification may fall back to the canonical
+checkout's working-tree `loomcode.json` **iff** its SHA-256 equals
+`project.configSha256` recorded by init at write time (§4.1). The fallback
+lapsing condition is presence: the first successful
+`git show <releaseBranch>:loomcode.json` retires it permanently, and from
+then on only the base-branch read applies. A task branch still never
+supplies config in either mode.
+
 LoomCode's own values for this schema are the single normative statement in
 §11.1 — this section defines the generic schema only and does not restate them.
 
@@ -214,11 +253,13 @@ LoomCode's own values for this schema are the single normative statement in
 {
   "schemaVersion": 1,
   "project": { "releaseBranch": "release/0.1.0", "defaultBranch": "main",
-               "expectedStories": ["US-01", "…"] },
+               "expectedStories": ["US-01", "…"],
+               "verification": { "…": "the object as passed to init (§3 shape)" },
+               "configSha256": "…" },
   "stage": 2,                                  // 1..7, transitions §2.5
   "approvals": {
-    "requirements": { "commitSha": "…", "sourcePr": 2, "recordedAt": "…" },
-    "architecture": { "commitSha": "…", "sourcePr": 3, "recordedAt": "…" }
+    "requirements": { "commitSha": "…", "sourcePr": 2, "recordedAt": "…", "pass": 1 },
+    "architecture": { "commitSha": "…", "sourcePr": 3, "recordedAt": "…", "pass": 1 }
   },
   "activeTaskId": null,                        // or a task id (REQ-3.1)
   "tasks": {
@@ -233,8 +274,9 @@ LoomCode's own values for this schema are the single normative statement in
       "pr": { "number": 0, "url": "…" },
       "reviews": [ { "round": 1, "commitSha": "…", "verdict": "…",
                      "findings": [ { "id": "…", "severity": "blocking",
-                                     "summary": "…", "resolution": null } ],
+                                     "summary": "…", "refs": ["…"], "resolution": null } ],
                      "skillVersion": "…", "record": "evidence/…" } ],
+      "fixCycles": 0,                          // §6.4 derivation + reset rule
       "status": "in_progress|pr_open|merged|escalated|needs_attention"
     }
   },
@@ -243,12 +285,14 @@ LoomCode's own values for this schema are the single normative statement in
                                               //   "pr": { "number": 0, "url": "…" },
                                               //   "verification": { "commitSha": "…", "result": "…" },
                                               //   "reviews": [ …same shape as task reviews… ],
+                                              //   "fixCycles": 0,
+                                              //   "status": "initiated|pr_open|merged|escalated|needs_attention",
                                               //   "tag": "v0.1.0" }
 }
 ```
 
 Escalation is the `status: "escalated"` value, not a separate boolean.
-A size up: `tdd.red` and `tdd.green` bind separately. Red runs *before* the
+Note the split: `tdd.red` and `tdd.green` bind separately. Red runs *before* the
 implementation exists, so it binds to the commit/tree at red-run time
 (the test commit, or the worktree tree if tests are not yet committed);
 green and verification bind to the implementation HEAD and must equal it at
@@ -276,9 +320,15 @@ merge time. `ports/state` (`adapters/fs-state`) implements load/save/
 **Writing evidence.** Agent-run output (TDD logs, notes, spike transcripts)
 reaches the canonical store only through `loomcode_record_evidence`
 (§2.2): the agent writes output to `<worktree>/.loomcode/evidence-inbox/`
-(inside the worktree, never committed — the path is covered by the state
-`.gitignore`), and the plugin copies it to
-`.loomcode/state/evidence/<name>`, computing SHA-256 and capturing the
+(inside the worktree, never committed — covered twice over: init's
+root `.gitignore` entry `.loomcode/` (§2.2) and a self-ignoring
+`.gitignore` (`*` except `!.gitignore`) the plugin writes into the inbox
+on first use, so the guarantee holds in any worktree regardless of whether
+the root entry has merged yet), and the plugin **moves** it to
+`.loomcode/state/evidence/<name>` (copy, hash, then remove the inbox
+source; on a failed copy the source stays and the call refuses) so a
+recorded inbox file can never dirty the clean-tree gates (§2.2), computing
+SHA-256 and capturing the
 current `commitSha`/`treeSha`. Evidence names: `<taskId>-<commitSha7>-<kind>`
 (kinds: `tdd-red`, `tdd-green`, `verification`, `review-<round>`,
 `developer-direction`, `spike-<id>`, `note-<n>`); `.log` for raw output,
@@ -305,8 +355,10 @@ after resolutions, so the PR record is complete even if local state is lost:
   smaller**, of each failing command's output, plus the SHA-256 of the full
   log. Truncation markers state the full digest so a reviewer can reopen the
   check from the evidence store.
-- **Review:** per-finding `id`, severity, summary, resolution (evidence ref,
-  commit SHA, or deferral rationale), reviewed commit SHA.
+- **Review:** per-finding `id`, severity, summary, resolution (blocking:
+  evidence ref or commit SHA only — a deferral cannot appear here;
+  non_blocking may additionally carry deferral rationale), reviewed
+  commit SHA.
 - **Skill:** applied skill version, referenced from architecture §7 (single
   normative home of id/version — this document does not restate the version).
 
@@ -319,8 +371,9 @@ violations fail fast. `loomcode_run_verification` executes them sequentially
 in the task worktree through `ports/exec` (shell string, cwd = worktree,
 per-command timeout from config; on timeout the process group is terminated
 (SIGTERM, then SIGKILL after 5 s) and the result records `signal` instead of
-an exit code). Output (stdout+stderr merged, in order) is captured to the
-evidence log.
+an exit code). stdout and stderr are captured **separately**; the
+merged (stdout+stderr, in order) stream is what lands in the evidence log
+for display, while parsing below uses the retained stdout capture.
 
 **Coverage contract.** The `unit` command is the owner: it must emit, as the
 **last line of its stdout**, `loomcode-coverage: <value>` with
@@ -354,8 +407,10 @@ Independence comes from prompt construction + read-only permissions (freshness
 alone guarantees nothing — architecture §5.3 layer 2). The plugin `wait`s for
 the session, then reads its context to confirm exactly one verdict was
 submitted for the current round; a session that submits nothing, submits
-twice, or submits for a stale round is recorded as a failed round, never a
-pass.
+twice, or submits for a stale round is recorded as a `failed` round
+(§2.2 verdict enum), never a pass: a `failed` round satisfies no gate,
+does not increment `fixCycles` (§6.4), and must be superseded by a
+completed round on the same SHA before merge.
 
 Caller verification for `loomcode_submit_review`: the tool executor checks
 the calling `sessionID`/`agent` from the tool context (both are documented
@@ -375,8 +430,11 @@ enforced per-agent):
 
 - `loomcode-reviewer` — `mode: "subagent"`; permissions: read-class actions
   allowed over the worktree, `edit` denied, `shell` denied, and
-  `loomcode_submit_review` allowed (all other `loomcode_*` tools denied by
-  the §6.3 patterns + executor caller checks). Exact action names/resources
+  `loomcode_submit_review` allowed (deny-by-default ruleset: every other
+  write-capable `loomcode_*` tool is denied by this agent's permission
+  ruleset itself — the §6.3 patterns match *shell* commands and are not
+  the mechanism here; `submit_review` additionally carries the executor
+  caller check of §6.1). Exact action names/resources
   are pinned by US-03 against the installed host; the table here is the
   required effect, not a guess at spellings.
 - `loomcode-implementer` — `mode: "subagent"`, full edit/test permissions
@@ -421,6 +479,14 @@ cycles the subject is `escalated`, gates refuse `loomcode_merge` with
 requires a `developer-direction` evidence record (recorded in the main
 session where the developer gave the direction) passed to the next
 `loomcode_request_review`; escalation never converts into a merge.
+Acceptance of that request resets the subject: `status` leaves `escalated`
+and `fixCycles` resets to `0` (a fresh escalation window — the finding
+history is retained in the rounds list, only the counter restarts).
+`fixCycles` is stored state (§4.1), incremented when a `changes_requested`
+round is followed by a fix commit, derived — never hand-set — by
+`core/review-loop`. Remember §2.2's resolution rule: a blocking finding
+closes only with fix evidence/SHA plus a passing re-review; deferral
+rationale closes `non_blocking` findings only.
 
 ## 7. Git and GitHub adapters (architecture §5.1/§5.2)
 
@@ -452,6 +518,9 @@ fail-closed errors when `gh` is missing/unauthenticated (`GH_UNAVAILABLE`):
 - `gh pr view <n> --json number,state,mergeable,headRefOid,mergeCommit,url`
 - `gh pr comment <n> --body-file …` and `gh pr edit <n> --body-file …` (§4.3)
 - `gh pr merge <n> --merge` (only from `loomcode_merge`, §2.2)
+- `gh repo view --json nameWithOwner` — resolves `{owner}/{repo}` once;
+  the slug is then substituted into every `gh api repos/{owner}/{repo}/…`
+  path in §7.2.
 - protection/rulesets: §7.2 algorithms.
 
 Stub-`gh`/`git` executables on `PATH` are the e2e test seam (architecture §8).
@@ -565,7 +634,8 @@ with exactly these commands and target.
 ### 11.2 Dependency rules (architecture §3.1, AC-2.5)
 
 Checked into `.dependency-cruiser.cjs`, enforced by the `boundaries` command:
-rules 1–6 of architecture §3.1 verbatim, plus `no-circular`. The AC-2.5 proof
+rules 1–6 of architecture §3.1 verbatim (rule 4 is already `no-circular`).
+The AC-2.5 proof
 (a deliberate core→adapter import in a scratch copy fails the set) is an e2e
 test in **US-01** (single owner).
 
@@ -581,7 +651,10 @@ two consecutive serial tasks, a deliberate design-principle violation blocking
 merge, and kill/restart resume (acceptance checklist §10 items 3–7); one
 integration test loads the built plugin in a real OpenCode process and lists
 its tools/agents/skill (US-01); packaged-artifact load is US-13. TDD
-red/green evidence applies from the first implementation story (QG-3).
+red/green evidence applies from the first implementation story (QG-3);
+the spike stories US-02/US-03 change no product behavior, so QG-3 is N/A
+for them — their scripted transcripts are the test evidence (release
+plan US-02/US-03).
 
 ## 12. Bootstrap and manual phase (REQ-7A.1/7A.2)
 

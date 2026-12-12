@@ -45,7 +45,7 @@ Acceptance-checklist evidence map (requirements §10) — no single story
 | 3. Two serial tasks, worktrees, TDD + verification evidence | US-13 acceptance run |
 | 4. Independent review/re-review, gated auto-merge, design-violation blocks | US-10/US-11 behavior, exercised end-to-end in US-13 |
 | 5. Acceptance → release PR → tag after merge | US-12 flow, exercised in US-13; the real v0.1.0 release itself |
-| 6. Requirements change re-enters approval; in-scope fix flows normally | US-07 decision tests (gate behavior); a live Stage-6 change only if one occurs before release |
+| 6. Requirements change re-enters approval; in-scope fix flows normally | US-07 decision tests (gate behavior) + the ephemeral Stage-6 scenario in US-13 (live change only if one occurs before release) |
 | 7. Kill/restart resume without repetition or stale trust | US-06 reconcile tests + US-13 kill/restart run |
 | 8. LoomCode built under the same gates, manual→automated logged | This project's PR history + §4 adoption log |
 
@@ -86,9 +86,9 @@ on documented behavior.*
   a denied tool call, a denied shell command, and a permission-evaluated
   shell action; outcomes recorded in a spike decision-record PR (merged
   report doc + session transcripts as evidence) that updates detailed
-  design §6.3/§13. QG-3 exception, recorded in the PR: the harness is a
-  throwaway probe, not product behavior — its evidence is the scripted
-  transcripts, reviewed like any spike result.
+  design §6.3/§13. QG-3 is N/A here: the harness is a throwaway probe,
+  not product behavior, so there is no behavior to TDD — its evidence is
+  the scripted transcripts, reviewed like any spike result.
 - Refs: architecture §5.3 R-1, §10; NFR-1.
 - Depends on: US-01.
 
@@ -102,8 +102,8 @@ permission rulesets are enforced — the four mechanics §6.1/§6.2 rest on.*
 - Scenario: scratch project with a conflicting local skill of the same id +
   a plugin-created reviewer-style session submitting a verdict; results
   recorded as a spike decision-record PR updating detailed design
-  §6.1/§6.2/§9/§13 (fallbacks chosen accordingly). Same QG-3 exception
-  framing as US-02.
+  §6.1/§6.2/§9/§13 (fallbacks chosen accordingly). Same QG-3 N/A framing
+  as US-02 (no product behavior changes).
 - Refs: architecture §7, §10; REQ-2.7.
 - Depends on: US-01.
 
@@ -155,7 +155,9 @@ code, not prompts.*
 - Scenario: decision tests for every Stage 1/2/6 AC (REQ-1.6, REQ-2.1,
   REQ-6.2) and the §2.5 transition table, against `decide` +
   `loomcode_record_approval` over stub ports: unmerged, superseded, or
-  head-SHA-only approvals refuse with `GATE_REFUSED`.
+  head-SHA-only approvals refuse with `GATE_REFUSED`; a Stage-6
+  `loomcode_begin_change` clears the binding and drops to the kind's gate
+  so re-approval can bind the new revision (§2.5).
 - Refs: REQ-1.6, REQ-2.1, REQ-6.2, QG-1, NFR-1; detailed design §2.2/§2.5.
 - Depends on: US-05, US-06.
 
@@ -226,9 +228,10 @@ tag appears only after GitHub confirms the merge.*
   story is unmerged; the release PR is verified, reviewed, and merged as a
   release subject (DEC-07); `loomcode_create_tag` creates exactly one tag at
   the merge commit and is a no-op on retry; a tag pointing elsewhere refuses;
-  an agent cannot reach release initiation except through the developer
-  command executor path (§2.3 of the detailed design).
-- Refs: REQ-5.1–5.3, QG-1; DEC-02/07; detailed design §2.2/§2.3/§10.
+  release initiation is reachable only via the developer command
+  executor path, with the accepted residual risk recorded in §2.3 of the
+  detailed design (an agent inducing the invocation remains possible).
+- Refs: REQ-5.1–5.3, QG-2, QG-6; DEC-02/07; detailed design §2.2/§2.3/§10.
 - Depends on: US-11.
 
 ### US-13 — Acceptance e2e + packaged-artifact verification
@@ -240,8 +243,12 @@ items 3–7) run end to end against the packaged plugin, not a dev checkout.*
   consecutive serial tasks end to end through the **packed** plugin loaded in
   a real OpenCode process (packaging/load check), including the deliberate
   boundary-violation block and a kill/restart resume mid-task that repeats
-  no completed action and trusts no stale evidence.
-- Refs: requirements §10 items 3–7; NFR-2, NFR-3, NFR-5; detailed design §11.3.
+  no completed action and trusts no stale evidence; plus an ephemeral
+  Stage-6 scenario: a requirements amendment enters via
+  `loomcode_begin_change`, drops the stage to gate 1, and only re-approval
+  of the merged revision (REQ-6.2) lets task work resume.
+- Refs: requirements §10 items 3–7, REQ-6.2; NFR-2, NFR-3, NFR-5; detailed
+  design §11.3, §2.5.
 - Depends on: US-12.
 
 ## 4. Bootstrap adoption log (REQ-7A.2)
@@ -251,7 +258,7 @@ own process adopts the step (evidence format: the manual PRs up to that point).
 
 | Workflow step | Manual until | Automated by |
 |---|---|---|
-| Independent review (QG-2) | PRs #1–#5, this plan/design PR | US-10 |
+| Independent review (QG-2) | PRs #2, #3, #5, this plan/design PR | US-10 |
 | Approval binding (QG-1) | PR merge + status wording (PR #5 pattern) | US-07 |
 | Serial worktree tasks (REQ-3.x) | `task/*` branches by hand (this PR) | US-08 |
 | TDD + verification evidence (QG-3/4) | PR bodies (this repo has no code yet) | US-09 (adopted for LoomCode by US-09's own PR) |
