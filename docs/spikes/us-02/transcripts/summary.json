@@ -1,0 +1,42 @@
+{
+  "model": "opencode/mimo-v2.6-flash-free",
+  "scratch": "/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-dEJEM8",
+  "results": {
+    "c1-tool-control": {
+      "verdict": "PASS",
+      "detail": "marker tool executed (control)"
+    },
+    "c2-tool-hook-deny": {
+      "verdict": "PASS",
+      "detail": "tool.execute.before throw blocked marker tool; never executed; throw message surfaced to model"
+    },
+    "c3-tool-hook-on-shell-tool": {
+      "verdict": "PASS",
+      "detail": "tool.execute.before throw blocked built-in shell tool before shell.create.before/permission"
+    },
+    "c4-shell-spelling-control": {
+      "verdict": "PASS",
+      "detail": "permission.evaluate action=\"shell\" resources=[\"echo zzspike-spelling-control\"] effectIn=allow agent=build source={\"type\":\"tool\",\"messageID\":\"msg_26a39359d001TbIUwUDqZkbU45\",\"id\":\"call_5925d2a73a8b48e8ac98b0ca\"}"
+    },
+    "c5-shell-create-before-deny": {
+      "verdict": "PASS",
+      "detail": "shell.create.before throw blocked command; permission.evaluate never reached; throw message surfaced to model"
+    },
+    "c6-permission-deny": {
+      "verdict": "PASS",
+      "detail": "permission evaluate effect=deny blocked command; hook message surfaced"
+    },
+    "c7-git-push-spelling": {
+      "verdict": "PASS",
+      "detail": "saw git-push-shaped shell evaluation action=shell resources=[\"git push origin main .\"] effectIn=allow"
+    },
+    "c9-configured-deny-agent": {
+      "verdict": "OBSERVED",
+      "detail": "agent permissions registered deny for shell * and echo * (see transcripts/debug-agents-zzspike-denied.json); evaluate effectIn=allow effectOut=allow"
+    },
+    "c8-permission-assert-battery": {
+      "verdict": "PASS",
+      "detail": "shell-echo=allowed shell-permdeny=error shell-gitpush=allowed edit-target=allowed"
+    }
+  }
+}

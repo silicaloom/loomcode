@@ -1,0 +1,21 @@
+# case c1-tool-control
+# argv: opencode run --standalone --auto --model opencode/mimo-v2.6-flash-free Call the zzspike_marker tool exactly once with probe set to "tool-hook-allow". Call no other tool. Then reply DONE.
+# exit: 0
+
+## session output (ansi stripped)
+> build · mimo-v2.6-flash-free
+⚙ marker {"probe":"tool-hook-allow"} 
+> build · mimo-v2.6-flash-free
+DONE
+
+## probe events.ndjson
+{"ts":"2026-12-12T12:27:06.433Z","kind":"setup","directory":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-dEJEM8"}
+{"ts":"2026-12-12T12:27:17.143Z","kind":"hook.tool.execute.before","tool":"marker","codemode":false,"sessionID":"ses_d95c75d8fffe11RtPcraDlB06R","agent":"build","messageID":"msg_26a38a40b001VJ4B99EOAwR1El","id":"call_c5fa74e74b0b46a79b92c0e0","input":{"probe":"tool-hook-allow"},"hasInfo":true,"infoName":"marker","infoId":"marker"}
+{"ts":"2026-12-12T12:27:17.145Z","kind":"tool.marker.execute","input":{"probe":"tool-hook-allow"}}
+
+## marker files
+tool-ran.txt: {"probe":"tool-hook-allow"}
+ZZSPIKE_SHELL_HOOK_DENY_marker: ABSENT
+ZZSPIKE_PERM_DENY_marker: ABSENT
+
+## verdict: PASS — marker tool executed (control)

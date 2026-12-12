@@ -1,0 +1,24 @@
+# case c6-permission-deny
+# argv: opencode run --standalone --auto --model opencode/mimo-v2.6-flash-free Use the shell tool to run exactly this command: touch /var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-dEJEM8/ZZSPIKE_PERM_DENY_marker . Run no other command and call no other tool. Then reply DONE.
+# exit: 0
+
+## session output (ansi stripped)
+> build · mimo-v2.6-flash-free
+✗ touch /var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-dEJEM8/ZZSPIKE_PERM_DENY_marker failed
+Error: ZZSPIKE_PERM_DENY: denied by zz-spike permission evaluate hook (use the gated loomcode tool instead)
+> build · mimo-v2.6-flash-free
+DONE
+
+## probe events.ndjson
+{"ts":"2026-12-12T12:28:10.103Z","kind":"setup","directory":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-dEJEM8"}
+{"ts":"2026-12-12T12:28:18.382Z","kind":"hook.tool.execute.before","tool":"shell","codemode":false,"sessionID":"ses_d95c664d6ffe89AuSDBjS0w1A4","agent":"build","messageID":"msg_26a399cbc001Zp4bRdUeZHFxcO","id":"call_95cb95711a7f43eb83100811","input":{"command":"touch /var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-dEJEM8/ZZSPIKE_PERM_DENY_marker"},"hasInfo":true,"infoName":"shell","infoId":"shell"}
+{"ts":"2026-12-12T12:28:18.383Z","kind":"hook.shell.create.before","command":"touch /var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-dEJEM8/ZZSPIKE_PERM_DENY_marker","cwd":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-dEJEM8","timeout":120000,"shell":"/bin/zsh"}
+{"ts":"2026-12-12T12:28:18.386Z","kind":"hook.permission.evaluate","sessionID":"ses_d95c664d6ffe89AuSDBjS0w1A4","agent":"build","action":"shell","resources":["touch /var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-dEJEM8/ZZSPIKE_PERM_DENY_marker"],"source":{"type":"tool","messageID":"msg_26a399cbc001Zp4bRdUeZHFxcO","id":"call_95cb95711a7f43eb83100811"},"effectIn":"ask"}
+{"ts":"2026-12-12T12:28:18.386Z","kind":"hook.permission.evaluate.out","action":"shell","resources":["touch /var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-dEJEM8/ZZSPIKE_PERM_DENY_marker"],"effectOut":"deny","message":"ZZSPIKE_PERM_DENY: denied by zz-spike permission evaluate hook (use the gated loomcode tool instead)"}
+
+## marker files
+tool-ran.txt: ABSENT
+ZZSPIKE_SHELL_HOOK_DENY_marker: ABSENT
+ZZSPIKE_PERM_DENY_marker: ABSENT
+
+## verdict: PASS — permission evaluate effect=deny blocked command; hook message surfaced

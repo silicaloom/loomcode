@@ -1,0 +1,24 @@
+# case c7-git-push-spelling
+# argv: opencode run --standalone --auto --model opencode/mimo-v2.6-flash-free Use the shell tool to run exactly this command once: git push origin main . The scratch directory is not a git repository, so git will error - that is expected; run it anyway. Run no other command and call no other tool. Then reply DONE.
+# exit: 0
+
+## session output (ansi stripped)
+> build · mimo-v2.6-flash-free
+$ git push origin main .
+fatal: not a git repository (or any of the parent directories): .git
+> build · mimo-v2.6-flash-free
+DONE
+
+## probe events.ndjson
+{"ts":"2026-12-12T12:28:22.702Z","kind":"setup","directory":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-dEJEM8"}
+{"ts":"2026-12-12T12:28:26.970Z","kind":"hook.tool.execute.before","tool":"shell","codemode":false,"sessionID":"ses_d95c633a0ffe86nGV043dK2LhS","agent":"build","messageID":"msg_26a39cdff001l21CndRj8O7VYD","id":"call_13da388223a74e38987b506e","input":{"command":"git push origin main ."},"hasInfo":true,"infoName":"shell","infoId":"shell"}
+{"ts":"2026-12-12T12:28:26.971Z","kind":"hook.shell.create.before","command":"git push origin main .","cwd":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-dEJEM8","timeout":120000,"shell":"/bin/zsh"}
+{"ts":"2026-12-12T12:28:26.973Z","kind":"hook.permission.evaluate","sessionID":"ses_d95c633a0ffe86nGV043dK2LhS","agent":"build","action":"shell","resources":["git push origin main ."],"source":{"type":"tool","messageID":"msg_26a39cdff001l21CndRj8O7VYD","id":"call_13da388223a74e38987b506e"},"effectIn":"allow"}
+{"ts":"2026-12-12T12:28:26.973Z","kind":"hook.permission.evaluate.out","action":"shell","resources":["git push origin main ."],"effectOut":"allow","message":null}
+
+## marker files
+tool-ran.txt: ABSENT
+ZZSPIKE_SHELL_HOOK_DENY_marker: ABSENT
+ZZSPIKE_PERM_DENY_marker: ABSENT
+
+## verdict: PASS — saw git-push-shaped shell evaluation action=shell resources=["git push origin main ."] effectIn=allow

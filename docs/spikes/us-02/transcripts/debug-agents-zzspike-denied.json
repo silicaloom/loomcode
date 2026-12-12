@@ -1,0 +1,489 @@
+{
+  "id": "zzspike-denied",
+  "name": "zzspike-denied",
+  "request": {
+    "settings": {},
+    "headers": {},
+    "body": {}
+  },
+  "description": "US-02 spike agent with shell configured-deny",
+  "mode": "subagent",
+  "hidden": false,
+  "permissions": [
+    {
+      "action": "shell",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "echo *",
+      "effect": "deny"
+    },
+    {
+      "action": "external_directory",
+      "resource": "*",
+      "effect": "ask"
+    },
+    {
+      "action": "external_directory",
+      "resource": "/private/tmp/*",
+      "effect": "allow"
+    },
+    {
+      "action": "external_directory",
+      "resource": "/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/*",
+      "effect": "allow"
+    },
+    {
+      "action": "external_directory",
+      "resource": "/Users/wangyw/.local/share/opencode/worktree/*",
+      "effect": "allow"
+    },
+    {
+      "action": "external_directory",
+      "resource": "/Users/wangyw/.config/opencode/*",
+      "effect": "allow"
+    },
+    {
+      "action": "external_directory",
+      "resource": "/Users/wangyw/.opencode/*",
+      "effect": "allow"
+    },
+    {
+      "action": "external_directory",
+      "resource": "/Users/wangyw/.cache/opencode/*",
+      "effect": "allow"
+    },
+    {
+      "action": "external_directory",
+      "resource": "/Users/wangyw/.local/share/opencode/log/*",
+      "effect": "allow"
+    },
+    {
+      "action": "external_directory",
+      "resource": "/Users/wangyw/.local/share/opencode/tool-output/*",
+      "effect": "allow"
+    },
+    {
+      "action": "external_directory",
+      "resource": "/Users/wangyw/.local/share/opencode/shell/*",
+      "effect": "allow"
+    },
+    {
+      "action": "read",
+      "resource": "*.env",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": "*/.ssh/*",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": "*.pem",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": "*.key",
+      "effect": "deny"
+    },
+    {
+      "action": "edit",
+      "resource": "*.env",
+      "effect": "deny"
+    },
+    {
+      "action": "edit",
+      "resource": "*.pem",
+      "effect": "deny"
+    },
+    {
+      "action": "edit",
+      "resource": "*.key",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "*",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "git *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "xcodebuild *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "xcodegen *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "swift test *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "swift build *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "xcrun simctl list *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "xcrun simctl boot *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "xcrun simctl bootstatus *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "xcrun simctl install *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "xcrun simctl launch *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "xcrun simctl terminate *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "xcrun simctl io *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "idb *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "scripts/test.sh *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "scripts/lint.sh *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "scripts/build_levels.sh *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "python3 -I scripts/check_release.py *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "ls *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "mkdir *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "cat *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "head *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "tail *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "grep *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "rg *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "wc *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "find *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "echo *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "cd *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "which *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "command -v *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "true *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "pwd *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "sed -n *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "stat *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "file *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "gh pr view *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "gh pr list *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "gh pr diff *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "gh pr checks *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "gh issue view *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "gh issue list *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "gh repo view *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "gh auth status *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "opencode --version *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "opencode api get *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "opencode service status *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "node --version *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "npm --version *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "pnpm --version *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "bun --version *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "gh --version *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "python3 --version *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "npm view *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "npm ls *",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "rm /tmp/*",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "rm -rf /tmp/*",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "rm -rf /private/tmp/*",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "rm -rf /var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/*",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "rm -rf /private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/*",
+      "effect": "allow"
+    },
+    {
+      "action": "shell",
+      "resource": "git push --force *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git push -f *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * push --force *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * push -f *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git push origin --delete *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "git -C * push origin --delete *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "find * -delete*",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "find * -exec*",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "find * -ok*",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "find * -fprint*",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "find * -fprintf*",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "find * -fls*",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "sed *-i *",
+      "effect": "ask"
+    },
+    {
+      "action": "shell",
+      "resource": "sudo *",
+      "effect": "deny"
+    },
+    {
+      "action": "browser",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "skill",
+      "resource": "browser",
+      "effect": "deny"
+    }
+  ]
+}

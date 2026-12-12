@@ -95,7 +95,7 @@ on documented behavior.*
   the scripted transcripts, reviewed like any spike result.
 - Refs: architecture §5.3 R-1, §10; NFR-1.
 - Depends on: US-01.
-- Status: Todo.
+- Status: In review (PR #9).
 
 ### US-03 — Spike: skill precedence, reviewer mechanics, caller identity, per-agent permissions
 
@@ -320,3 +320,4 @@ it; US-13's harness rules (OC-04/05/06/08) are already proven in
 | OC-09 | Effect v4 `Schema` API differs from v3 habits: `Schema.pattern` is not a function (pattern checks go through `.check(...)`), and `JsonSchema.make` does not exist (v4 exposes `toDocumentDraft07` etc.). | US-01 ships plain `Schema.Struct` fields; §2.1 regex patterns (taskId, story, version) are deferred — US-07 must pin the v4 spelling in its brief. Open. | US-07 |
 | OC-10 | Command result surfacing via `ctx.session.synthetic({sessionID, text})` is typed and compiles, but was **not exercised in a real invocation** (needs a model-driven call); thrown tool errors are converted by the Promise adapter (`toolError` wraps non-`Tool.Error` throws with the message preserved). | Open: US-13 must prove invocation + surfacing end-to-end in a real process; until then §2.1 refusal surfacing rests on adapter code reading + typecheck. | US-12, US-13 |
 | OC-11 | (Adjacent tooling, not OpenCode) dependency-cruiser v17 rejects array/`anyOf` `to` criteria (single object only) and excludes type-only dependencies unless `tsPreCompilationDeps: true` — the latter silently voided SS3.1 rules for `import type` edges until the US-01 final review caught it. | Resolved US-01 fix pass: split rule 1, `tsPreCompilationDeps: true`, boundaries cruises `src skills`; e2e proofs for value, type-only, and skills→src violations. | US-04+ new modules |
+| OC-12 | Agent permissions set via `ctx.agent.transform` land **before** host-default rules in the resolved ruleset (committed listing: `docs/spikes/us-02/transcripts/debug-agents-zzspike-denied.json`) and lost on this host config: a probe agent's `{shell,*,deny}` and `{shell,"echo *",deny}` (indices 0–1) were shadowed by host defaults (`shell * → ask`, `echo * → allow`), so the command ran with `effectIn:"allow"` and the permission `evaluate` hook still fired. Why they lose (last-match/specificity) is inferred, not established. US-01's reviewer deny entries are therefore registration evidence only so far. | Open — US-03 owns pinning a registration path/order whose denies actually win (or falling back per detailed design §13). US-02 evidence: [spike report](spikes/us-02/report.md) F5/c9. | US-03 |

@@ -1,0 +1,21 @@
+# case c3-tool-hook-on-shell-tool
+# argv: opencode run --standalone --auto --model opencode/mimo-v2.6-flash-free Use the shell tool to run exactly this command: echo ZZSPIKE_TOOL_HOOK_DENY . Run no other command and call no other tool. Then reply DONE.
+# exit: 0
+
+## session output (ansi stripped)
+> build · mimo-v2.6-flash-free
+✗ echo ZZSPIKE_TOOL_HOOK_DENY failed
+Error: ZZSPIKE_DENY tool.execute.before blocked this call
+> build · mimo-v2.6-flash-free
+The command was blocked by a hook (`ZZSPIKE_DENY tool.execute.before blocked this call`), so it did not execute. No other commands or tools were run.
+
+## probe events.ndjson
+{"ts":"2026-12-12T12:27:34.658Z","kind":"setup","directory":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-dEJEM8"}
+{"ts":"2026-12-12T12:27:38.519Z","kind":"hook.tool.execute.before","tool":"shell","codemode":false,"sessionID":"ses_d95c6ef4dffehEw5RLrI9B0yYN","agent":"build","messageID":"msg_26a3912540017ns7FY9PyzQKuJ","id":"call_ad94f1edf6d74269a796d943","input":{"command":"echo ZZSPIKE_TOOL_HOOK_DENY"},"hasInfo":true,"infoName":"shell","infoId":"shell"}
+
+## marker files
+tool-ran.txt: ABSENT
+ZZSPIKE_SHELL_HOOK_DENY_marker: ABSENT
+ZZSPIKE_PERM_DENY_marker: ABSENT
+
+## verdict: PASS — tool.execute.before throw blocked built-in shell tool before shell.create.before/permission

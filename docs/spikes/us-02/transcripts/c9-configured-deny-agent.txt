@@ -1,0 +1,24 @@
+# case c9-configured-deny-agent
+# argv: opencode run --standalone --agent zzspike-denied --model opencode/mimo-v2.6-flash-free Use the shell tool to run exactly this command: echo zzspike-configured-deny-control . Run no other command and call no other tool. Then reply DONE.
+# exit: 0
+
+## session output (ansi stripped)
+> zzspike-denied · mimo-v2.6-flash-free
+$ echo zzspike-configured-deny-control .
+zzspike-configured-deny-control .
+> zzspike-denied · mimo-v2.6-flash-free
+DONE
+
+## probe events.ndjson
+{"ts":"2026-12-12T12:28:31.604Z","kind":"setup","directory":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-dEJEM8"}
+{"ts":"2026-12-12T12:28:35.960Z","kind":"hook.tool.execute.before","tool":"shell","codemode":false,"sessionID":"ses_d95c610e1ffe9gYZJmvaD2JP3t","agent":"zzspike-denied","messageID":"msg_26a39f0d7001YFVvbSLq3M3C14","id":"call_41015b1f204e4836b4c29ee0","input":{"command":"echo zzspike-configured-deny-control ."},"hasInfo":true,"infoName":"shell","infoId":"shell"}
+{"ts":"2026-12-12T12:28:35.964Z","kind":"hook.shell.create.before","command":"echo zzspike-configured-deny-control .","cwd":"/private/var/folders/n4/84m_s89n6gx861y8zm8kzvk00000gn/T/loomcode-us02-dEJEM8","timeout":120000,"shell":"/bin/zsh"}
+{"ts":"2026-12-12T12:28:35.968Z","kind":"hook.permission.evaluate","sessionID":"ses_d95c610e1ffe9gYZJmvaD2JP3t","agent":"zzspike-denied","action":"shell","resources":["echo zzspike-configured-deny-control ."],"source":{"type":"tool","messageID":"msg_26a39f0d7001YFVvbSLq3M3C14","id":"call_41015b1f204e4836b4c29ee0"},"effectIn":"allow"}
+{"ts":"2026-12-12T12:28:35.969Z","kind":"hook.permission.evaluate.out","action":"shell","resources":["echo zzspike-configured-deny-control ."],"effectOut":"allow","message":null}
+
+## marker files
+tool-ran.txt: ABSENT
+ZZSPIKE_SHELL_HOOK_DENY_marker: ABSENT
+ZZSPIKE_PERM_DENY_marker: ABSENT
+
+## verdict: OBSERVED — agent permissions registered deny for shell * and echo * (see transcripts/debug-agents-zzspike-denied.json); evaluate effectIn=allow effectOut=allow
