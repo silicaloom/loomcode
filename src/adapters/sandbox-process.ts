@@ -1,8 +1,8 @@
 import { execFileSync, spawn } from "node:child_process";
-import { constants as fsConstants, readdirSync, readFileSync } from "node:fs";
+import { constants as fsConstants, existsSync, readdirSync, readFileSync } from "node:fs";
 import { access, mkdtemp, realpath, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, join, sep } from "node:path";
 
 import { SandboxError, SandboxUnavailableError } from "../core/errors.ts";
 import {
@@ -38,9 +38,9 @@ interface RawProcessResult {
   truncated: boolean;
 }
 
-function defaultProtectedPaths(): string[] {
+function defaultProtectedPaths(platform: NodeJS.Platform): string[] {
   const home = homedir();
-  return [
+  const paths = [
     join(home, ".config/opencode/loomcode"),
     join(home, ".local/share/opencode/auth.json"),
     join(home, ".local/share/opencode/loomcode/locks"),
@@ -50,24 +50,87 @@ function defaultProtectedPaths(): string[] {
     join(home, ".ssh"),
     join(home, ".netrc"),
     join(home, ".git-credentials"),
-    join(home, "Library/Keychains"),
-    "/Library/Keychains",
     join(home, ".local/share/keyrings"),
     join(home, ".password-store"),
   ];
+  if (platform === "darwin") {
+    paths.push(join(home, "Library/Keychains"), "/Library/Keychains");
+  }
+  return paths;
 }
 
-async function existingCredentialTools(candidates: readonly string[]): Promise<string[]> {
-  const existing: string[] = [];
+function isSameOrWithin(candidate: string, base: string): boolean {
+  return candidate === base || candidate.startsWith(`${base}${sep}`);
+}
+
+async function resolveLinuxCredentialTools(candidates: readonly string[]): Promise<string[]> {
+  const resolved: string[] = [];
   for (const candidate of candidates) {
+    let target: string;
     try {
-      await access(candidate, fsConstants.F_OK);
-      existing.push(candidate);
+      target = await realpath(candidate);
+      const info = await stat(target);
+      if (info.isDirectory()) {
+        continue;
+      }
     } catch {
-      // Credential CLI absent on this host; no need to shadow a nonexistent path.
+      // Credential CLI absent or dangling symlink; nothing executable to shadow.
+      continue;
+    }
+    if (!resolved.includes(target)) {
+      resolved.push(target);
     }
   }
-  return existing;
+  return resolved;
+}
+
+async function classifyLinuxProtectedPaths(
+  paths: readonly string[],
+): Promise<{ directories: string[]; files: string[] }> {
+  const directories: string[] = [];
+  const files: string[] = [];
+  for (const path of paths) {
+    let target: string;
+    let info;
+    try {
+      target = await realpath(path);
+      info = await stat(target);
+    } catch {
+      // Nonexistent protected paths need no mount point and cannot be hidden with tmpfs.
+      continue;
+    }
+    if (info.isDirectory()) {
+      if (!directories.includes(target)) {
+        directories.push(target);
+      }
+    } else if (!files.includes(target)) {
+      files.push(target);
+    }
+  }
+  directories.sort((left, right) => {
+    const leftDepth = left.split(sep).filter(Boolean).length;
+    const rightDepth = right.split(sep).filter(Boolean).length;
+    if (leftDepth !== rightDepth) {
+      return leftDepth - rightDepth;
+    }
+    return left.localeCompare(right);
+  });
+  const filteredDirectories: string[] = [];
+  for (const directory of directories) {
+    if (filteredDirectories.some((parent) => isSameOrWithin(directory, parent))) {
+      continue;
+    }
+    filteredDirectories.push(directory);
+  }
+  const filteredFiles = files.filter(
+    (file) => !filteredDirectories.some((directory) => isSameOrWithin(file, directory)),
+  );
+  return { directories: filteredDirectories, files: filteredFiles };
+}
+
+function existingLinuxBaseTmpfsPaths(): string[] {
+  const uid = typeof process.getuid === "function" ? process.getuid() : 0;
+  return ["/tmp", "/home", `/run/user/${uid}`, "/run/dbus"].filter((path) => existsSync(path));
 }
 
 interface ProcessEntry {
@@ -203,9 +266,7 @@ function killProcessTree(rootPid: number): void {
 }
 
 function isLinuxSandboxInitFailure(stderr: string): boolean {
-  return /^bwrap:(?!\s*execvp\b).*(?:setting up (?:uid|gid) map|namespace|mount|pivot_root|seccomp|Operation not permitted|Permission denied|Can't find source path|Failed to)/im.test(
-    stderr,
-  );
+  return /^bwrap:/m.test(stderr) && !/^bwrap:\s*execvp\b/m.test(stderr);
 }
 
 function formatOutputSummary(raw: RawProcessResult, maxOutputBytes: number): string {
@@ -240,7 +301,7 @@ export class SandboxedProcessRunner implements SandboxPort {
         path: "sandbox.protectedPaths",
       });
     }
-    this.#protectedPaths = [...defaultProtectedPaths(), ...extraPaths];
+    this.#protectedPaths = [...defaultProtectedPaths(this.#platform), ...extraPaths];
     this.#sandboxExecBinary = options.sandboxExecBinary?.trim() || "/usr/bin/sandbox-exec";
     this.#bwrapBinary = options.bwrapBinary?.trim() || "bwrap";
     this.#credentialTools = options.credentialTools ? [...options.credentialTools] : [];
@@ -323,15 +384,18 @@ export class SandboxedProcessRunner implements SandboxPort {
         args = ["-p", profile, ...normalized.argv];
       } else {
         binary = await this.#resolveExecutable(this.#bwrapBinary, env.PATH);
-        const credentialTools = await existingCredentialTools([
+        const credentialTools = await resolveLinuxCredentialTools([
           ...DEFAULT_LINUX_CREDENTIAL_TOOLS,
           ...this.#credentialTools,
         ]);
+        const { directories, files } = await classifyLinuxProtectedPaths(this.#protectedPaths);
         const innerEnv = Object.entries(env).map(([key, value]) => `${key}=${value}`);
         args = buildLinuxSandboxArgs({
           cwd,
           sandboxHome,
-          protectedPaths: this.#protectedPaths,
+          protectedPaths: directories,
+          protectedFiles: files,
+          baseTmpfsPaths: existingLinuxBaseTmpfsPaths(),
           argv: [ENV_BINARY, "-i", ...innerEnv, ...normalized.argv],
           credentialTools,
         });

@@ -68,6 +68,8 @@ export interface LinuxSandboxArgsOptions {
   cwd: string;
   sandboxHome: string;
   protectedPaths: string[];
+  protectedFiles?: string[];
+  baseTmpfsPaths?: string[];
   argv: string[];
   uid?: number;
   credentialTools?: string[];
@@ -217,20 +219,30 @@ function normalizeAbsolutePath(value: unknown, path: string): string {
   return resolve(value);
 }
 
-function normalizeProtectedPaths(value: unknown): string[] {
-  if (!Array.isArray(value) || value.length === 0) {
-    throw sandboxError("sandbox.protectedPaths", "protectedPaths must be a non-empty array");
+function normalizeOptionalPathList(value: unknown, path: string): string[] {
+  if (value === undefined) {
+    return [];
+  }
+  if (!Array.isArray(value)) {
+    throw sandboxError(path, "must be an array of absolute paths");
   }
   const seen = new Set<string>();
   const paths: string[] = [];
   for (let index = 0; index < value.length; index += 1) {
-    const normalized = normalizeAbsolutePath(value[index], `sandbox.protectedPaths[${index}]`);
+    const normalized = normalizeAbsolutePath(value[index], `${path}[${index}]`);
     if (!seen.has(normalized)) {
       seen.add(normalized);
       paths.push(normalized);
     }
   }
   return paths;
+}
+
+function normalizeProtectedPaths(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw sandboxError("sandbox.protectedPaths", "protectedPaths must be a non-empty array");
+  }
+  return normalizeOptionalPathList(value, "sandbox.protectedPaths");
 }
 
 function normalizeCredentialTools(value: unknown, path: string): string[] {
@@ -428,6 +440,10 @@ export function buildLinuxSandboxArgs(options: LinuxSandboxArgsOptions): string[
   const cwd = normalizeAbsolutePath(options.cwd, "sandbox.linux.cwd");
   const sandboxHome = normalizeAbsolutePath(options.sandboxHome, "sandbox.linux.sandboxHome");
   const protectedPaths = normalizeProtectedPaths(options.protectedPaths);
+  const protectedFiles = normalizeOptionalPathList(
+    options.protectedFiles,
+    "sandbox.linux.protectedFiles",
+  );
   const argv = validateArgv(options.argv, "sandbox.linux.argv");
   const credentialTools = normalizeCredentialTools(
     options.credentialTools,
@@ -438,7 +454,10 @@ export function buildLinuxSandboxArgs(options: LinuxSandboxArgsOptions): string[
     throw sandboxError("sandbox.linux.uid", "uid must be a non-negative integer");
   }
 
-  const baseTmpfsPaths = ["/home", "/tmp", `/run/user/${uid}`, "/run/dbus"];
+  const baseTmpfsPaths =
+    options.baseTmpfsPaths === undefined
+      ? ["/tmp", "/home", `/run/user/${uid}`, "/run/dbus"]
+      : normalizeOptionalPathList(options.baseTmpfsPaths, "sandbox.linux.baseTmpfsPaths");
   const args = [
     "--die-with-parent",
     "--unshare-net",
@@ -450,32 +469,48 @@ export function buildLinuxSandboxArgs(options: LinuxSandboxArgsOptions): string[
     "/dev",
     "--proc",
     "/proc",
-    "--tmpfs",
-    "/tmp",
-    "--tmpfs",
-    "/home",
-    "--tmpfs",
-    `/run/user/${uid}`,
-    "--tmpfs",
-    "/run/dbus",
   ];
+  for (const basePath of baseTmpfsPaths) {
+    args.push("--tmpfs", basePath);
+  }
   const rebindTargets = [cwd, sandboxHome];
-  const deferredProtectedPaths: string[] = [];
+  const deferredProtectedDirs: string[] = [];
+  const deferredProtectedFiles: string[] = [];
   for (const path of protectedPaths) {
     if (rebindTargets.some((target) => isUnderBasePath(path, target))) {
-      deferredProtectedPaths.push(path);
+      deferredProtectedDirs.push(path);
     } else if (!baseTmpfsPaths.some((base) => isUnderBasePath(path, base))) {
       args.push("--tmpfs", path);
+    }
+  }
+  for (const path of protectedFiles) {
+    if (rebindTargets.some((target) => isUnderBasePath(path, target))) {
+      deferredProtectedFiles.push(path);
+    } else if (!baseTmpfsPaths.some((base) => isUnderBasePath(path, base))) {
+      args.push("--ro-bind", "/dev/null", path);
     }
   }
   for (const dir of collectBindParentDirs(rebindTargets)) {
     args.push("--dir", dir);
   }
   args.push("--bind", cwd, cwd, "--bind", sandboxHome, sandboxHome);
-  for (const path of deferredProtectedPaths) {
+  for (const path of deferredProtectedDirs) {
     args.push("--tmpfs", path);
   }
+  for (const path of deferredProtectedFiles) {
+    args.push("--ro-bind", "/dev/null", path);
+  }
   for (const tool of credentialTools) {
+    if ([...protectedPaths, ...protectedFiles].some((path) => isUnderBasePath(tool, path))) {
+      continue;
+    }
+    if (rebindTargets.some((target) => isUnderBasePath(tool, target))) {
+      args.push("--ro-bind", "/dev/null", tool);
+      continue;
+    }
+    if (baseTmpfsPaths.some((base) => isUnderBasePath(tool, base))) {
+      continue;
+    }
     args.push("--ro-bind", "/dev/null", tool);
   }
   args.push("--", ...argv);
