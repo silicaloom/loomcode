@@ -167,3 +167,87 @@ export class SandboxUnavailableError extends LoomError {
     });
   }
 }
+
+export class LockError extends LoomError {
+  constructor(
+    message: string,
+    options: {
+      code?: string;
+      path: string;
+      nextAction?: string;
+      context?: Record<string, unknown>;
+    },
+  ) {
+    super(message, {
+      code: options.code ?? "LOCK_INVALID",
+      path: options.path,
+      nextAction:
+        options.nextAction ??
+        "Inspect the project lock and guard configuration, then retry the lock operation.",
+      context: options.context,
+    });
+  }
+}
+
+export class StateError extends LoomError {
+  constructor(
+    message: string,
+    options: {
+      code?: string;
+      path: string;
+      nextAction?: string;
+      context?: Record<string, unknown>;
+    },
+  ) {
+    super(message, {
+      code: options.code ?? "STATE_INVALID",
+      path: options.path,
+      nextAction:
+        options.nextAction ??
+        "Rebuild derived state from signed evidence, Git state, and GitHub state before trusting it.",
+      context: options.context,
+    });
+  }
+}
+
+export class VerificationError extends LoomError {
+  constructor(
+    message: string,
+    options: {
+      code?: string;
+      path: string;
+      nextAction?: string;
+      context?: Record<string, unknown>;
+    },
+  ) {
+    super(message, {
+      code: options.code ?? "VERIFICATION_INVALID",
+      path: options.path,
+      nextAction:
+        options.nextAction ??
+        "Fix the verification request or configuration and retry the verification run.",
+      context: options.context,
+    });
+  }
+}
+
+export class ReconcileError extends LoomError {
+  constructor(
+    message: string,
+    options: {
+      code?: string;
+      path: string;
+      nextAction?: string;
+      context?: Record<string, unknown>;
+    },
+  ) {
+    super(message, {
+      code: options.code ?? "RECONCILE_INVALID",
+      path: options.path,
+      nextAction:
+        options.nextAction ??
+        "Provide valid reconciliation dependencies and retry status or resume.",
+      context: options.context,
+    });
+  }
+}

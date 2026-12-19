@@ -32,5 +32,8 @@
     "prettier": "^3.10.3",
     "typescript": "5.9.3",
     "typescript-eslint": "^8.76.0"
+  },
+  "dependencies": {
+    "fs-ext": "2.1.1"
   }
 }
