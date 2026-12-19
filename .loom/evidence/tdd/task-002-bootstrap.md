@@ -6,8 +6,10 @@
 - Bootstrap mode: unsigned manual evidence per design revision 9 §14
 - Initial test commit: `825b265` (full commit `825b265` tree `4a394a96cb2f82467496243f5b3a11857a4a37ab`; subject tree excluding `.loom/evidence/**` `e88b03cc2e5cd9a6ca16018e46ce87eecf14d6e4`)
 - Initial implementation commit: `89b9b9c` (full commit `89b9b9c` tree `f3be0520967e5d5b02562796599b49acbc600f34`; subject tree excluding `.loom/evidence/**` `2116a9aebaa014e17f7394b73ea6763fd43fed9c`)
-- Review-fix test commit: `88bbea1` (full commit `88bbea1` tree `269be6fa4d5c7653e3d08ec2f3b7fa268010cdec`; subject tree excluding `.loom/evidence/**` `e9a2d31afc3b1d96e7a75ea9137eefe0b0ec223d`)
-- Review-fix implementation commit: `4441e9a` (full commit `4441e9a` tree `06cc87427591c4053adc7355fdfda0cdfbec43ff`; subject tree excluding `.loom/evidence/**` `dab2387a6496e6210208d3cf768a8e87c70bf572`)
+- Review round 1 fix test commit: `88bbea1` (full commit `88bbea1` tree `269be6fa4d5c7653e3d08ec2f3b7fa268010cdec`; subject tree excluding `.loom/evidence/**` `e9a2d31afc3b1d96e7a75ea9137eefe0b0ec223d`)
+- Review round 1 fix implementation commit: `4441e9a` (full commit `4441e9a` tree `06cc87427591c4053adc7355fdfda0cdfbec43ff`; subject tree excluding `.loom/evidence/**` `dab2387a6496e6210208d3cf768a8e87c70bf572`)
+- Review round 2 fix test commit: `67c0cb4` (full commit `67c0cb4` tree `3beb83841633d2650e2062be9c7cafe20736eb04`; subject tree excluding `.loom/evidence/**` `020a63632fb90227fd4631cc0e09d3484fbf6f11`)
+- Review round 2 fix implementation commit: `0545ce5` (full commit `0545ce5` tree `8cd890f5c180ddda611e025c2953142d60ca1be2`; subject tree excluding `.loom/evidence/**` `94234afeb2c5b4086b8e91732be8fd3875c484b4`)
 
 ## Tests written first
 
@@ -34,7 +36,7 @@ Commands:
   - Exit code: `1`
   - Result: `tests 25`, `pass 19`, `fail 6`
 
-Failure nature: genuine missing-module failures for the task-002 implementation contract. Observed missing-module assertions were `AssertionError [ERR_ASSERTION]: src/core/evidence.ts must exist` and `AssertionError [ERR_ASSERTION]: src/adapters/credential-store.ts must exist` (`loadKeyModules` stops at the first missing module, so later adapter module assertions were not surfaced). The 21 unit and 19 e2e passing tests are pre-existing task-001 baseline tests.
+Failure nature: genuine missing-module failures for the task-002 implementation contract. Observed missing-module assertions were `AssertionError [ERR_ASSERTION]: src/core/evidence.ts must exist` (13 failures from direct `loadEvidence` calls) and `AssertionError [ERR_ASSERTION]: src/adapters/credential-store.ts must exist` (20 failures surfaced through `loadKeyModules`). `loadKeyModules` uses `Promise.all` across the four task-002 modules and reports one missing-module rejection per call (here `credential-store.ts`), rather than sequentially stopping at the first module. The 21 passing unit tests are the task-001 baseline unit tests; the 19 passing e2e tests comprise the 18 task-001 baseline e2e tests plus one new task-002 test, `repository config trust overrides are rejected independently of local trust config` in `test/e2e/evidence-tamper.test.ts`, which passes at red because it only exercises the pre-existing `src/core/config.ts`.
 
 Red logs captured locally during bootstrap:
 
@@ -82,6 +84,31 @@ Command: `npm run verify`
 - Changelog check: `CHANGELOG.md is up to date` (exit 0)
 - Log: `/private/tmp/opencode/task-002-verify-6.log`
 
+## Review round 2 fixup TDD cycle
+
+Independent review round 2 (`.loom/evidence/reviews/pr-5-r2.md`) requested changes for ownership-safe nonce locking (or fail-closed behavior) and evidence wording corrections.
+
+Test-only review-fix commit `67c0cb4` added tests for fail-closed held/stale nonce locks (concurrent instances and child processes, live lock untouched, stale dead-PID lock never stolen), a fresh `FileNonceStore` instance for durable cross-restart replay rejection, self-referential `rotatedFrom`, duplicate `keyStorage` references, EC public keys as `publicKeyPem`, and explicit tag payload signing via `signPlugin` with signature excluded from the signed payload.
+
+Red run on test-only commit `67c0cb4` against pre-fix implementation `4441e9a`:
+
+- `npm run unit`: exit code `1`; `tests 52`, `pass 51`, `fail 1` (fail-closed nonce lock test failed)
+- `npm run e2e`: exit code `0`; `tests 25`, `pass 25`, `fail 0`
+- Logs: `/private/tmp/opencode/task-002-fix2-red-unit.log`, `/private/tmp/opencode/task-002-fix2-red-e2e.log`
+
+Green run after review-fix implementation commit `0545ce5`:
+
+Command: `npm run verify`
+
+- Exit code: `0`
+- Unit: `tests 52`, `pass 52`, `fail 0`
+- E2E: `tests 25`, `pass 25`, `fail 0`
+- Coverage run: `tests 77`, `pass 77`, `fail 0`
+- Coverage: all included core files 100% lines / 100% branches / 100% functions
+- Smoke: `tests 1`, `pass 1`, `fail 0`
+- Changelog check: `CHANGELOG.md is up to date` (exit 0)
+- Log: `/private/tmp/opencode/task-002-verify-7.log`
+
 ## Evidence-only commits
 
-Bootstrap and review evidence commits change only `.loom/evidence/**`, preserving final implementation subject tree `dab2387a6496e6210208d3cf768a8e87c70bf572`. Independent review history is recorded in `.loom/evidence/reviews/pr-<n>-r<round>.md` as evidence-only commits.
+Bootstrap and review evidence commits change only `.loom/evidence/**`, preserving final implementation subject tree `94234afeb2c5b4086b8e91732be8fd3875c484b4`. Independent review history is recorded under `.loom/evidence/reviews/` with concrete PR and round numbers, including `pr-5-r1.md` and `pr-5-r2.md`, as evidence-only commits.
