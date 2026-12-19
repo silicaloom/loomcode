@@ -1,7 +1,7 @@
 # LoomCode Architecture
 
 - Document ID: `architecture`
-- Revision: `5`
+- Revision: `6`
 - Status: `pending-developer-approval`
 - Target release: `v0.1.0`
 - Requirements: `.loom/requirements/requirements.md` revision 5
@@ -240,7 +240,7 @@ Planning/change role creates design/release plan/backlog or analysis in isolated
 
 - `ReleaseManager.startRelease({ version, type })` validates the release plan artifact's declared release type/version (binding validation to the plan artifact, not only command input): initial release must be `v0.1.0`; next feature `release/vX.(Y+1).0`; hotfix `release/vX.Y.(Z+1)`; major `release/v(X+1).0.0`; validates increment against latest tag and writes signed version-validation evidence `.loom/evidence/versions/<version>.json` referencing the plan revision/content hash. Creates release branch from updated `main` (or records existing branch).
 - Release readiness requires all release tasks merged with valid merged-PR evidence (unverifiable squash/rebase merge blocks readiness) and a fresh full verification run bound to release candidate tree.
-- Developer runs `/loom-accept` (interactive, signed acceptance bound to candidate tree/version/scenarios). Release notes are drafted, release PR opens `release/vX.Y.Z` -> `main`, independent review runs, plugin merges when acceptance + review + verification + GitHub rules permit, verifies merged state/tree, creates annotated tag `vX.Y.Z` with evidence payload, records tag in durable evidence (Git-tracked tag record only via follow-up PR), idempotently handles existing tags.
+- Developer runs `/loom-accept` (interactive, signed acceptance bound to candidate tree/version/scenarios). Release notes are drafted, `CHANGELOG.md` is updated as the human-facing rollup of `.loom/releases/<version>/release-notes.md`, release PR opens `release/vX.Y.Z` -> `main`, independent review runs, plugin merges when acceptance + review + verification + GitHub rules permit, verifies merged state/tree, creates annotated tag `vX.Y.Z` with evidence payload, records tag in durable evidence (Git-tracked tag record only via follow-up PR), idempotently handles existing tags.
 - **Release branch base sync**: whenever `main` advances such that an active release branch must incorporate `main` (any release, including hotfix/major while a next-release branch exists), `ReleaseManager` detects divergence during status/resume and also at release readiness, acceptance, release PR creation, and merge gates (so direct `/loom-release` cannot bypass sync), requiring `syncReleaseBranch`: acquires the same task lock (sync is task-like for serialization), creates `task/<id>-sync-main` from release branch, merges `main` into a worktree (author role resolves conflicts if needed), runs full verification, opens sync PR `task/<id>-sync-main` -> `release/vX.Y.Z` with independent review, auto-merges when ready. The sync changes candidate tree, invalidating acceptance; next release PR requires new developer acceptance and a separate new independent review of the release PR. Already-merged task PRs are not re-reviewed.
 
 ### Resume and reconciliation
@@ -288,7 +288,7 @@ Planning/change role creates design/release plan/backlog or analysis in isolated
 | 9. GitHub auth precedence, identity/permission validation, invalid/External fail-closed, secret redaction, merge/check reconciliation | `e2e/github-gateway.test.ts`, `unit/github-auth.test.ts` |
 | 10. OpenCode V2 plugin load/register/unload smoke (including `opencode --standalone`) | `smoke/opencode-plugin.test.ts` |
 | 11. Local verification format/lint/typecheck/unit/e2e/coverage 90-90/smoke | `.loom/config.json` checks; `unit/coverage-policy.test.ts` validates config thresholds |
-| 12. Fresh-context documentation discoverability | `e2e/docs-discoverability.test.ts` checking `AGENTS.md` links and commands |
+| 12. Fresh-context documentation discoverability (README, LICENSE MIT, CHANGELOG, AGENTS.md, docs links to `.loom/`) | `e2e/docs-discoverability.test.ts` checking root standard files, `AGENTS.md` links, and commands |
 
 ## Testing and Verification Architecture
 
@@ -314,12 +314,16 @@ Unit tests cover pure core and application services with in-memory fakes; e2e te
 
 ## Documentation Plan
 
-- `README.md`: concise overview, install/usage, links to source-of-truth docs.
-- `docs/development.md`: local setup, verification commands, testing strategy, contribution workflow.
-- `docs/setup.md`: local-only key/trust setup, provisioning/rotation/backup, OpenCode integration/GitHub auth precedence, worktree root.
-- `docs/workflow.md`: command/artifact map and status/resume behavior (links to `.loom/` artifacts without duplicating them).
-- `docs/troubleshooting.md`: resume, stale locks, failed verification/review/merge recovery.
-- `AGENTS.md`: fresh-context entry point pointing to idea, requirements, architecture, design/backlog, and conventions.
+Documentation is split by audience, with one source of truth per fact:
+
+- **AI/workflow source of truth (`.loom/`)**: requirements, architecture, design, release plans/backlog/release notes, tasks, changes, and evidence live under `.loom/` per FR-2. The LoomCode architecture document remains `.loom/architecture/architecture.md`; `docs/` links to it rather than duplicating it.
+- **Human-facing docs (`docs/`)**: `docs/development.md` (local setup, verification commands, testing strategy, contribution workflow), `docs/setup.md` (local-only key/trust setup, provisioning/rotation/backup, OpenCode integration/GitHub auth precedence, worktree root), `docs/workflow.md` (command/artifact map and status/resume behavior, linking to `.loom/`), `docs/troubleshooting.md` (resume, stale locks, failed verification/review/merge recovery). They link to `.loom/` artifacts without restating their content.
+- **Root standard files**:
+  - `README.md`: concise overview, install/usage, links to `docs/` and `.loom/` source-of-truth artifacts.
+  - `LICENSE`: MIT license.
+  - `CHANGELOG.md`: human-facing release rollup updated by every release PR from `.loom/releases/<version>/release-notes.md`; per-release release notes remain the source of truth and the changelog is generated/aggregated from them, not hand-edited independently.
+  - `AGENTS.md`: fresh-context entry point pointing to `docs/idea.md`, `.loom/requirements/`, `.loom/architecture/`, design/backlog, local setup, verification commands, and conventions.
+- Documentation discoverability is tested by `e2e/docs-discoverability.test.ts` (required root files exist, `AGENTS.md` links resolve, no duplicated workflow source-of-truth content).
 
 ## Out of Scope for v0.1.0
 
