@@ -1,15 +1,19 @@
 # Release Plan: v0.1.0
 
+- Document ID: `release-plan`
+- Revision: `2`
+- Status: `draft`
 - Release: `v0.1.0`
 - Release type: `initial` (bootstrap version `v0.1.0`)
 - Release branch: `release/v0.1.0`
 - Requirements: `.loom/requirements/requirements.md` revision 5
 - Architecture: `.loom/architecture/architecture.md` revision 7
-- Detailed design: `.loom/design/design.md` revision 1
+- Detailed design: `.loom/design/design.md` revision 2
+- Backlog: `.loom/releases/v0.1.0/backlog.md` revision 2
 
 ## Goal
 
-Deliver the first complete LoomCode OpenCode V2 plugin: Git-tracked workflow artifacts and signed evidence, deterministic gates, serial TDD tasks in isolated worktrees, fresh-session independent review with automatic merge, release preparation/acceptance/tagging, change/bug routing, resume/reconciliation, OpenCode commands/tools/agents/skills, standard documentation, and local verification with 90% line/branch coverage for core workflow modules.
+Deliver the first complete LoomCode OpenCode V2 plugin: Git-tracked workflow artifacts and signed evidence, deterministic gates, serial TDD tasks in isolated worktrees, fresh-session independent review with automatic merge, release preparation/acceptance/tagging, change/bug routing, resume/reconciliation, OpenCode commands/tools/agents/skills, standard documentation, and local verification with at least 90% line and branch coverage for core workflow modules.
 
 ## Scope
 
@@ -19,31 +23,43 @@ Out of scope: team workflows, parallel tasks, Claude Code/Codex adapters, non-Gi
 
 ## Verification Strategy
 
-`.loom/config.json` declares argv-only checks: `format`, `lint`, `typecheck`, `unit`, `e2e`, `smoke`, `changelog`. `unit` and `e2e` are TDD test checks with red-failure parsers; all are required for task/release verification as appropriate. Coverage threshold is at least 90% lines and 90% branches for core workflow modules, with every business rule/gate/error path covered; residual uncovered code must be defensive/unreachable/platform-specific and justified in review.
+`.loom/config.json` declares argv-only checks with an explicit `requiredFor` matrix: `format` (all PR types), `lint` (task/release-prep/release/sync), `typecheck` (task/release/sync), `unit` (task/release/sync, TDD test check with `redFailure` parser), `e2e` (task/release/sync, TDD test check with `redFailure` parser), `coverage` (task/release/sync, enforcing >=90% lines and >=90% branches for core/app modules), `smoke` (task/release/sync), and `changelog` (release-prep/release). `unit` and `e2e` are separate from `coverage`: TDD red/green phases run only `unit`/`e2e`; full verification also runs `coverage`.
 
-Smoke test loads the plugin via `opencode --standalone` with isolated temporary `HOME`/XDG/`OPENCODE_DB` and project-local config, verifying command/tool/agent/skill registration and cleanup without touching shared service state.
+Every behavioral task requires both e2e and unit TDD red/green evidence (tests committed on a clean test commit containing only configured test paths, genuine red failures parsed from configured `redFailure` parsers, implementation, green, full verification, signed TDD gate). Docs-only tasks may use a `docsOnly: true` rationale only when genuinely non-behavioral and validated by the reviewer.
+
+Smoke check is staged: task-001 uses a baseline smoke test; task-009 switches `.loom/config.json` to the full `opencode --standalone` plugin smoke with isolated temporary `HOME`/XDG directories, `OPENCODE_DB`, and project-local config, verifying command/tool/agent/skill registration and cleanup without touching the developer's shared service state.
+
+The deterministic changelog renderer is owned by task-001 (`src/core/changelog.ts` plus thin `scripts/changelog.mjs --write|--check`); task-008 reuses it for release-prep generation and tests rather than reimplementing it.
 
 ## Task Sequence
 
-Tasks run serially; the next task starts only after the previous task PR merges into `release/v0.1.0`.
+Tasks run serially; the next task starts only after the previous task PR merges into `release/v0.1.0` and the active task lock is released. Each task maps one-to-one to a vertical, end-to-end testable user story in the backlog.
 
-1. `task-001`: project tooling, config, standard root/docs files.
-2. `task-002`: pure workflow core domain (config, artifacts, binding, versions, merge matrix, gates, TDD rules, changes, status).
-3. `task-003`: evidence schemas, canonical signing, key provider, developer authorization proof/decisions, review evidence tamper/reconciliation rules.
-4. `task-004`: Git CLI adapter and workspace store with real temporary Git repositories/worktrees/remotes, subject/candidate tree hashing, path safety, atomic writes.
-5. `task-005`: GitHub gateway (REST/gh/fake), auth resolver precedence/validation, sandboxed process runner and isolation tests.
-6. `task-006`: atomic guard/fencing lock manager, verifier, reconciler/resume, durable active-task derivation.
-7. `task-007`: document workflow application services (requirements/architecture/planning/change, role orchestration, workspace manager, tool service, review submission service) with fake ports.
-8. `task-008`: task and release workflow services (TDD flow, task PR/review/merge, release prep/changelog, readiness/acceptance/release PR/tag, major/hotfix/base-sync) end-to-end with real Git and fake GitHub/agents.
-9. `task-009`: OpenCode V2 adapter (plugin entry, commands, tools, agents, skills, hooks, permissions, session runtime, storage/integration), standalone smoke test, and final documentation.
+1. `task-001` (US-01): project baseline, `.loom/config.json`, shared changelog renderer, standard root/docs files, baseline smoke, verification entrypoint.
+2. `task-002` (US-02): local trust/keys lifecycle, signed evidence, developer authorization proofs — developer can provision keys, sign/verify evidence, and self-approval/tamper/replay/revoked-key attempts fail.
+3. `task-003` (US-03): real Git adapter, worktrees, and workspace store — plugin prepares isolated worktrees, commits/fetches/pushes non-force, computes subject/candidate trees, merges base preserving ancestry, and cleans up.
+4. `task-004` (US-04): sandboxed verification — configured checks run in an OS sandbox with sanitized env, signed verification evidence binds to tree kind/base, and key/secret access fails.
+5. `task-005` (US-05): GitHub gateway and auth resolver — deterministic auth precedence with fail-closed validation, normalized PR/review/check/merge/tag operations with review/comment IDs, and idempotent reconciliation.
+6. `task-006` (US-06): crash-released guard/fencing lock, verifier integration, and resume reconciliation — single active task across crashes/cache deletion, stale-owner mutation rejection, no duplicate external actions.
+7. `task-007` (US-07): document workflow services and independent review — requirements/architecture/planning/change/bug flows, combined PR type gates, role orchestration, developer decisions, review submission, and approval currency.
+8. `task-008` (US-08): task and release workflow services — TDD task flow, serial PR/review/merge, release prep/changelog, ordered verification/acceptance/release/tag, merged-tree verification, next/major/hotfix releases, base sync, full acceptance criteria 1-9 end-to-end.
+9. `task-009` (US-09): OpenCode V2 adapter, agent/shell isolation tests, full `opencode --standalone` smoke activation, and final documentation.
 
-## Release Preparation and Acceptance
+## Release Preparation, Acceptance, and Tag Order
 
-After all task PRs merge: release-prep PR (`task/<id>-release-prep` -> `release/v0.1.0`) adds release notes and generates `CHANGELOG.md` with independent review; fresh full verification runs bound to the updated release candidate tree; developer performs acceptance and runs `/loom-accept`; release PR `release/v0.1.0` -> `main` gets independent review; plugin merges when acceptance + review + verification + GitHub rules permit and creates annotated tag `v0.1.0` after merge confirmation.
+After all task PRs merge into `release/v0.1.0`, the release gate sequence is fixed and tested:
+
+1. Release-prep PR (`task/<id>-release-prep` -> `release/v0.1.0`) adds `.loom/releases/<version>/release-notes.md` and generates `CHANGELOG.md` deterministically from all `.loom/releases/*/release-notes.md` entries present on the release branch (release notes exist only once release prep creates them, so the current release is included before tagging and future drafts without notes are excluded). The release-prep PR requires independent review and `format`/`lint`/`changelog` checks (no TDD, no developer approval).
+2. Release-prep PR merges; `CHANGELOG.md` is now part of the release candidate tree.
+3. Fresh full release verification runs bound to the updated release candidate tree (`treeKind: "candidate"`, `candidateTreeSha`, current `baseCommitSha`) and must pass before the release is reported ready for acceptance.
+4. Release readiness is reported only after step 3 passes; developer runs `/loom-accept` (interactive signed acceptance bound to candidate tree/version/base).
+5. Release PR `release/vX.Y.Z` -> `main` opens; independent review runs; plugin merges when acceptance + review + verification + GitHub rules permit. Release-notes-only updates after acceptance remain excluded from the candidate tree; any other change (including `CHANGELOG.md`) invalidates acceptance and requires new verification/acceptance.
+6. After GitHub confirms merge, plugin verifies merged state/tree, creates annotated tag `vX.Y.Z` with signed payload including `signerFingerprint` and `signature`, and records tag evidence. An existing tag on the expected merge commit is recorded idempotently; an existing tag on a different commit blocks.
 
 ## Risks and Mitigations
 
-- **Sandbox platform variance**: macOS `sandbox-exec` available locally; Linux `bwrap` adapter tested conditionally when available; fail closed when unavailable.
-- **Advisory lock dependency**: `fs-ext` provides `flock`; tests verify crash-released guard and single-winner takeover.
-- **Scope size**: tasks are vertical slices with tests; coverage and acceptance traceability table in architecture guide verification.
-- **OpenCode smoke test environment**: isolate temp `HOME`/XDG/`OPENCODE_DB` and use `--standalone` to avoid shared service state.
+- **Sandbox platform variance**: macOS `sandbox-exec` is available locally; Linux `bwrap` adapter uses ordered mounts preserving the default worktree root and is tested conditionally when `bwrap` exists; unit tests cover fail-closed behavior when sandbox is unavailable.
+- **Advisory lock dependency**: `fs-ext` provides `flock`; tests verify crash-released guard, single-winner takeover, renewal/release races, and stale-owner mutation rejection.
+- **Scope size**: tasks are vertical slices with both e2e and unit TDD evidence; coverage and acceptance traceability table in architecture guide verification.
+- **OpenCode smoke environment**: isolate temporary `HOME`/XDG/`OPENCODE_DB` and use `--standalone` to avoid shared service state.
+- **Key lifecycle**: OS credential store/in-process broker with first-init generation/pinning, rotation/revocation, and persistence tests across reload/restart/cache deletion.

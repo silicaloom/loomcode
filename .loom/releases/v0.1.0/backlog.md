@@ -1,108 +1,111 @@
 # Backlog: v0.1.0
 
+- Document ID: `backlog`
+- Revision: `2`
+- Status: `draft`
 - Release: `v0.1.0`
-- Design: `.loom/design/design.md` revision 1
-- Release plan: `.loom/releases/v0.1.0/plan.md` revision 1
+- Design: `.loom/design/design.md` revision 2
+- Release plan: `.loom/releases/v0.1.0/plan.md` revision 2
 
-Each user story delivers an end-to-end testable scenario and maps to one implementation task.
+Each user story delivers an end-to-end testable developer scenario and maps one-to-one to one implementation task. Every behavioral task must produce both e2e and unit TDD red/green evidence (tests committed on a clean test-only commit, genuine parsed red failures, implementation, green, full verification, signed TDD gate). Docs-only rationale is allowed only for genuinely non-behavioral tasks and must be validated by the reviewer.
 
 ## US-01 — Project baseline and verification entrypoint
 
 - Task: `task-001` (branch `task/task-001-project-baseline`)
 - Scenario: As a developer, I can clone the repository, inspect standard files (README, MIT LICENSE, CHANGELOG, AGENTS.md, docs guides), run `npm run verify`, and validate `.loom/config.json` so that every later task has a working local verification and documentation baseline.
 - Acceptance:
-  1. `package.json`, TypeScript/Prettier/ESLint configs, Node test runner setup exist and run on Node 26.
-  2. `.loom/config.json` declares required checks with argv-only commands, coverage floors >= 90/90, and red-failure parsers for `unit`/`e2e`.
-  3. README, LICENSE (MIT), CHANGELOG, AGENTS.md, and docs/{development,setup,workflow,troubleshooting}.md exist and link to `.loom/` source-of-truth artifacts without duplicating them.
-  4. `scripts/changelog.mjs --write/--check` deterministically aggregates release notes.
-  5. A discoverability test verifies root files, AGENTS.md topics/links, docs links, and no duplicated workflow content (except derived CHANGELOG).
+  1. `package.json`, TypeScript/Prettier/ESLint configs, Node test runner setup exist and run on Node 26; `npm run verify` runs configured checks.
+  2. `.loom/config.json` declares argv-only checks (`format`, `lint`, `typecheck`, `unit`, `e2e`, `coverage`, `smoke`, `changelog`) with the required `requiredFor` matrix, coverage floors >= 90/90, configured `testPaths`, and red-failure parsers for `unit`/`e2e`; config validation rejects unknown/trust/sandbox/env/worktree fields and invalid branch patterns.
+  3. README, LICENSE (MIT), CHANGELOG, AGENTS.md, and docs/{development,setup,workflow,troubleshooting}.md exist; docs link to `.loom/` source-of-truth artifacts without duplicating them; `docs/setup.md` covers key provisioning/rotation/backup, auth precedence, and worktree root, and workflow/troubleshooting topics are covered.
+  4. Shared deterministic changelog renderer (`src/core/changelog.ts`) and `scripts/changelog.mjs --write/--check` aggregate `.loom/releases/*/release-notes.md`; baseline smoke test exists for task-001.
+  5. E2E discoverability/config/verify tests and unit tests cover root files, AGENTS.md topics/links, docs links, no duplicated workflow content (except derived CHANGELOG), config defaults, and branch/version naming; TDD e2e + unit evidence recorded.
 
-## US-02 — Deterministic workflow core rules
+## US-02 — Trusted keys, signed evidence, and developer authorization
 
-- Task: `task-002` (branch `task/task-002-workflow-core`)
-- Scenario: As the plugin, I can evaluate config, artifact paths, versions, PR types, gates, evidence currency, TDD ordering, change routing, and status next actions purely without I/O, so all workflow decisions are deterministic and testable.
+- Task: `task-002` (branch `task/task-002-evidence-keys`)
+- Scenario: As a developer, I can provision local trust config and OS credential-store keys, have the plugin sign and verify domain-separated evidence, and rely on the plugin rejecting tampered, forged, replayed, revoked-key, or self-approved records so evidence-only commits cannot forge gates.
 - Acceptance:
-  1. Config parser rejects unknown/trust fields and validates checks/coverage/red parsers.
-  2. Artifact path policy rejects traversal/symlink escapes and computes content SHA-256.
-  3. Version rules validate initial `v0.1.0`, next minor, patch, major, branch names, and plan-bound validation.
-  4. Binding rules handle evidence-only commits, subject/candidate trees, historical merged-task evidence, TDD red exemptions, release notes, artifact content approval currency.
-  5. Merge matrix/gates enforce all PR types, serial task prerequisites, TDD rules, release readiness, acceptance, sync checks.
-  6. Change/bug classification routes approval vs task and requires independent review for analysis-only docs.
-  7. Unit tests cover all rules/branches/error paths.
+  1. First initialization generates and pins the Ed25519 plugin evidence key through the credential store/broker; developer key/identity provisioning binds authoritative identity to fingerprint in local trust config; trust config records key references, creation/rotation/retirement/revocation; retired keys still verify historical evidence and revoked keys fail gates.
+  2. `ProtectedKeyProvider` loads public keys/trust config only from local trust config/OS credential store and private keys only into plugin memory/broker (no plaintext files, no export); missing/invalid/mismatched/revoked keys fail closed with actionable `KeyError.nextAction`; key material never appears in logs or serialized records.
+  3. Persistence tests prove a fresh provider after plugin reload/process restart/cache deletion verifies previously signed evidence and fails closed when the plugin key is missing/invalid; repository config trust overrides are rejected.
+  4. Canonical JSON and Ed25519 domain-separated signing/verification cover approval, acceptance, review, verification, TDD red/green/gate, version-validation, and tag records; tamper/substitution/wrong-domain/wrong-key detection is tested.
+  5. `DeveloperAuthorizationProof` schema/validation rejects tool-origin, orchestrated-session/role-agent, self-approval, expired, and replayed nonces; nonces are single-use and durably recorded; authoritative developer identity comes only from local trust config; signing is unreachable without proof.
+  6. E2E tamper/forgery/self-approval/key-lifecycle scenario tests and unit tests cover all rules/branches/error paths; TDD e2e + unit evidence recorded.
 
-## US-03 — Signed evidence and developer authorization
+## US-03 — Isolated Git worktrees and workspace operations
 
-- Task: `task-003` (branch `task/task-003-evidence-keys`)
-- Scenario: As the plugin, I can sign/verify domain-separated evidence with developer/plugin keys, verify authoritative developer identity from local trust config, and reject tampered/forged/unauthorized records so evidence-only commits cannot forge gates.
+- Task: `task-003` (branch `task/task-003-git-workspace`)
+- Scenario: As a developer, I can let the plugin prepare isolated worktrees from a release branch, commit/fetch/push non-force through real Git, compute subject and candidate tree hashes, merge base advances preserving ancestry, and clean up without touching my canonical checkout.
 - Acceptance:
-  1. Canonical JSON and Ed25519 signing/verification with domain separation for all record types.
-  2. KeyProvider loads local trust config/public keys/authoritative developer identity; rejects repo config trust overrides, missing/invalid/mismatched/revoked keys with actionable errors.
-  3. DeveloperAuthorizationProof validation rejects tool/orchestrated/agent/self-approval/replayed proofs; signing unreachable without proof.
-  4. Review/verification/TDD/approval/acceptance/version/tag evidence schemas validate and tamper detection works.
-  5. Tests prove key material never appears in logs/serialized records and tamper/substitution fails.
+  1. `GitCliAdapter` uses argv-only `execFile` (no shell) and supports branch/commit/worktree add/remove/list/merge-base/ancestry/fetch/push non-force/ls-remote/tag/status/diff.
+  2. `subjectTreeSha` excludes `.loom/evidence/**`; `candidateTreeSha` additionally excludes `.loom/releases/<version>/release-notes.md`; evidence-only commits keep subject tree stable and release-notes-only commits keep candidate tree stable.
+  3. Worktrees are created under the local worktree root, document roles get `task/<id>-<slug>` from the release branch, reviewers get read-only detached checkouts, cleanup is safe, canonical checkout is untouched, and realpath/symlink escape attempts are rejected.
+  4. `WorkspaceStore` writes `.loom` files atomically (temp+fsync+rename) within allowed path policies and rejects traversal/absolute/symlink escapes.
+  5. Real temporary Git repo/remote tests cover fetch/push retry/idempotency and base-advance merge preserving test commit ancestry; e2e + unit tests cover all paths; TDD e2e + unit evidence recorded.
 
-## US-04 — Git adapter, worktrees, and workspace store
+## US-04 — Sandboxed verification with signed evidence
 
-- Task: `task-004` (branch `task/task-004-git-workspace`)
-- Scenario: As the plugin, I can operate real local Git repositories/worktrees/remotes to compute subject/candidate trees, create/cleanup worktrees, merge base branches preserving ancestry, fetch/push non-force, and write `.loom` files atomically within safe paths.
+- Task: `task-004` (branch `task/task-004-sandbox-verify`)
+- Scenario: As a developer, I can run configured verification commands inside an OS sandbox with a sanitized environment and receive signed verification evidence bound to the current subject or release-candidate tree and base commit, while secrets/keys remain inaccessible and unsandboxed execution fails closed.
 - Acceptance:
-  1. GitCliAdapter uses argv-only exec and supports branch/commit/worktree/merge-base/ancestry/fetch/push/ls-remote/tag.
-  2. Subject tree hash excludes `.loom/evidence/**`; candidate tree also excludes release notes; evidence-only commits keep hash stable.
-  3. Worktree creation under external root, cleanup, realpath containment, symlink escape rejection.
-  4. Atomic file writes and path validation in WorkspaceStore.
-  5. Real temporary Git repo tests cover remote fetch/push retry/idempotency and base-advance merge preserving test commit ancestry.
+  1. `SandboxedProcessRunner` executes validated argv arrays only with a fixed environment allowlist (no config-defined env extension), timeout/process-group kill, bounded output, exit/signal capture, and built-in redaction patterns.
+  2. macOS `sandbox-exec` profile and Linux `bwrap` profile deny reads/writes of local trust/key/credential paths, keychain/credential-store IPC (mach services, D-Bus/Secret Service sockets), credential CLI tools, and network; Linux ordered mounts preserve the default worktree root under `/home` while hiding trust/key paths and sockets; unavailable/failed sandbox initialization fails closed.
+  3. Real sandbox integration tests (macOS locally; Linux when `bwrap` exists) prove direct file, keychain IPC/CLI, symlink-escape, and network attempts fail; default worktree root remains accessible; unit tests cover missing-sandbox fail-closed and profile content.
+  4. Verification evidence schema includes `treeKind: "subject" | "candidate"`, `boundTreeSha`, `subjectTreeSha`, `candidateTreeSha`, `commitSha`, `baseCommitSha`, check result, command, output summary, and run ID; `isVerificationCurrent` handles release-notes-only commits, evidence-only base advances, and required-check selection per PR types.
+  5. E2E verification scenario tests and unit tests cover all rules/error paths; TDD e2e + unit evidence recorded.
 
-## US-05 — GitHub gateway, auth resolver, and sandboxed process runner
+## US-05 — GitHub gateway, auth precedence, and idempotent external actions
 
-- Task: `task-005` (branch `task/task-005-github-sandbox`)
-- Scenario: As the plugin, I can talk to GitHub through a normalized gateway with deterministic auth precedence and run verification commands in an OS sandbox with sanitized environment so secrets/keys cannot leak and external actions reconcile idempotently.
+- Task: `task-005` (branch `task/task-005-github-gateway`)
+- Scenario: As a developer, I can rely on the plugin to authenticate to GitHub with deterministic precedence, create/update/review/merge PRs and read checks/merge state/tags through one normalized gateway, and reconcile idempotently without duplicate posts or secret leaks.
 - Acceptance:
-  1. GitHubGateway contract implemented by REST, gh CLI, and fake; supports identity/permission validation, PRs, reviews/comments, checks/statuses, branch rules, mergeability/merge state/merged commit, tags.
-  2. Auth precedence GITHUB_TOKEN -> OpenCode integration (non-external; External routes to CLI or fails closed) -> gh; invalid configured credential fails closed; errors redact secrets.
-  3. SandboxedProcessRunner enforces argv-only, env allowlist, timeout, output cap, redaction, fail-closed when sandbox unavailable; macOS/Linux profiles deny key/trust paths, keychain IPC/CLI, network.
-  4. Isolation tests prove subprocess/agent/shell/symlink/credential-store access fails and logs don't leak.
-  5. Idempotency marker/body digest reconciliation tests prevent duplicates.
+  1. `GitHubGateway` contract is implemented by REST, `gh` CLI, and fake adapters: `validateAuth`, repo/branch/PR get/create/update/list, reviews/comments with returned `githubReviewId`/`githubCommentId`/marker/bodyDigest, commit statuses/check runs/required checks/branch rules, mergeability/merge state with merged commit, merge PR, tags.
+  2. Auth resolver precedence is `GITHUB_TOKEN` -> active OpenCode GitHub integration credential (non-external; External routes to CLI or fails closed) -> authenticated `gh`; invalid configured credential fails closed; identity/permissions validated before use; errors/logs redact tokens.
+  3. Local contract tests use a local HTTP server for REST and a shim `gh` executable for CLI; fake gateway implements the full contract with failure/race injection.
+  4. Idempotency tests reconcile marker + review/comment ID + commit SHA + body digest and prevent duplicate reviews/comments; missing/mismatched IDs are rejected.
+  5. E2E gateway/auth scenario tests and unit tests cover precedence/fail-closed/redaction; TDD e2e + unit evidence recorded.
 
-## US-06 — Atomic lock, verifier, and resume reconciliation
+## US-06 — Single active task lock, verifier, and resume reconciliation
 
 - Task: `task-006` (branch `task/task-006-lock-resume`)
-- Scenario: As the plugin, I can enforce one active task across crashes/cache deletion via crash-released guard + fencing, run verification with signed evidence, and resume/reconcile Git/GitHub state without repeating completed actions or trusting stale evidence.
+- Scenario: As a developer, I can start or resume a task safely knowing only one task is active, crashes release the guard without deadlock, stale owners cannot mutate state, and resume reconciles Git/GitHub state without repeating completed actions or trusting stale evidence.
 - Acceptance:
-  1. FileLockManager uses fs-ext flock guard, atomic fencing counter/lock writes, single-winner acquire/stale takeover, stale-owner mutation rejection.
-  2. Durable active-task derivation from `.loom` evidence/branches/worktrees/PRs prevents concurrent tasks even after ctx.storage deletion.
-  3. Verifier executes configured checks with sandbox, captures signed evidence bound to subject/candidate tree, computes current/stale status.
-  4. Reconciler fetches remote refs, verifies signatures, matches GitHub authoritative review/comment/merge/tag state, recovers stale locks/worktrees, avoids duplicate actions.
-  5. Tests cover crash while holding guard, renewal/release racing takeover, delayed stale owner, cache deletion resume.
+  1. `FileLockManager` uses `GuardPort` (fs-ext `flock` on persistent guard file, OS-released on crash); acquire/renew/release/stale takeover/fencing-counter updates all run under guard with atomic temp+fsync+rename writes for lock and counter.
+  2. Stale takeover re-reads/validates heartbeat expiry and owner inactivity under guard and has a single winner; renewal/release racing takeover cannot remove a new owner's lock; a stale owner delayed between token validation and mutation is rejected; tests cover crash while holding guard, concurrent acquire, concurrent takeover, plugin reload, and cache deletion during active task.
+  3. Durable active-task derivation from `.loom` evidence/branches/worktrees/open/merged PRs prevents concurrent tasks even after `ctx.storage` deletion and resumes the existing run.
+  4. `Verifier` runs configured checks through the sandbox, records signed verification evidence bound to tree kind/base/required checks, and computes current/stale status.
+  5. `Reconciler` fetches remote refs, verifies evidence signatures, matches authoritative GitHub review/comment ID + commit SHA + body digest + merge/tag state, recovers stale locks/worktrees, and avoids duplicate PRs/reviews/comments/merges/tags.
+  6. E2E lock/resume scenario tests with real filesystem/temp Git/fake GitHub and unit race tests cover all paths; TDD e2e + unit evidence recorded.
 
-## US-07 — Document workflow services and independent review orchestration
+## US-07 — Document workflows, independent review, and developer decisions
 
 - Task: `task-007` (branch `task/task-007-document-workflows`)
-- Scenario: As a developer, I can run requirements, architecture, planning, change, and bug workflows through application services that create isolated worktrees, orchestrate fresh role sessions, collect independent reviews via submit service, record signed developer decisions, and enforce gates.
+- Scenario: As a developer, I can run requirements, architecture, planning, change, and bug workflows that use isolated worktrees and fresh role sessions, collect independent reviews, record signed developer approvals/acceptance only through interactive confirmation, and enforce combined PR gates and evidence currency.
 - Acceptance:
-  1. Loom facade implements initialize/status/resume/requirements/architecture/planning/change/bug workflows.
-  2. DeveloperDecisionService only path for signed approvals/acceptance; rejects unauthorized callers.
-  3. WorkspaceManager creates worktrees for document roles and reviewer read-only detached checkout; RoleOrchestrator binds session location/permissions and records session IDs.
-  4. WorkflowToolService enforces role/path policies; ReviewSubmissionService maps reviewer session to review run, signs/posts/reconciles, rejects duplicates.
-  5. Fake-port e2e tests cover approval gates, planning review, analysis-only PR review, change routing, base-advance approval currency.
+  1. Pure workflow core covers artifacts/path policy/content hashes, version rules (initial v0.1.0, next minor, patch, major, plan-bound validation), PR type sets (`approval`, `planning`, `analysis`, `task`, `release-prep`, `release`, `sync`) with unioned gates for combined PRs, concrete `requiredFor` matrix, change/bug classification/routing, status categories/next actions.
+  2. Binding/gate rules handle evidence-only commits, subject/candidate trees, release-notes exclusion, historical merged-task evidence, TDD red exemptions, artifact content approval currency, verification base-advance refresh, release readiness, acceptance, and sync checks.
+  3. `Loom` facade implements initialize/status/resume/requirements/architecture/planning/change/bug workflows; `DeveloperDecisionService` is the only path to signed approvals/acceptance, validates proof and authoritative identity from local trust config, and rejects unauthorized callers.
+  4. `WorkspaceManager` creates document-role worktrees and reviewer read-only detached checkouts; `RoleOrchestrator` creates fresh sessions with agent/model/location/permissions, records registry entries, waits with timeout/interrupt cleanup; `WorkflowToolService` enforces role/session/path policies; `ReviewSubmissionService` maps reviewer session to review run, signs/posts/reconciles with GitHub IDs, and rejects duplicates.
+  5. Fake-port e2e tests cover approval gate, planning/analysis review, combined approval+analysis PR, change routing, base-advance approval currency, and review/verification staleness; unit tests cover all rules/branches/error paths; TDD e2e + unit evidence recorded.
 
-## US-08 — Task/release workflow services and full end-to-end workflow
+## US-08 — TDD task workflow, release lifecycle, and full end-to-end workflow
 
 - Task: `task-008` (branch `task/task-008-task-release`)
-- Scenario: As a developer, I can complete a full release workflow from requirements to tag with TDD tasks, serial lock, independent review/auto-merge, release prep/changelog, acceptance, release PR/tag, next/major/hotfix releases, and base sync using real Git repos and fakes.
+- Scenario: As a developer, I can complete a full release workflow from requirements to tag with TDD tasks, serial lock, independent review/auto-merge, release prep/changelog, fresh candidate verification, acceptance, release PR/tag, next/major/hotfix releases, and base sync using real Git repositories and fakes.
 - Acceptance:
-  1. TaskManager enforces serial task, TDD state machine/evidence, worktrees, verification, PR/review/fix loop, merge eligibility, cleanup/unlock.
-  2. ReleaseManager handles version validation evidence, release prep PR/changelog, fresh candidate verification, readiness, acceptance, release PR/merge/tag, next/major/hotfix, base sync invalidation/review/acceptance.
-  3. Full e2e workflow tests cover all requirements release acceptance criteria 1-9 with real temp Git and fake GitHub/agents/sandbox.
-  4. Negative tests cover stale review/verification/acceptance, evidence tamper, self-approval, TDD passing-only/out-of-order, unverifiable squash/rebase, multi-task fresh verification.
-  5. Tests cover cache deletion/resume no duplicate PR/review/merge/tag.
+  1. `TaskManager` enforces serial task lock, TDD state machine with test-path policy and clean test commit (rejects implementation-before-red), genuine parsed red failures rejecting infra/syntax/compile/passing-only, signed red attestations with session/run IDs, green evidence schema/domain/path, full verification including `coverage`, TDD gate signature/ancestry/test-path validation, docs-only rationale, PR/review/fix loop, merge eligibility, cleanup/unlock.
+  2. `ReleaseManager` validates plan-artifact-bound version/type (`initial v0.1.0`, next minor, hotfix patch, major `v(X+1).0.0`) with signed version-validation evidence; runs release prep PR (notes + CHANGELOG via shared renderer, independent review, `format`/`lint`/`changelog`), then fresh candidate verification, then readiness, then developer acceptance, then release PR review/merge, then merged-tree verification, then annotated signed tag with `signerFingerprint`/`signature` and idempotent existing-tag reconciliation/blocker; any base advance/sync invalidates acceptance/review and requires new verification/acceptance; release-notes-only updates keep candidate verification/acceptance current while `CHANGELOG.md` changes invalidate them.
+  3. Merged-tree verification algorithm records merge evidence: merge commits require reviewed head ancestry and subject-tree equality; squash/rebase require subject-tree equivalence; unverifiable merges block readiness/tagging.
+  4. Full e2e workflow tests with real temporary Git and fake GitHub/agents cover requirements release acceptance criteria 1-9; negative tests cover stale review/verification/acceptance, evidence tamper, self-approval, TDD ordering, unverifiable merge, multi-task fresh verification, release-prep ordering, and base sync.
+  5. Tests cover cache deletion/resume without duplicate PR/review/merge/tag; unit tests cover all rules/branches/error paths; TDD e2e + unit evidence recorded.
 
-## US-09 — OpenCode V2 adapter, standalone smoke, final docs
+## US-09 — OpenCode V2 adapter, standalone smoke, and final documentation
 
 - Task: `task-009` (branch `task/task-009-opencode-adapter`)
-- Scenario: As a developer using OpenCode V2 (shared service or `opencode --standalone`), I can load LoomCode, discover its commands/tools/agents/skills, invoke workflows, and unload cleanly without touching shared service state in smoke tests.
+- Scenario: As a developer using OpenCode V2 (shared service or `opencode --standalone`), I can load LoomCode, discover its commands/tools/agents/skills, invoke workflows, and unload cleanly while smoke tests never touch my shared service state and agent/shell tooling cannot reach keys/trust.
 - Acceptance:
-  1. Plugin id `loomcode` registers all commands, namespaced tools, role agents, skills, hooks, permissions, session runtime, storage, integration adapter; cleanup disposes resources.
-  2. Developer commands approve/accept require confirmation and reject orchestrated sessions; tool service enforces role/session/path checks.
-  3. `opencode --standalone` smoke test with isolated temp HOME/XDG/OPENCODE_DB/project config verifies load/registration/cleanup.
-  4. Final docs complete (README, docs/*, AGENTS.md, CHANGELOG, LICENSE) and discoverability tests pass.
-  5. Full local verification passes with >=90% line/branch coverage for core modules and all acceptance criteria evidence recorded.
+  1. Plugin id `loomcode` registers all commands (`/loom-init`, `/loom-requirements`, `/loom-architecture`, `/loom-plan`, `/loom-task`, `/loom-review`, `/loom-release`, `/loom-sync`, `/loom-change`, `/loom-bug`, `/loom-status`, `/loom-resume`, `/loom-approve`, `/loom-accept`), namespaced tools, role agents, skills, hooks (`tool.execute.before`/`shell.create.before`), permissions, session runtime, storage cache, and integration adapter; cleanup disposes registrations/subscriptions/timers.
+  2. Developer approve/accept commands require explicit confirmation, construct proofs, reject orchestrated/tool sessions, and use authoritative identity from local trust config; tool service enforces role/session/path checks; agent/shell/symlink-escape isolation tests prove keys/trust/credential stores are inaccessible and logs are redacted.
+  3. `.loom/config.json` switches `smoke` to full `opencode --standalone` test with isolated temporary `HOME`/XDG/`OPENCODE_DB` and project-local config, verifying load/command/tool/agent/skill registration and cleanup without mutating developer shared state.
+  4. Final docs complete (README, LICENSE MIT, CHANGELOG, AGENTS.md, docs/{development,setup,workflow,troubleshooting}.md with required topics) and discoverability/no-duplication tests pass.
+  5. Full local verification passes with >=90% line/branch coverage for core/app modules, all acceptance criteria evidence recorded, and TDD e2e + unit evidence recorded.
