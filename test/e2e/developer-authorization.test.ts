@@ -55,18 +55,19 @@ test("interactive approval and acceptance proofs bind authoritative identity and
       },
     ],
   ]);
+  const store = new modules.nonceStore.FileNonceStore({
+    filePath: join(dir, "home/.local/share/opencode/loomcode/nonces/loomcode-test.json"),
+    now: () => new Date(NOW),
+  });
   const setup = await initializeTestProvider(modules, dir, {
     adapterSessionMetadata: (sessionID: string) => metadata.get(sessionID) ?? null,
     orchestrationSessionIds: () => [],
+    nonceStore: store,
   });
   const { provider } = setup;
   const { DOMAINS } = modules.evidence;
   const pluginFingerprint = provider.pluginKeyFingerprint();
   const identity = provider.authoritativeDeveloperIdentity();
-  const store = new modules.nonceStore.FileNonceStore({
-    filePath: join(dir, "home/.local/share/opencode/loomcode/nonces/loomcode-test.json"),
-    now: () => new Date(NOW),
-  });
 
   const approvalProof = await makeApprovalProof(modules.evidence, provider, {
     nonce: "a".repeat(32),
@@ -106,13 +107,20 @@ test("interactive approval and acceptance proofs bind authoritative identity and
         provider.verifyPlugin(domain, payload, signature, fingerprint),
     },
   );
-  const validatedApproval = await modules.nonceStore.validateAndConsumeDeveloperProof(
+  const validatedApproval = modules.evidence.validateDeveloperAuthorizationProof(
     approvalProof.proof,
     approvalContext,
-    store,
   );
   assert.equal(validatedApproval.domain, DOMAINS.developerApproval);
   assert.equal(validatedApproval.proofDigest, approvalProof.proofDigest);
+
+  const approvalPayload = approvalPayloadFor(approvalProof.proof, approvalProof.proofDigest);
+  assert.deepEqual(approvalPayload.approver, identity);
+  const approvalEnvelope = await provider.signDeveloper(
+    DOMAINS.developerApproval,
+    approvalPayload,
+    approvalProof.proof,
+  );
   assert.equal(await store.has("a".repeat(32)), true);
   await assert.rejects(
     () =>
@@ -122,14 +130,6 @@ test("interactive approval and acceptance proofs bind authoritative identity and
         store,
       ),
     (error: unknown) => assertEvidenceError(error, /replay|used|nonce/i),
-  );
-
-  const approvalPayload = approvalPayloadFor(approvalProof.proof, approvalProof.proofDigest);
-  assert.deepEqual(approvalPayload.approver, identity);
-  const approvalEnvelope = await provider.signDeveloper(
-    DOMAINS.developerApproval,
-    approvalPayload,
-    approvalProof.proof,
   );
   assert.equal(approvalEnvelope.signer.kind, "developer");
   assert.equal(approvalEnvelope.signer.fingerprint, identity.keyFingerprint);
@@ -154,10 +154,9 @@ test("interactive approval and acceptance proofs bind authoritative identity and
     verifyPluginSignature: (domain, payload, signature, fingerprint) =>
       provider.verifyPlugin(domain, payload, signature, fingerprint),
   });
-  const validatedAcceptance = await modules.nonceStore.validateAndConsumeDeveloperProof(
+  const validatedAcceptance = modules.evidence.validateDeveloperAuthorizationProof(
     acceptanceProof.proof,
     acceptanceContext,
-    store,
   );
   assert.equal(validatedAcceptance.domain, DOMAINS.developerAcceptance);
   const acceptancePayload = acceptancePayloadFor(
@@ -168,6 +167,16 @@ test("interactive approval and acceptance proofs bind authoritative identity and
     DOMAINS.developerAcceptance,
     acceptancePayload,
     acceptanceProof.proof,
+  );
+  assert.equal(await store.has("b".repeat(32)), true);
+  await assert.rejects(
+    () =>
+      modules.nonceStore.validateAndConsumeDeveloperProof(
+        acceptanceProof.proof,
+        acceptanceContext,
+        store,
+      ),
+    (error: unknown) => assertEvidenceError(error, /replay|used|nonce/i),
   );
   assert.equal(
     provider.verifyDeveloper(

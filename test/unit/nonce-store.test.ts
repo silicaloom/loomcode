@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
 
 import {
   EXPIRES_AT,
@@ -102,6 +106,38 @@ test("FileNonceStore concurrent consumption has a single winner and uses the gua
   assert.equal(results.filter(Boolean).length, 1);
   assert.equal(guardCalls, 16);
   assert.equal(Object.keys(await store.list()).length, 1);
+});
+
+test("FileNonceStore enforces single-use across concurrent instances and processes", async (t) => {
+  const nonceModule = await loadNonceModule();
+  const dir = await makeTempDir(t);
+  const filePath = nonceFile(dir);
+  const record = { proofId: "proof-cross", purpose: "approval", expiresAt: EXPIRES_AT };
+  const stores = Array.from(
+    { length: 8 },
+    () =>
+      new nonceModule.FileNonceStore({
+        filePath,
+        now: () => new Date(NOW),
+      }),
+  );
+  const results = await Promise.all(stores.map((store) => store.consume(NONCE, record)));
+  assert.equal(results.filter(Boolean).length, 1);
+  assert.equal(Object.keys(await stores[0].list()).length, 1);
+
+  const processNonce = "a".repeat(32);
+  const moduleUrl = new URL("../../src/adapters/nonce-store.ts", import.meta.url).href;
+  const script = `import { FileNonceStore } from ${JSON.stringify(moduleUrl)};
+const store = new FileNonceStore({ filePath: ${JSON.stringify(filePath)} });
+const result = await store.consume(${JSON.stringify(processNonce)}, ${JSON.stringify(record)});
+process.stdout.write(String(result));`;
+  const runChild = () => execFileAsync(process.execPath, ["--input-type=module", "-e", script]);
+  const [first, second] = await Promise.all([runChild(), runChild()]);
+  assert.equal(
+    [first.stdout.trim(), second.stdout.trim()].filter((value) => value === "true").length,
+    1,
+  );
+  assert.equal(await stores[0].has(processNonce), true);
 });
 
 test("FileNonceStore fails closed for invalid nonces and corrupt store files", async (t) => {

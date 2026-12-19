@@ -246,6 +246,10 @@ test("self-approval, tool-origin, orchestrated-session, non-allowlisted, mismatc
   const dir = await makeTempDir(t);
   let adapterMetadata: Record<string, unknown> | null = null;
   let orchestrationIds: string[] = [];
+  const store = new modules.nonceStore.FileNonceStore({
+    filePath: join(dir, "home/.local/share/opencode/loomcode/nonces/loomcode-test.json"),
+    now: () => new Date(NOW),
+  });
   const setup = await initializeTestProvider(modules, dir, {
     adapterSessionMetadata: (sessionID: string) => {
       if (sessionID !== "ses_dev") {
@@ -261,21 +265,14 @@ test("self-approval, tool-origin, orchestrated-session, non-allowlisted, mismatc
       );
     },
     orchestrationSessionIds: () => orchestrationIds,
+    nonceStore: store,
   });
   const { provider } = setup;
   const { DOMAINS } = modules.evidence;
-  const store = new modules.nonceStore.FileNonceStore({
-    filePath: join(dir, "home/.local/share/opencode/loomcode/nonces/loomcode-test.json"),
-    now: () => new Date(NOW),
-  });
 
   const valid = await makeApprovalProof(modules.evidence, provider, { nonce: "1".repeat(32) });
   const validContext = contextFor(modules, provider, valid.proof);
-  const validated = await modules.nonceStore.validateAndConsumeDeveloperProof(
-    valid.proof,
-    validContext,
-    store,
-  );
+  const validated = modules.evidence.validateDeveloperAuthorizationProof(valid.proof, validContext);
   assert.equal(validated.proofDigest, valid.proofDigest);
   const validPayload = approvalPayloadFor(valid.proof, valid.proofDigest);
   const validEnvelope = await provider.signDeveloper(
@@ -291,6 +288,10 @@ test("self-approval, tool-origin, orchestrated-session, non-allowlisted, mismatc
       provider.authoritativeDeveloperIdentity().keyFingerprint,
     ),
     true,
+  );
+  await assert.rejects(
+    () => provider.signDeveloper(DOMAINS.developerApproval, validPayload, valid.proof),
+    (error: unknown) => assertEvidenceError(error, /replay|used|nonce/i),
   );
   await assert.rejects(
     () => modules.nonceStore.validateAndConsumeDeveloperProof(valid.proof, validContext, store),

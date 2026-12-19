@@ -107,6 +107,30 @@ test("initialize fails closed when trust config already exists or options are in
     () => initializeTestProvider(modules, otherDir, { developerIdentityId: "" }),
     (error: unknown) => assertFailure(error, { code: /INVALID|PROVISION/i }),
   );
+  const rsa = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    publicKeyEncoding: { type: "spki", format: "pem" },
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+  });
+  const ec = generateKeyPairSync("ec", {
+    namedCurve: "prime256v1",
+    publicKeyEncoding: { type: "spki", format: "pem" },
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+  });
+  for (const [name, privateKeyPem] of [
+    ["rsa", rsa.privateKey],
+    ["ec", ec.privateKey],
+  ] as Array<[string, string]>) {
+    const keyDir = await makeTempDir(t);
+    await assert.rejects(
+      () =>
+        initializeTestProvider(modules, keyDir, {
+          developerPrivateKeyPem: privateKeyPem,
+        }),
+      (error: unknown) => assertFailure(error, { code: /INVALID/i, message: /ed25519|private/i }),
+      `${name} private key must be rejected`,
+    );
+  }
 });
 
 test("signPlugin and verifyPlugin use the standard envelope preimage and reject tampering", async (t) => {
@@ -292,7 +316,9 @@ test("signDeveloper signs approval and acceptance only with valid interactive pr
     false,
   );
 
-  const acceptance = await makeAcceptanceProof(modules.evidence, provider);
+  const acceptance = await makeAcceptanceProof(modules.evidence, provider, {
+    nonce: "b".repeat(32),
+  });
   const acceptancePayload = acceptancePayloadFor(acceptance.proof, acceptance.proofDigest);
   const acceptanceEnvelope = await provider.signDeveloper(
     DOMAINS.developerAcceptance,
@@ -442,19 +468,84 @@ test("signDeveloper signs approval and acceptance only with valid interactive pr
   );
 });
 
-test("signDeveloper fails closed when adapter session metadata or orchestration callbacks are missing", async (t) => {
+test("signDeveloper fails closed when adapter session metadata, orchestration, or nonce store wiring is missing", async (t) => {
+  const modules = await loadKeyModules();
+  const { DOMAINS } = modules.evidence;
+  const callbacks = defaultInteractiveCallbacks();
+  const cases: Array<{
+    name: string;
+    overrides: Record<string, unknown>;
+    message: RegExp;
+  }> = [
+    {
+      name: "adapter metadata",
+      overrides: { orchestrationSessionIds: () => [] },
+      message: /adapter|session|metadata/i,
+    },
+    {
+      name: "orchestration registry",
+      overrides: {
+        adapterSessionMetadata: callbacks.adapterSessionMetadata,
+      },
+      message: /orchestrat/i,
+    },
+    {
+      name: "nonce store",
+      overrides: { ...callbacks, nonceStore: undefined },
+      message: /nonce/i,
+    },
+  ];
+  for (const testCase of cases) {
+    const dir = await makeTempDir(t);
+    const setup = await initializeTestProvider(modules, dir, testCase.overrides);
+    const built = await makeApprovalProof(modules.evidence, setup.provider);
+    const payload = approvalPayloadFor(built.proof, built.proofDigest);
+    await assert.rejects(
+      () => setup.provider.signDeveloper(DOMAINS.developerApproval, payload, built.proof),
+      (error: unknown) =>
+        assertFailure(error, {
+          code: /INVALID|MISSING/i,
+          message: testCase.message,
+        }),
+    );
+  }
+});
+
+test("signDeveloper rejects replayed proof nonces and shares durable nonce state across fresh providers", async (t) => {
   const modules = await loadKeyModules();
   const dir = await makeTempDir(t);
-  const setup = await initializeTestProvider(modules, dir);
+  const setup = await initializeTestProvider(modules, dir, {
+    ...defaultInteractiveCallbacks(),
+  });
   const { DOMAINS } = modules.evidence;
-  const built = await makeApprovalProof(modules.evidence, setup.provider);
+  const built = await makeApprovalProof(modules.evidence, setup.provider, {
+    nonce: "9".repeat(32),
+  });
   const payload = approvalPayloadFor(built.proof, built.proofDigest);
+  const envelope = await setup.provider.signDeveloper(
+    DOMAINS.developerApproval,
+    payload,
+    built.proof,
+  );
+  assert.equal(envelope.signer.kind, "developer");
   await assert.rejects(
     () => setup.provider.signDeveloper(DOMAINS.developerApproval, payload, built.proof),
     (error: unknown) =>
       assertFailure(error, {
-        code: /INVALID|MISSING/i,
-        message: /adapter|session|metadata/i,
+        keyErrorOnly: false,
+        code: /EVIDENCE_INVALID/,
+        message: /replay|used|nonce/i,
+      }),
+  );
+
+  const fresh = await modules.protectedKeys.ProtectedKeyProvider.open(setup.options);
+  await assert.rejects(
+    () => fresh.signDeveloper(DOMAINS.developerApproval, payload, built.proof),
+    (error: unknown) =>
+      assertFailure(error, {
+        keyErrorOnly: false,
+        code: /EVIDENCE_INVALID/,
+        message: /replay|used|nonce/i,
       }),
   );
 });
@@ -532,7 +623,10 @@ test("key rotation, retirement, and revocation preserve historical verification 
     ),
     false,
   );
-  const newProof = await makeApprovalProof(modules.evidence, provider, { proofId: "proof-new" });
+  const newProof = await makeApprovalProof(modules.evidence, provider, {
+    proofId: "proof-new",
+    nonce: "2".repeat(32),
+  });
   const newApprovalPayload = approvalPayloadFor(newProof.proof, newProof.proofDigest);
   const newApprovalEnvelope = await provider.signDeveloper(
     DOMAINS.developerApproval,
@@ -706,6 +800,28 @@ test("trust config validation rejects malformed, mismatched, and repository-styl
   const pluginRecord = (raw.keys as Record<string, Record<string, unknown>>)[pluginFingerprint];
   assert.ok(pluginRecord);
   const pluginKeyRecord = pluginRecord;
+  const developerRecord = (raw.keys as Record<string, Record<string, unknown>>)[
+    developerFingerprint
+  ];
+  assert.ok(developerRecord);
+  const developerPrivatePem = await setup.store.loadPrivateKey(
+    trust.keyStorage.developer.reference,
+  );
+  assert.ok(developerPrivatePem);
+  const rsa = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    publicKeyEncoding: { type: "spki", format: "pem" },
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+  });
+  assert.throws(
+    () => modules.credentialStore.publicKeyFingerprint(rsa.publicKey),
+    (error: unknown) => assertFailure(error, { code: /INVALID/i, message: /ed25519|public/i }),
+  );
+  assert.throws(
+    () => modules.credentialStore.publicKeyFingerprint(developerPrivatePem),
+    (error: unknown) =>
+      assertFailure(error, { code: /INVALID/i, message: /public|private|ed25519/i }),
+  );
 
   const invalidCases: Array<[Record<string, unknown>, RegExp]> = [
     [{ ...raw, version: 2 }, /version/i],
@@ -748,6 +864,29 @@ test("trust config validation rejects malformed, mismatched, and repository-styl
         },
       },
       /public|key|pem|invalid/i,
+    ],
+    [
+      {
+        ...raw,
+        keys: {
+          ...(raw.keys as object),
+          [developerFingerprint]: {
+            ...developerRecord,
+            publicKeyPem: developerPrivatePem,
+          },
+        },
+      },
+      /public|private|ed25519/i,
+    ],
+    [
+      {
+        ...raw,
+        keys: {
+          ...(raw.keys as object),
+          [developerFingerprint]: { ...developerRecord, publicKeyPem: rsa.publicKey },
+        },
+      },
+      /public|ed25519|key/i,
     ],
     [
       {
@@ -879,6 +1018,7 @@ test("provisionDeveloperKey binds a new identity to a new fingerprint, imports k
 
   const newProof = await makeApprovalProof(modules.evidence, setup.provider, {
     proofId: "proof-provisioned",
+    nonce: "2".repeat(32),
   });
   assert.deepEqual(newProof.proof.developerIdentity, newIdentity);
   const newPayload = approvalPayloadFor(newProof.proof, newProof.proofDigest);
@@ -921,6 +1061,7 @@ test("provisionDeveloperKey binds a new identity to a new fingerprint, imports k
   assert.doesNotMatch(trustText, /PRIVATE KEY/);
   const importedProof = await makeApprovalProof(modules.evidence, setup.provider, {
     proofId: "proof-imported",
+    nonce: "3".repeat(32),
   });
   const importedPayload = approvalPayloadFor(importedProof.proof, importedProof.proofDigest);
   const importedEnvelope = await setup.provider.signDeveloper(
@@ -928,6 +1069,31 @@ test("provisionDeveloperKey binds a new identity to a new fingerprint, imports k
     importedPayload,
     importedProof.proof,
   );
+  const rsa = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    publicKeyEncoding: { type: "spki", format: "pem" },
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+  });
+  const ec = generateKeyPairSync("ec", {
+    namedCurve: "prime256v1",
+    publicKeyEncoding: { type: "spki", format: "pem" },
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+  });
+  for (const [name, privateKeyPem] of [
+    ["rsa", rsa.privateKey],
+    ["ec", ec.privateKey],
+  ] as Array<[string, string]>) {
+    await assert.rejects(
+      () =>
+        setup.provider.provisionDeveloperKey({
+          id: `bad-${name}`,
+          privateKeyPem,
+        }),
+      (error: unknown) => assertFailure(error, { code: /INVALID/i, message: /ed25519|private/i }),
+      `${name} import must be rejected`,
+    );
+  }
+  assert.deepEqual(setup.provider.authoritativeDeveloperIdentity(), importedIdentity);
   assert.equal(importedEnvelope.signer.fingerprint, importedIdentity.keyFingerprint);
 
   await assert.rejects(

@@ -231,6 +231,7 @@ export async function makeTempDir(
 export interface TestProviderSetup {
   provider: ProtectedKeyProvider;
   store: CredentialStorePort;
+  nonceStore: NonceStore;
   trustConfigPath: string;
   worktreeRoot: string;
   options: Record<string, unknown>;
@@ -244,9 +245,16 @@ export async function initializeTestProvider(
   const store = new modules.credentialStore.InMemoryCredentialStore();
   const trustConfigPath = join(dir, "home/.config/opencode/loomcode/trust.json");
   const worktreeRoot = join(dir, "worktrees");
+  const nonceStore =
+    (overrides.nonceStore as NonceStore | undefined) ??
+    new modules.nonceStore.FileNonceStore({
+      filePath: join(dir, "home/.local/share/opencode/loomcode/nonces/loomcode-test.json"),
+      now: () => new Date(NOW),
+    });
   const options: Record<string, unknown> = {
     trustConfigPath,
     credentialStore: store,
+    nonceStore,
     projectId: "loomcode-test",
     developerIdentityId: "codingpotato",
     worktreeRoot,
@@ -254,7 +262,7 @@ export async function initializeTestProvider(
     ...overrides,
   };
   const provider = await modules.protectedKeys.ProtectedKeyProvider.initialize(options);
-  return { provider, store, trustConfigPath, worktreeRoot, options };
+  return { provider, store, nonceStore, trustConfigPath, worktreeRoot, options };
 }
 
 export function approvalTarget(): DecisionTarget {
