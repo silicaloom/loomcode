@@ -401,14 +401,16 @@ function isUnderBasePath(candidate: string, base: string): boolean {
   return candidate === base || candidate.startsWith(`${base}${sep}`);
 }
 
-function collectBindParentDirs(targets: string[]): string[] {
+function collectBindParentDirs(targets: string[], baseTmpfsPaths: string[]): string[] {
   const dirs = new Set<string>();
   for (const target of targets) {
     let base: string | undefined;
-    if (target.startsWith(`/home${sep}`)) {
-      base = "/home";
-    } else if (target.startsWith(`/tmp${sep}`)) {
-      base = "/tmp";
+    for (const candidate of baseTmpfsPaths) {
+      if (target.startsWith(`${candidate}${sep}`)) {
+        if (base === undefined || candidate.length > base.length) {
+          base = candidate;
+        }
+      }
     }
     if (base === undefined) {
       continue;
@@ -439,7 +441,10 @@ export function buildLinuxSandboxArgs(options: LinuxSandboxArgsOptions): string[
   }
   const cwd = normalizeAbsolutePath(options.cwd, "sandbox.linux.cwd");
   const sandboxHome = normalizeAbsolutePath(options.sandboxHome, "sandbox.linux.sandboxHome");
-  const protectedPaths = normalizeProtectedPaths(options.protectedPaths);
+  const protectedPaths = normalizeOptionalPathList(
+    options.protectedPaths,
+    "sandbox.linux.protectedPaths",
+  );
   const protectedFiles = normalizeOptionalPathList(
     options.protectedFiles,
     "sandbox.linux.protectedFiles",
@@ -490,7 +495,7 @@ export function buildLinuxSandboxArgs(options: LinuxSandboxArgsOptions): string[
       args.push("--ro-bind", "/dev/null", path);
     }
   }
-  for (const dir of collectBindParentDirs(rebindTargets)) {
+  for (const dir of collectBindParentDirs(rebindTargets, baseTmpfsPaths)) {
     args.push("--dir", dir);
   }
   args.push("--bind", cwd, cwd, "--bind", sandboxHome, sandboxHome);

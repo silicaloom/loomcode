@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
-import { constants as fsConstants, existsSync, readdirSync, readFileSync } from "node:fs";
+import { constants as fsConstants, readdirSync, readFileSync } from "node:fs";
 import { access, mkdtemp, realpath, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, join, sep } from "node:path";
@@ -128,9 +128,21 @@ async function classifyLinuxProtectedPaths(
   return { directories: filteredDirectories, files: filteredFiles };
 }
 
-function existingLinuxBaseTmpfsPaths(): string[] {
+async function resolveLinuxBaseTmpfsPaths(): Promise<string[]> {
   const uid = typeof process.getuid === "function" ? process.getuid() : 0;
-  return ["/tmp", "/home", `/run/user/${uid}`, "/run/dbus"].filter((path) => existsSync(path));
+  const resolved: string[] = [];
+  for (const candidate of ["/tmp", "/home", `/run/user/${uid}`, "/run/dbus"]) {
+    try {
+      const target = await realpath(candidate);
+      const info = await stat(target);
+      if (info.isDirectory() && !resolved.includes(target)) {
+        resolved.push(target);
+      }
+    } catch {
+      // Base path absent on this host; nothing to hide.
+    }
+  }
+  return resolved;
 }
 
 interface ProcessEntry {
@@ -364,7 +376,8 @@ export class SandboxedProcessRunner implements SandboxPort {
     const sandboxBase = this.#platform === "linux" ? "/tmp" : tmpdir();
     let sandboxHome: string;
     try {
-      sandboxHome = await mkdtemp(join(sandboxBase, "loomcode-sandbox-"));
+      const createdHome = await mkdtemp(join(sandboxBase, "loomcode-sandbox-"));
+      sandboxHome = this.#platform === "linux" ? await realpath(createdHome) : createdHome;
     } catch (error) {
       throw new SandboxUnavailableError(
         `Failed to create sandbox temporary home: ${redactSecrets(error instanceof Error ? error.message : String(error))}`,
@@ -395,7 +408,7 @@ export class SandboxedProcessRunner implements SandboxPort {
           sandboxHome,
           protectedPaths: directories,
           protectedFiles: files,
-          baseTmpfsPaths: existingLinuxBaseTmpfsPaths(),
+          baseTmpfsPaths: await resolveLinuxBaseTmpfsPaths(),
           argv: [ENV_BINARY, "-i", ...innerEnv, ...normalized.argv],
           credentialTools,
         });
