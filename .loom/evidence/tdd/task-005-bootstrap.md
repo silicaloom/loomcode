@@ -75,7 +75,7 @@ Commands:
   - Exit code: `1`
   - Result: `tests 49`, `pass 46`, `fail 3`
 
-Failure nature: genuine regressions for the two blocking findings and review suggestions — `listPullRequests` returned 30 items instead of 105 on the paginated local server; repository parsing accepted `.`/`..` segments; `gh` gateway constructor accepted non-string `ghBinary`; auth resolver did not normalize factory construction failures; `getBranchRules` ignored newer `checks` when legacy `contexts` was present. Baseline tests remained green.
+Failure nature: genuine regressions for the two blocking findings and review suggestions — `listPullRequests` returned 30 items instead of 105 on the paginated local server; repository parsing accepted `.`/`..` segments; non-string `ghBinary` threw a raw `TypeError` instead of a normalized `GitHubError`; auth resolver did not normalize factory construction failures; `getBranchRules` ignored newer `checks` when legacy `contexts` was present. The combined pagination/head e2e regression fails first at the 30-vs-105 PR count before reaching the head-query assertion; the green run covers both fixes for REST and `gh`. Baseline tests remained green.
 
 Review round 1 red logs captured locally:
 
@@ -124,4 +124,4 @@ Review round 1 fix verification log captured locally:
 
 ## Evidence-only commits
 
-Bootstrap and review evidence commits change only `.loom/evidence/**`, preserving final implementation subject tree `2b6fef601d770bf0f61bc66489d09faf5eee4f88` (excluding `.loom/evidence/**`). Independent review history is recorded under `.loom/evidence/reviews/` with concrete PR and round numbers; round 1 (`CHANGES_REQUESTED`) is recorded in `.loom/evidence/reviews/pr-9-r1.md`, and subsequent rounds are recorded as they complete.
+Bootstrap and review evidence commits change only `.loom/evidence/**`, preserving final implementation subject tree `2b6fef601d770bf0f61bc66489d09faf5eee4f88` (excluding `.loom/evidence/**`). Independent review history is recorded under `.loom/evidence/reviews/` with concrete PR and round numbers; round 1 (`CHANGES_REQUESTED`) is recorded in `.loom/evidence/reviews/pr-9-r1.md` and round 2 (`APPROVED`) is recorded in `.loom/evidence/reviews/pr-9-r2.md`.
