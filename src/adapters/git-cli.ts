@@ -139,6 +139,95 @@ export class GitCliAdapter implements GitPort {
     await this.#exec(args, { cwd: repoDir, operation: "branch" });
   }
 
+  async branchDelete(
+    repoDir: string,
+    name: string,
+    options?: { force?: boolean; missingOk?: boolean },
+  ): Promise<boolean> {
+    this.#validateRefName(name, "branchDelete", "branch name");
+    if (name.startsWith("refs/")) {
+      throw invalidInput(
+        "branchDelete",
+        "branchDelete requires a branch name, not a fully qualified ref",
+      );
+    }
+    const ref = `refs/heads/${name}`;
+    if (options?.missingOk && !(await this.#localRefExists(repoDir, ref))) {
+      return false;
+    }
+    try {
+      await this.#exec(["branch", options?.force ? "-D" : "-d", name], {
+        cwd: repoDir,
+        operation: "branchDelete",
+      });
+      return true;
+    } catch (error) {
+      if (options?.missingOk && !(await this.#localRefExists(repoDir, ref))) {
+        return false;
+      }
+      throw error;
+    }
+  }
+
+  async remoteBranchDelete(
+    repoDir: string,
+    branch: string,
+    options?: { remote?: string; missingOk?: boolean },
+  ): Promise<boolean> {
+    if (typeof branch !== "string" || branch.length === 0) {
+      throw invalidInput("remoteBranchDelete", "branch name must be a non-empty string");
+    }
+    const remote = options?.remote ?? "origin";
+    this.#validateRef(remote, "remoteBranchDelete", "remote");
+    const branchName = branch.startsWith("refs/heads/")
+      ? branch.slice("refs/heads/".length)
+      : branch;
+    if (branchName.startsWith("refs/")) {
+      throw invalidInput(
+        "remoteBranchDelete",
+        "remoteBranchDelete requires a branch name or refs/heads/<name> ref",
+      );
+    }
+    this.#validateRefName(branchName, "remoteBranchDelete", "branch name");
+    const fullRef = `refs/heads/${branchName}`;
+    const remoteExists = async (): Promise<boolean> => {
+      const entries = await this.lsRemote(repoDir, fullRef, { remote, headsOnly: true });
+      return entries.some((entry) => entry.ref === fullRef);
+    };
+    if (!(await remoteExists())) {
+      if (options?.missingOk) {
+        return false;
+      }
+      throw gitError(
+        `Remote branch not found: ${fullRef}`,
+        "remoteBranchDelete",
+        "Check the remote branch name or pass missingOk when cleanup may be retried.",
+        { remote, ref: fullRef },
+      );
+    }
+    try {
+      await this.#exec(["push", remote, "--delete", fullRef], {
+        cwd: repoDir,
+        operation: "remoteBranchDelete",
+      });
+      return true;
+    } catch (error) {
+      if (!(await remoteExists())) {
+        return Boolean(options?.missingOk);
+      }
+      throw error;
+    }
+  }
+
+  async #localRefExists(repoDir: string, ref: string): Promise<boolean> {
+    const result = await this.#exec(["rev-parse", "--verify", "--quiet", ref], {
+      cwd: repoDir,
+      operation: "revParse",
+      allowExitCodes: [1, 128],
+    });
+    return result.exitCode === 0;
+  }
+
   async checkout(repoDir: string, ref: string, options?: { detach?: boolean }): Promise<void> {
     this.#validateRef(ref, "checkout", "ref");
     const args = ["checkout", ...(options?.detach ? ["--detach"] : []), ref];

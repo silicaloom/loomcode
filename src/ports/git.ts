@@ -62,6 +62,16 @@ export interface GitFetchOptions {
   tags?: boolean;
 }
 
+export interface GitBranchDeleteOptions {
+  force?: boolean;
+  missingOk?: boolean;
+}
+
+export interface GitRemoteBranchDeleteOptions {
+  remote?: string;
+  missingOk?: boolean;
+}
+
 export interface GitPushOptions {
   remote?: string;
   force?: false;
@@ -98,6 +108,12 @@ export interface GitPort {
     name: string,
     options?: { startPoint?: string; checkout?: boolean },
   ): Promise<void>;
+  branchDelete(repoDir: string, name: string, options?: GitBranchDeleteOptions): Promise<boolean>;
+  remoteBranchDelete(
+    repoDir: string,
+    branch: string,
+    options?: GitRemoteBranchDeleteOptions,
+  ): Promise<boolean>;
   checkout(repoDir: string, ref: string, options?: { detach?: boolean }): Promise<void>;
   merge(
     repoDir: string,

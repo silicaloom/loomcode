@@ -8,4 +8,4 @@
 
 ## Scope
 
-Implement argv-only Git CLI access with safe non-force push retry/reconciliation, tree hashing by path binding, filesystem workspace storage inside the worktree only, and isolated worktree lifecycle management for document/author and read-only detached reviewer worktrees without touching the canonical checkout.
+Implement argv-only Git CLI access with safe non-force push retry/reconciliation, local and remote branch deletion, tree hashing by path binding, filesystem workspace storage inside the worktree only, and isolated worktree lifecycle management for document/author and read-only detached reviewer worktrees without touching the canonical checkout.
