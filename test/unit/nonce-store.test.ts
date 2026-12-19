@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
@@ -138,6 +138,63 @@ process.stdout.write(String(result));`;
     1,
   );
   assert.equal(await stores[0].has(processNonce), true);
+});
+
+test("FileNonceStore fails closed on held or stale locks without stealing live locks", async (t) => {
+  const nonceModule = await loadNonceModule();
+  const dir = await makeTempDir(t);
+  const filePath = nonceFile(dir);
+  const lockPath = `${filePath}.lock`;
+  await mkdir(dirname(lockPath), { recursive: true });
+  await writeFile(lockPath, `${process.pid}\n`, "utf8");
+  const record = { proofId: "proof-lock", purpose: "approval", expiresAt: EXPIRES_AT };
+  const stores = Array.from(
+    { length: 4 },
+    () =>
+      new nonceModule.FileNonceStore({
+        filePath,
+        now: () => new Date(NOW),
+        lockTimeoutMs: 50,
+      }),
+  );
+  const results = await Promise.allSettled(stores.map((store) => store.consume(NONCE, record)));
+  assert.equal(
+    results.every((result) => result.status === "rejected"),
+    true,
+  );
+  for (const result of results) {
+    if (result.status === "rejected") {
+      assertEvidenceFailure(result.reason, /lock|timeout/i);
+    }
+  }
+  assert.equal(await stores[0].has(NONCE), false);
+  assert.equal(await readFile(lockPath, "utf8"), `${process.pid}\n`);
+
+  await writeFile(lockPath, "999999\n", "utf8");
+  await assert.rejects(
+    () => stores[0].consume(NONCE, record),
+    (error: unknown) => assertEvidenceFailure(error, /lock|timeout/i),
+  );
+  assert.equal(await readFile(lockPath, "utf8"), "999999\n");
+
+  const moduleUrl = new URL("../../src/adapters/nonce-store.ts", import.meta.url).href;
+  const staleScript = `import { FileNonceStore } from ${JSON.stringify(moduleUrl)};
+const store = new FileNonceStore({ filePath: ${JSON.stringify(filePath)}, lockTimeoutMs: 50 });
+try {
+  const result = await store.consume(${JSON.stringify(NONCE)}, ${JSON.stringify(record)});
+  process.stdout.write("winner:" + String(result));
+} catch (error) {
+  process.stdout.write("error:" + String(error.code ?? ""));
+}`;
+  const runStale = () =>
+    execFileAsync(process.execPath, ["--input-type=module", "-e", staleScript]);
+  const [first, second] = await Promise.all([runStale(), runStale()]);
+  assert.match(first.stdout, /^error:EVIDENCE_INVALID$/);
+  assert.match(second.stdout, /^error:EVIDENCE_INVALID$/);
+  assert.equal(await readFile(lockPath, "utf8"), "999999\n");
+
+  await rm(lockPath, { force: true });
+  assert.equal(await stores[0].consume(NONCE, record), true);
 });
 
 test("FileNonceStore fails closed for invalid nonces and corrupt store files", async (t) => {

@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import {
+  GIT_A,
+  GIT_D,
   NOW,
   approvalPayloadFor,
   acceptancePayloadFor,
@@ -211,6 +213,44 @@ test("signPlugin and verifyPlugin use the standard envelope preimage and reject 
   await assert.rejects(
     () => provider.signPlugin(DOMAINS.pluginVerification, { bad: undefined }),
     (error: unknown) => assertFailure(error, { keyErrorOnly: false }),
+  );
+});
+
+test("tag payloads sign and verify via signPlugin with signature excluded from the signed payload", async (t) => {
+  const modules = await loadKeyModules();
+  const dir = await makeTempDir(t);
+  const { provider } = await initializeTestProvider(modules, dir);
+  const { DOMAINS } = modules.evidence;
+  const payload = {
+    version: "v0.1.0",
+    candidateTreeSha: GIT_D,
+    releasePr: 15,
+    mergeCommit: GIT_A,
+    verifiedAt: NOW,
+    signerFingerprint: provider.pluginKeyFingerprint(),
+  };
+  const envelope = await provider.signPlugin(DOMAINS.pluginTag, payload);
+  assert.equal(Object.prototype.hasOwnProperty.call(envelope.payload, "signature"), false);
+  assert.deepEqual(modules.evidence.validateTagPayload(payload), payload);
+  const annotation = { ...payload, signature: envelope.signature };
+  assert.deepEqual(modules.evidence.validateTagAnnotation(annotation), annotation);
+  assert.equal(
+    provider.verifyPlugin(
+      DOMAINS.pluginTag,
+      payload,
+      envelope.signature,
+      envelope.signer.fingerprint,
+    ),
+    true,
+  );
+  assert.equal(
+    provider.verifyPlugin(
+      DOMAINS.pluginTag,
+      { ...payload, releasePr: 16 },
+      envelope.signature,
+      envelope.signer.fingerprint,
+    ),
+    false,
   );
 });
 
@@ -538,7 +578,14 @@ test("signDeveloper rejects replayed proof nonces and shares durable nonce state
       }),
   );
 
-  const fresh = await modules.protectedKeys.ProtectedKeyProvider.open(setup.options);
+  const freshNonceStore = new modules.nonceStore.FileNonceStore({
+    filePath: join(dir, "home/.local/share/opencode/loomcode/nonces/loomcode-test.json"),
+    now: () => new Date(NOW),
+  });
+  const fresh = await modules.protectedKeys.ProtectedKeyProvider.open({
+    ...setup.options,
+    nonceStore: freshNonceStore,
+  });
   await assert.rejects(
     () => fresh.signDeveloper(DOMAINS.developerApproval, payload, built.proof),
     (error: unknown) =>
@@ -813,6 +860,11 @@ test("trust config validation rejects malformed, mismatched, and repository-styl
     publicKeyEncoding: { type: "spki", format: "pem" },
     privateKeyEncoding: { type: "pkcs8", format: "pem" },
   });
+  const ec = generateKeyPairSync("ec", {
+    namedCurve: "prime256v1",
+    publicKeyEncoding: { type: "spki", format: "pem" },
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+  });
   assert.throws(
     () => modules.credentialStore.publicKeyFingerprint(rsa.publicKey),
     (error: unknown) => assertFailure(error, { code: /INVALID/i, message: /ed25519|public/i }),
@@ -887,6 +939,39 @@ test("trust config validation rejects malformed, mismatched, and repository-styl
         },
       },
       /public|ed25519|key/i,
+    ],
+    [
+      {
+        ...raw,
+        keys: {
+          ...(raw.keys as object),
+          [developerFingerprint]: { ...developerRecord, publicKeyPem: ec.publicKey },
+        },
+      },
+      /public|ed25519|key/i,
+    ],
+    [
+      {
+        ...raw,
+        keys: {
+          ...(raw.keys as object),
+          [developerFingerprint]: {
+            ...developerRecord,
+            rotatedFrom: developerFingerprint,
+          },
+        },
+      },
+      /rotatedFrom|same|reference/i,
+    ],
+    [
+      {
+        ...raw,
+        keyStorage: {
+          developer: { provider: "in-process-broker", reference: "shared-reference" },
+          plugin: { provider: "in-process-broker", reference: "shared-reference" },
+        },
+      },
+      /keyStorage|credential|reference|share/i,
     ],
     [
       {
