@@ -345,3 +345,172 @@ test("Verifier aggregates failures, generates run IDs, and propagates producer e
     /producer failed for unit/,
   );
 });
+
+test("Verifier validates config fields, clock, request option types, tree failures, and producer results", async () => {
+  const { verifier } = await loadTask006Modules();
+  const { Verifier } = verifier;
+  const baseCheck = {
+    name: "format",
+    argv: ["echo", "format"],
+    requiredFor: ["task"],
+    timeoutMs: 1000,
+  };
+  const validGit = {
+    subjectTreeSha: async () => SUBJECT_TREE,
+    candidateTreeSha: async () => CANDIDATE_TREE,
+  };
+  const validProducer = {
+    runCheck: async (input: Record<string, unknown>) => ({
+      envelope: {},
+      payload: { passed: true, exitCode: 0, runId: input.runId },
+      evidencePath: ".loom/evidence/verification/run.json",
+      run: {},
+    }),
+  };
+  const invalidConfigs: unknown[] = [
+    testConfig({ checks: [null] }),
+    testConfig({ checks: [{ ...baseCheck, name: "Bad Name" }] }),
+    testConfig({ checks: [{ ...baseCheck, argv: [] }] }),
+    testConfig({ checks: [{ ...baseCheck, argv: [""] }] }),
+    testConfig({ checks: [{ ...baseCheck, requiredFor: ["unknown"] }] }),
+    testConfig({ checks: [{ ...baseCheck, requiredFor: "task" }] }),
+    testConfig({ checks: [{ ...baseCheck, timeoutMs: 0 }] }),
+    testConfig({ checks: [{ ...baseCheck, maxOutputBytes: 0 }] }),
+    testConfig({ checks: [{ ...baseCheck, maxOutputBytes: "10" }] }),
+    testConfig({ checks: [{ ...baseCheck, redFailure: "tap" }] }),
+    testConfig({ checks: [baseCheck, { ...baseCheck }] }),
+  ];
+  for (const config of invalidConfigs) {
+    assert.throws(
+      () => new Verifier({ config, git: validGit, producer: validProducer }),
+      (error: unknown) => assertTask006Error(error, "VERIFICATION_INVALID"),
+    );
+  }
+  assert.throws(
+    () =>
+      new Verifier({
+        config: testConfig(),
+        git: validGit,
+        producer: validProducer,
+        clock: {},
+      }),
+    (error: unknown) => assertTask006Error(error, "VERIFICATION_INVALID"),
+  );
+  const configWithOptionalFields = testConfig({
+    checks: [
+      {
+        ...baseCheck,
+        maxOutputBytes: 4096,
+        redFailure: { kind: "tap" },
+      },
+    ],
+  });
+  const optional = new Verifier({
+    config: configWithOptionalFields,
+    git: validGit,
+    producer: validProducer,
+    clock: { now: () => new Date("2026-12-19T10:00:00.000Z") },
+  });
+  const optionalResult = await optional.verify({
+    worktreeDir: "/tmp/worktree",
+    commitSha: COMMIT,
+    baseCommitSha: BASE,
+    version: "v0.1.0",
+    checks: ["format"],
+  });
+  assert.equal(optionalResult.results[0].exitCode, 0);
+  assert.match(String(optionalResult.results[0].payload.runId), /^run-/);
+
+  for (const request of [
+    { worktreeDir: "/tmp/wt", commitSha: COMMIT, baseCommitSha: BASE, version: 42 },
+    { worktreeDir: "/tmp/wt", commitSha: COMMIT, baseCommitSha: BASE, signal: "nope" },
+  ]) {
+    await assert.rejects(
+      () => optional.verify(request as Record<string, unknown>),
+      (error: unknown) => assertTask006Error(error, "VERIFICATION_INVALID"),
+    );
+  }
+
+  const failingGit = new Verifier({
+    config: testConfig(),
+    git: {
+      subjectTreeSha: async () => {
+        throw "tree failure";
+      },
+      candidateTreeSha: async () => CANDIDATE_TREE,
+    },
+    producer: validProducer,
+  });
+  await assert.rejects(
+    () =>
+      failingGit.verify({
+        worktreeDir: "/tmp/wt",
+        commitSha: COMMIT,
+        baseCommitSha: BASE,
+        checks: ["format"],
+      }),
+    (error: unknown) => assertTask006Error(error, "VERIFICATION_INVALID", /tree failure/),
+  );
+
+  const failingCandidateGit = new Verifier({
+    config: testConfig(),
+    git: {
+      subjectTreeSha: async () => SUBJECT_TREE,
+      candidateTreeSha: async () => {
+        throw new Error("candidate failure");
+      },
+    },
+    producer: validProducer,
+  });
+  await assert.rejects(
+    () =>
+      failingCandidateGit.verify({
+        worktreeDir: "/tmp/wt",
+        commitSha: COMMIT,
+        baseCommitSha: BASE,
+        treeKind: "candidate",
+        version: "v0.1.0",
+        checks: ["format"],
+      }),
+    (error: unknown) => assertTask006Error(error, "VERIFICATION_INVALID", /candidate failure/),
+  );
+
+  const invalidCandidateGit = new Verifier({
+    config: testConfig(),
+    git: {
+      subjectTreeSha: async () => SUBJECT_TREE,
+      candidateTreeSha: async () => "short",
+    },
+    producer: validProducer,
+  });
+  await assert.rejects(
+    () =>
+      invalidCandidateGit.verify({
+        worktreeDir: "/tmp/wt",
+        commitSha: COMMIT,
+        baseCommitSha: BASE,
+        treeKind: "candidate",
+        version: "v0.1.0",
+        checks: ["format"],
+      }),
+    (error: unknown) => assertTask006Error(error, "VERIFICATION_INVALID", /candidate tree/i),
+  );
+
+  const invalidProducer = new Verifier({
+    config: testConfig(),
+    git: validGit,
+    producer: {
+      runCheck: async () => ({ payload: null, evidencePath: 42 }),
+    },
+  });
+  await assert.rejects(
+    () =>
+      invalidProducer.verify({
+        worktreeDir: "/tmp/wt",
+        commitSha: COMMIT,
+        baseCommitSha: BASE,
+        checks: ["format"],
+      }),
+    (error: unknown) => assertTask006Error(error, "VERIFICATION_INVALID", /producer/i),
+  );
+});

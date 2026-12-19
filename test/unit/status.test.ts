@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { repoRoot } from "../helpers/fixtures.ts";
+import { loadCoreModule, repoRoot } from "../helpers/fixtures.ts";
 import { assertTask006Error, loadTask006Modules } from "../helpers/task006.ts";
 
 function artifactDoc(documentId: string, revision: number, status?: string): string {
@@ -905,4 +905,288 @@ test("computeNextAction prioritizes blockers, cleanup-pending, active task, and 
   });
   assert.equal(ready.category, "completed");
   assert.ok(ready.nextAction.length > 0);
+});
+
+test("status parsing and projection builders reject malformed snapshots and cover optional fields", async () => {
+  const { status } = await loadTask006Modules();
+  const designPath = ".loom/design/design.md";
+  for (const [path, content] of [
+    ["/absolute.md", artifactDoc("x", 1)],
+    ["..\\escape.md", artifactDoc("x", 1)],
+    [designPath, 42],
+    [".loom/tasks/task-003/task.md", "# Task\n\n- Task ID: `task-003`\n- Revision: `0`\n"],
+  ] as Array<[string, unknown]>) {
+    assert.throws(
+      () => status.parseArtifactSnapshot(path, content as string),
+      (error: unknown) => assertTask006Error(error, "STATE_INVALID"),
+    );
+  }
+  const minimalDocument = status.parseArtifactSnapshot(
+    designPath,
+    "# Artifact\n\n- Document ID: `design`\n- Revision: `1`\n",
+  );
+  assert.equal("targetRelease" in minimalDocument, false);
+
+  const requirementsApprovalPath = ".loom/evidence/approvals/requirements-r5.md";
+  const requirementsApproval = await readFile(join(repoRoot, requirementsApprovalPath), "utf8");
+  for (const [path, content] of [
+    ["", requirementsApproval],
+    [requirementsApprovalPath, 42],
+    [requirementsApprovalPath, requirementsApproval.replace("- Document ID: `requirements`\n", "")],
+    [requirementsApprovalPath, requirementsApproval.replace("- Revision: `5`", "- Revision: `0`")],
+    [requirementsApprovalPath, requirementsApproval.replace("- Artifact commit: `9dc9b8c`\n", "")],
+    [
+      requirementsApprovalPath,
+      requirementsApproval.replace("- Approver: `codingpotato`", "- Approver: `two words`"),
+    ],
+    [
+      requirementsApprovalPath,
+      requirementsApproval.replace("- Timestamp: `2026-12-19T07:29:45Z`\n", ""),
+    ],
+  ] as Array<[string, unknown]>) {
+    assert.throws(
+      () => status.parseBootstrapApprovalRecord(path, content as string),
+      (error: unknown) => assertTask006Error(error, "STATE_INVALID"),
+    );
+  }
+  const malformedPinned = status.evaluatePinnedBootstrapApproval(
+    requirementsApprovalPath,
+    "# Broken\n",
+    null,
+  );
+  assert.equal(malformedPinned.accepted, false);
+  assert.match(malformedPinned.reason ?? "", /malformed/i);
+  const wrongArtifact = status.evaluatePinnedBootstrapApproval(
+    requirementsApprovalPath,
+    requirementsApproval,
+    status.parseArtifactSnapshot(designPath, artifactDoc("design", 5)),
+  );
+  assert.equal(wrongArtifact.accepted, false);
+
+  assert.throws(
+    () => status.buildArtifactsStateProjection({ artifacts: [null] }),
+    (error: unknown) => assertTask006Error(error, "STATE_INVALID"),
+  );
+  const taskPath = ".loom/tasks/task-001/task.md";
+  const projection = status.buildArtifactsStateProjection({
+    artifacts: [
+      { path: designPath, content: artifactDoc("design", 10) },
+      { path: ".loom/releases/v0.1.0/plan.md", content: artifactDoc("release-plan", 10) },
+      { path: taskPath, content: taskArtifact("task-001", "task/task-001-baseline") },
+    ],
+    bootstrapApprovals: [{ path: ".loom/evidence/approvals/bad.md", content: "# bad" }],
+    approvals: [
+      {
+        path: ".loom/evidence/approvals/design-minimal.json",
+        payload: {
+          artifact: designPath,
+          documentId: "design",
+          revision: 10,
+          contentSha256: status.parseArtifactSnapshot(designPath, artifactDoc("design", 10))
+            .contentSha256,
+        },
+      },
+    ],
+    reviews: [
+      {
+        path: ".loom/evidence/reviews/pr-10-r1.json",
+        authoritative: true,
+        payload: { verdict: "approved" },
+      },
+    ],
+    acceptances: [
+      {
+        path: ".loom/evidence/acceptance/v0.1.0.json",
+        payload: { version: 42 },
+      },
+    ],
+    verification: [{ path: ".loom/evidence/verification/no-paths.json" }],
+    taskBootstrap: [
+      { taskId: "task-001" },
+      { taskId: "task-009", tddPath: ".loom/evidence/tdd/task-009-bootstrap.md" },
+    ],
+  });
+  assert.equal(
+    projection.artifacts.find((entry) => entry.key.path === designPath)?.lifecycle,
+    "approved",
+  );
+  assert.deepEqual(
+    projection.artifacts.find((entry) => entry.key.path === designPath)?.provenance.commits,
+    [],
+  );
+  assert.equal(
+    projection.artifacts.find((entry) => entry.key.path === taskPath)?.lifecycle,
+    "draft",
+  );
+});
+
+test("status projection validators and task derivation handle malformed shapes and fallbacks", async () => {
+  const { status } = await loadTask006Modules();
+  const validArtifacts = {
+    version: 1,
+    artifacts: [
+      {
+        key: {
+          documentId: "design",
+          revision: 10,
+          path: ".loom/design/design.md",
+          contentSha256: "a".repeat(64),
+        },
+        lifecycle: "approved",
+        category: "completed",
+        supersededBy: {
+          documentId: "design",
+          revision: 11,
+          path: ".loom/design/design.md",
+          contentSha256: "b".repeat(64),
+        },
+        provenance: {
+          approvals: [],
+          reviews: [],
+          verification: [],
+          acceptance: [],
+          tdd: [],
+          commits: [],
+          pullRequests: [],
+          tags: [],
+        },
+      },
+    ],
+  };
+  assert.deepEqual(status.validateArtifactsStateProjection(validArtifacts), validArtifacts);
+  const baseEntry = validArtifacts.artifacts[0];
+  for (const malformed of [
+    { version: 1, artifacts: [{ ...baseEntry, extra: true }] },
+    { version: 1, artifacts: [{ ...baseEntry, key: { ...baseEntry.key, revision: 0 } }] },
+    { version: 1, artifacts: [{ ...baseEntry, category: "bogus" }] },
+    {
+      version: 1,
+      artifacts: [
+        {
+          ...baseEntry,
+          provenance: { ...baseEntry.provenance, approvals: "nope" },
+        },
+      ],
+    },
+    {
+      version: 1,
+      artifacts: [
+        {
+          ...baseEntry,
+          provenance: { ...baseEntry.provenance, pullRequests: "nope" },
+        },
+      ],
+    },
+  ]) {
+    assert.throws(
+      () => status.validateArtifactsStateProjection(malformed),
+      (error: unknown) => assertTask006Error(error, "STATE_INVALID"),
+    );
+  }
+  const cleanup = {
+    version: 1,
+    pending: true,
+    targets: [
+      {
+        repository: "silicaloom/loomcode",
+        branch: "task/task-001-baseline",
+        remote: "origin",
+        mergedPrNumber: 4,
+        reviewedHeadCommit: "1".repeat(40),
+        worktreePaths: [],
+        cleanupStatus: "pending",
+        blockers: [{ code: "X", message: "x", nextAction: "retry", path: "/tmp/wt" }],
+        taskId: "task-001",
+        ownerRole: "author",
+      },
+    ],
+  };
+  assert.deepEqual(status.validateCleanupStateProjection(cleanup), cleanup);
+  for (const malformed of [
+    { ...cleanup, version: 2 },
+    { ...cleanup, targets: [{ ...cleanup.targets[0], blockers: "nope" }] },
+    {
+      ...cleanup,
+      targets: [
+        {
+          ...cleanup.targets[0],
+          blockers: [{ code: "X", message: "x", nextAction: "y", path: 42 }],
+        },
+      ],
+    },
+    { ...cleanup, targets: [{ ...cleanup.targets[0], ownerRole: "" }] },
+  ]) {
+    assert.throws(
+      () => status.validateCleanupStateProjection(malformed),
+      (error: unknown) => assertTask006Error(error, "STATE_INVALID"),
+    );
+  }
+  assert.equal(
+    status.compareProjection({ a: 1 }, "{bad", () => {
+      throw "non-error";
+    }).status,
+    "tampered",
+  );
+  assert.equal(status.extractTaskIdFromBranch(42 as unknown as string), null);
+  assert.equal(status.extractTaskIdFromPath(42 as unknown as string), null);
+
+  const cleanupFallback = status.deriveDurableActiveTask({
+    cleanupPending: true,
+    cleanupTargets: [{ cleanupStatus: "blocked" }],
+  });
+  assert.equal(cleanupFallback?.taskId, "cleanup");
+  const malformedInputs = status.deriveDurableActiveTask({
+    pullRequests: [
+      { state: "open", merged: false },
+      { number: 2, state: "open", merged: false },
+      { number: 3, state: "open", merged: false, headBranch: "docs/readme" },
+      { number: 4, state: "open", merged: false, headBranch: "task/task-004-sandbox" },
+      { number: 5, merged: true, headBranch: 42 },
+    ],
+    taskBranches: [{ branch: 42 }, { branch: "task/task-005-git" }],
+    taskEvidencePaths: [42, ".loom/design/design.md"],
+    cleanupPending: false,
+  });
+  assert.equal(malformedInputs?.taskId, "task-004");
+  const activeCleanup = status.computeNextAction({
+    blockers: [],
+    cleanupPending: false,
+    activeTask: { taskId: "task-001", state: "cleanup-pending", stale: false },
+  });
+  assert.equal(activeCleanup.category, "blocked");
+});
+
+test("task-006 error classes provide default and custom details", async () => {
+  const errors = await loadCoreModule<{
+    LockError: new (message: string, options: Record<string, unknown>) => Record<string, unknown>;
+    StateError: new (message: string, options: Record<string, unknown>) => Record<string, unknown>;
+    VerificationError: new (
+      message: string,
+      options: Record<string, unknown>,
+    ) => Record<string, unknown>;
+    ReconcileError: new (
+      message: string,
+      options: Record<string, unknown>,
+    ) => Record<string, unknown>;
+  }>("src/core/errors.ts");
+  for (const [ErrorClass, code] of [
+    [errors.LockError, "LOCK_INVALID"],
+    [errors.StateError, "STATE_INVALID"],
+    [errors.VerificationError, "VERIFICATION_INVALID"],
+    [errors.ReconcileError, "RECONCILE_INVALID"],
+  ] as const) {
+    const failure = new ErrorClass("failed", { path: "test.path" });
+    assert.equal(failure.code, code);
+    assert.equal(failure.path, "test.path");
+    assert.ok(String(failure.nextAction).length > 0);
+  }
+  const custom = new errors.ReconcileError("custom", {
+    code: "CUSTOM",
+    path: "custom.path",
+    nextAction: "fix it",
+    context: { detail: 1 },
+  });
+  assert.equal(custom.code, "CUSTOM");
+  assert.equal(custom.nextAction, "fix it");
+  assert.deepEqual(custom.context, { detail: 1 });
 });
