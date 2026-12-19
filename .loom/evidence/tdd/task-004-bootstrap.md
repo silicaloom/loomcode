@@ -10,6 +10,8 @@
 - Review round 1 fix implementation commit: `41e4226` (full commit `41e42266344029a03fbb07467545ba04d71b788c`, tree `65e5ca899ac05e364f53ae2c878d344d77d1aab3`, subject tree excluding `.loom/evidence/**` `147008c853f38c5549a5fa7baaddb0a52f353905`)
 - Review round 2 fix test-only commit: `d638207` (full commit `d6382072236ad28fd7f064e163cf48ce0b02cc0e`, tree `58c20f9af5aa8927aafdb2146cac53a1ddcf95d8`, subject tree excluding `.loom/evidence/**` `ae1d854f751971c442fabc8a5a5c93dfc3de8179`)
 - Review round 2 fix implementation commit: `2b4c57a` (full commit `2b4c57a0d9b2b233364dfb80b200b76da58e856d`, tree `8cac0c83fa3e6830171792763f6ccf2334291797`, subject tree excluding `.loom/evidence/**` `2d1ea1ccc592dacb1661585af4f98422dc889ef9`)
+- Review round 3 fix test-only commit: `b3fc90e` (full commit `b3fc90e8b101614b145af51141c0ec7be7fea03a`, tree `0bf6214269284ed2821e12be8f20b19fa6f9dd85`, subject tree excluding `.loom/evidence/**` `5e2358fa20e61d6788d068197b8791e65179b2cc`)
+- Review round 3 fix implementation commit: `ec6159f` (full commit `ec6159fa1c4e68d8f1276a9dd6fcfcdf40922b86`, tree `b12c13d32c95225433e8fbad7559d9b6928b4534`, subject tree excluding `.loom/evidence/**` `0be3d45f676b98e830bd114a3f8871310dbb3185`)
 
 ## Tests written first
 
@@ -127,7 +129,7 @@ Command: `npm run verify`
 - Unit: `tests 92`, `pass 92`, `fail 0`
 - E2E: `tests 33`, `pass 33`, `fail 0`
 - Coverage run: `tests 125`, `pass 125`, `fail 0`
-- Coverage: all included core/app files 100% lines / 99.88% branches / 100% functions (`src/app/verification-producer.ts` 100/100/100, `src/core/sandbox.ts` 100/99.48/100, `src/core/verification.ts` 100/100/100, plus existing core files 100/100/100); residual uncovered branch is the platform-only `process.getuid` fallback
+- Coverage: all included core/app files 100% lines / 99.88% branches / 100% functions (`src/app/verification-producer.ts` 100/100/100, `src/core/sandbox.ts` 100/99.47/100, `src/core/verification.ts` 100/100/100, plus existing core files 100/100/100); residual uncovered branch is the platform-only `process.getuid` fallback
 - Smoke: `tests 1`, `pass 1`, `fail 0`
 - Changelog check: `CHANGELOG.md is up to date` (exit 0)
 
@@ -135,6 +137,44 @@ Round 2 green verification log captured locally:
 
 - `/private/tmp/opencode/task-004-review2-verify.log`
 
+## Review round 3 fix cycle
+
+Independent review round 3 (`CHANGES_REQUESTED`, recorded in `.loom/evidence/reviews/pr-8-r3.md`) found one blocking regression: the Linux runner passed an empty classified protected-directory array to `buildLinuxSandboxArgs`, which rejected empty `protectedPaths`, breaking file-only, missing-only, and clean-home Linux hosts. Test-only commit `b3fc90e` adds only test changes under configured test paths covering Linux empty protected-directory lists with protected files, clean-home/file-only/missing-only runner paths, generalized bind parent-directory creation for any base tmpfs prefix (including `/run/user/<uid>` and nested base paths), and base tmpfs path resolution.
+
+Red run executed from clean test-only commit `b3fc90e` with task-004 implementation changes stashed/absent:
+
+Commands:
+
+- `npm run unit` (`node --test test/unit`)
+  - Exit code: `1`
+  - Result: `tests 92`, `pass 90`, `fail 2`
+- `npm run e2e` (`node --test test/e2e`)
+  - Exit code: `0`
+  - Result: `tests 33`, `pass 33`, `fail 0`
+
+Failure nature: genuine contract failures for the round 3 finding — `buildLinuxSandboxArgs` rejected empty `protectedPaths` with `SANDBOX_INVALID`, the Linux runner failed on clean-home/file-only/missing-only protected paths, and bind parent directories were not created for base tmpfs prefixes outside `/home` and `/tmp`.
+
+Round 3 red logs captured locally:
+
+- `/private/tmp/opencode/task-004-review3-red-unit.log`
+- `/private/tmp/opencode/task-004-review3-red-e2e.log`
+
+Green verification after implementation commit `ec6159f`:
+
+Command: `npm run verify`
+
+- Exit code: `0`
+- Unit: `tests 92`, `pass 92`, `fail 0`
+- E2E: `tests 33`, `pass 33`, `fail 0`
+- Coverage run: `tests 125`, `pass 125`, `fail 0`
+- Coverage: all included core/app files 100% lines / 99.88% branches / 100% functions (`src/app/verification-producer.ts` 100/100/100, `src/core/sandbox.ts` 100/99.47/100, `src/core/verification.ts` 100/100/100, plus existing core files 100/100/100); residual uncovered branch is the platform-only `process.getuid` fallback
+- Smoke: `tests 1`, `pass 1`, `fail 0`
+- Changelog check: `CHANGELOG.md is up to date` (exit 0)
+
+Round 3 green verification log captured locally:
+
+- `/private/tmp/opencode/task-004-review3-verify.log`
+
 ## Evidence-only commits
 
-Bootstrap and review evidence commits change only `.loom/evidence/**`, preserving final implementation subject tree `2d1ea1ccc592dacb1661585af4f98422dc889ef9` (excluding `.loom/evidence/**`). Independent review history is recorded under `.loom/evidence/reviews/` with concrete PR and round numbers; round 1 record is `.loom/evidence/reviews/pr-8-r1.md`, round 2 record is `.loom/evidence/reviews/pr-8-r2.md`, and subsequent rounds are recorded as they complete.
+Bootstrap and review evidence commits change only `.loom/evidence/**`, preserving final implementation subject tree `0be3d45f676b98e830bd114a3f8871310dbb3185` (excluding `.loom/evidence/**`). Independent review history is recorded under `.loom/evidence/reviews/` with concrete PR and round numbers; round 1 record is `.loom/evidence/reviews/pr-8-r1.md`, round 2 record is `.loom/evidence/reviews/pr-8-r2.md`, round 3 record is `.loom/evidence/reviews/pr-8-r3.md`, and subsequent rounds are recorded as they complete.
