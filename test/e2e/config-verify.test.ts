@@ -106,10 +106,7 @@ test("package baseline metadata and scripts are present", () => {
     assert.ok(pkg.scripts[script], `missing npm script ${script}`);
   }
   for (const check of requiredScripts.filter((name) => name !== "verify")) {
-    assert.ok(
-      pkg.scripts.verify.includes(`npm run ${check}`),
-      `verify script must run ${check}`,
-    );
+    assert.ok(pkg.scripts.verify.includes(`npm run ${check}`), `verify script must run ${check}`);
   }
   assert.ok(pkg.peerDependencies?.["@opencode/plugin"], "peer @opencode/plugin declared");
   assert.ok(pkg.peerDependencies?.effect, "peer effect declared");
@@ -130,7 +127,11 @@ test(".loom/config.json parses and declares the required checks and matrix", asy
   assert.deepEqual(config.testPaths.unit, ["test/unit/"]);
   assert.deepEqual(config.testPaths.e2e, ["test/e2e/"]);
   assert.deepEqual(config.testPaths.shared, ["test/helpers/"]);
-  for (const path of [...config.testPaths.unit, ...config.testPaths.e2e, ...config.testPaths.shared]) {
+  for (const path of [
+    ...config.testPaths.unit,
+    ...config.testPaths.e2e,
+    ...config.testPaths.shared,
+  ]) {
     assert.ok(existsSync(resolve(repoRoot, path)), `configured test path exists: ${path}`);
   }
 

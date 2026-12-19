@@ -1,0 +1,6 @@
+node_modules
+package-lock.json
+CHANGELOG.md
+.loom/**
+!.loom/config.json
+docs/idea.md

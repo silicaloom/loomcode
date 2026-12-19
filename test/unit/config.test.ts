@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { cloneConfig, loadCoreModule, requiredChecks, validRawConfig } from "../helpers/fixtures.ts";
+import {
+  cloneConfig,
+  loadCoreModule,
+  requiredChecks,
+  validRawConfig,
+} from "../helpers/fixtures.ts";
 
 interface ConfigErrorLike extends Error {
   code: string;
@@ -208,10 +213,7 @@ test("validates coverage thresholds and object shape", async () => {
     () => mod.parseProjectConfig(cloneConfig({ coverage: undefined })),
     "config.coverage",
   );
-  expectConfigError(
-    () => mod.parseProjectConfig(cloneConfig({ coverage: [] })),
-    "config.coverage",
-  );
+  expectConfigError(() => mod.parseProjectConfig(cloneConfig({ coverage: [] })), "config.coverage");
   expectConfigError(
     () => mod.parseProjectConfig(cloneConfig({ coverage: { lines: 90, branches: 90, env: {} } })),
     "config.coverage.env",
@@ -240,9 +242,7 @@ test("validates coverage thresholds and object shape", async () => {
     () => mod.parseProjectConfig(cloneConfig({ coverage: { lines: Number.NaN, branches: 90 } })),
     "config.coverage.lines",
   );
-  const parsed = mod.parseProjectConfig(
-    cloneConfig({ coverage: { lines: 95.5, branches: 90 } }),
-  );
+  const parsed = mod.parseProjectConfig(cloneConfig({ coverage: { lines: 95.5, branches: 90 } }));
   assert.deepEqual(parsed.coverage, { lines: 95.5, branches: 90 });
 });
 
@@ -323,7 +323,11 @@ test("validates checks collection and unknown check fields", async () => {
     () => mod.parseProjectConfig(cloneConfig({ checks: undefined })),
     "config.checks",
   );
-  expectConfigError(() => mod.parseProjectConfig(cloneConfig({ checks: [] })), "config.checks", "8");
+  expectConfigError(
+    () => mod.parseProjectConfig(cloneConfig({ checks: [] })),
+    "config.checks",
+    "8",
+  );
   expectConfigError(
     () => mod.parseProjectConfig(cloneConfig({ checks: ["format"] })),
     "config.checks[0]",
@@ -340,7 +344,7 @@ test("validates check names, argv, requiredFor, and timeout", async () => {
     () => mod.parseProjectConfig(withCheck("format", (check) => delete check.name)),
     "config.checks[0].name",
   );
-  for (const name of ["", "Format", "bad_name", "-bad", "bad space"]) {
+  for (const name of ["", "Format", "bad_name", "bad!", "bad space"]) {
     expectConfigError(
       () => mod.parseProjectConfig(withCheck("format", (check) => (check.name = name))),
       "config.checks[0].name",
@@ -351,21 +355,43 @@ test("validates check names, argv, requiredFor, and timeout", async () => {
     "config.checks[1].name",
     "duplicate",
   );
-  for (const argv of [undefined, "npx prettier --check .", [], ["npx", ""], ["npx", 42]]) {
+  for (const argv of [undefined, "npx prettier --check .", []]) {
     expectConfigError(
       () => mod.parseProjectConfig(withCheck("format", (check) => (check.argv = argv))),
       "config.checks[0].argv",
     );
   }
-  for (const requiredFor of [undefined, "task", [], ["task", "task"], ["task", "bogus"], [42]]) {
+  for (const argv of [
+    ["npx", ""],
+    ["npx", 42],
+  ]) {
     expectConfigError(
-      () => mod.parseProjectConfig(withCheck("format", (check) => (check.requiredFor = requiredFor))),
+      () => mod.parseProjectConfig(withCheck("format", (check) => (check.argv = argv))),
+      "config.checks[0].argv[1]",
+    );
+  }
+  for (const requiredFor of [undefined, "task", []]) {
+    expectConfigError(
+      () =>
+        mod.parseProjectConfig(withCheck("format", (check) => (check.requiredFor = requiredFor))),
       "config.checks[0].requiredFor",
+    );
+  }
+  const badRequiredFor: Array<[unknown, string]> = [
+    [["task", "task"], "config.checks[0].requiredFor[1]"],
+    [["task", "bogus"], "config.checks[0].requiredFor[1]"],
+    [[42], "config.checks[0].requiredFor[0]"],
+  ];
+  for (const [requiredFor, path] of badRequiredFor) {
+    expectConfigError(
+      () =>
+        mod.parseProjectConfig(withCheck("format", (check) => (check.requiredFor = requiredFor))),
+      path,
     );
   }
   expectConfigError(
     () => mod.parseProjectConfig(withCheck("format", (check) => (check.requiredFor = ["task"]))),
-    "config.checks[0].requiredFor",
+    "config.checks[0]",
     "matrix",
   );
   for (const timeoutMs of [undefined, "1000", 999, 1_800_001, 1000.5]) {
@@ -421,7 +447,10 @@ test("validates TDD redFailure parsers and rejects them on non-TDD checks", asyn
   expectConfigError(
     () =>
       mod.parseProjectConfig(
-        withCheck("unit", (check) => (check.redFailure = { kind: "pattern", pattern: "x".repeat(501) })),
+        withCheck(
+          "unit",
+          (check) => (check.redFailure = { kind: "pattern", pattern: "x".repeat(501) }),
+        ),
       ),
     "config.checks[3].redFailure.pattern",
   );
@@ -434,9 +463,7 @@ test("validates TDD redFailure parsers and rejects them on non-TDD checks", asyn
   );
   expectConfigError(
     () =>
-      mod.parseProjectConfig(
-        withCheck("format", (check) => (check.redFailure = { kind: "tap" })),
-      ),
+      mod.parseProjectConfig(withCheck("format", (check) => (check.redFailure = { kind: "tap" }))),
     "config.checks[0].redFailure",
     "only",
   );

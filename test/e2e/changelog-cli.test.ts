@@ -68,12 +68,7 @@ test("changelog --write generates deterministic CHANGELOG.md and --check verifie
 });
 
 test("changelog CLI rejects invalid arguments with usage guidance", () => {
-  const cases: string[][] = [
-    [],
-    ["--write", "--check"],
-    ["--unknown"],
-    ["--write", "--root"],
-  ];
+  const cases: string[][] = [[], ["--write", "--check"], ["--unknown"], ["--write", "--root"]];
   for (const args of cases) {
     const result = runScript(args);
     assert.equal(result.status, 2, `args ${args.join(" ")} should exit 2`);

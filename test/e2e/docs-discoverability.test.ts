@@ -136,7 +136,10 @@ test("setup docs cover key lifecycle, auth precedence, and worktree root", () =>
   const integrationIndex = setup.indexOf("OpenCode GitHub integration");
   const ghIndex = setup.indexOf("gh` CLI");
   assert.ok(tokenIndex >= 0, "GITHUB_TOKEN precedence must be documented");
-  assert.ok(integrationIndex > tokenIndex, "OpenCode integration fallback must follow GITHUB_TOKEN");
+  assert.ok(
+    integrationIndex > tokenIndex,
+    "OpenCode integration fallback must follow GITHUB_TOKEN",
+  );
   assert.ok(ghIndex > integrationIndex, "gh CLI fallback must follow integration credential");
   assert.match(setup, /~\/\.local\/share\/opencode\/loomcode\/worktrees/);
 });
@@ -195,7 +198,8 @@ test("development docs cover local setup, verification commands, testing strateg
   ]) {
     assert.ok(development.includes(command), `docs/development.md must document ${command}`);
   }
-  assert.match(development, /\/loom/i);
+  assert.match(development, /\/loom-task/);
+  assert.match(development, /\/loom-review/);
   assert.match(development, /test/);
   assert.match(development, /contribution/i);
 });

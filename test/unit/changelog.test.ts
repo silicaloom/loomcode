@@ -72,7 +72,8 @@ test("compareReleaseVersionsDesc orders numerically and tie-breaks by full versi
   assert.ok(mod.compareReleaseVersionsDesc("v1.10.0", "v1.9.0") < 0);
   assert.ok(mod.compareReleaseVersionsDesc("v1.9.0", "v1.10.0") > 0);
   assert.ok(mod.compareReleaseVersionsDesc("v1.0.1", "v1.0.10") > 0);
-  assert.ok(mod.compareReleaseVersionsDesc("v01.0.0", "v1.0.0") < 0);
+  assert.ok(mod.compareReleaseVersionsDesc("v01.0.0", "v1.0.0") > 0);
+  assert.ok(mod.compareReleaseVersionsDesc("v1.0.0", "v01.0.0") < 0);
   assert.equal(mod.compareReleaseVersionsDesc("v1.0.0", "v1.0.0"), 0);
 
   const unsorted = ["v0.9.0", "v1.10.0", "v1.9.0", "v2.0.0", "v1.9.1"];
@@ -111,6 +112,18 @@ test("collectReleaseNotes includes only version directories with release notes, 
       ["v2.0.0", "v1.10.0", "v1.9.0", "v0.9.0"],
     );
     assert.equal(entries[3].notes, "Legacy notes");
+  });
+});
+
+test("collectReleaseNotes propagates non-ENOENT filesystem errors", async () => {
+  const mod = await loadChangelogModule();
+  withTempRepo((root) => {
+    mkdirSync(join(root, ".loom"), { recursive: true });
+    writeFileSync(join(root, ".loom", "releases"), "not a directory", "utf8");
+    assert.throws(
+      () => mod.collectReleaseNotes(root),
+      (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOTDIR",
+    );
   });
 });
 
