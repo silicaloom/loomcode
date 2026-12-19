@@ -1,7 +1,7 @@
 # LoomCode Detailed Design
 
 - Document ID: `design`
-- Revision: `3`
+- Revision: `4`
 - Status: `draft`
 - Target release: `v0.1.0`
 - Requirements: `.loom/requirements/requirements.md` revision 5
@@ -172,7 +172,7 @@ interface SignedEnvelope<T> {
 }
 ```
 
-Signer fingerprint/kind are included in the signed preimage so `signer` metadata cannot be swapped. Domains are exactly the eight architecture-approved prefixes: `loomcode/developer-approval/v1`, `loomcode/developer-acceptance/v1`, `loomcode/plugin-review/v1`, `loomcode/plugin-verification/v1`, `loomcode/plugin-tdd-red/v1`, `loomcode/plugin-tdd-gate/v1`, `loomcode/plugin-version-validation/v1`, `loomcode/plugin-tag/v1`. No new domains are introduced: TDD green evidence and merged-tree verification evidence use `loomcode/plugin-verification/v1`; developer authorization proof signatures use the decision-purpose domain (`loomcode/developer-approval/v1` or `loomcode/developer-acceptance/v1`) with the plugin signer kind, and verification checks the signer kind/key and purpose.
+Signer fingerprint/kind are included in the signed preimage so `signer` metadata cannot be swapped. `KeyProvider.signPlugin(domain, payload)`/`verifyPlugin(domain, payload, signature, fingerprint)` implement this exact preimage; proof and tag signatures use the same standard envelope preimage by passing the payload-without-signature as `payload` (no raw signing or extra key-provider methods). Domains are exactly the eight architecture-approved prefixes: `loomcode/developer-approval/v1`, `loomcode/developer-acceptance/v1`, `loomcode/plugin-review/v1`, `loomcode/plugin-verification/v1`, `loomcode/plugin-tdd-red/v1`, `loomcode/plugin-tdd-gate/v1`, `loomcode/plugin-version-validation/v1`, `loomcode/plugin-tag/v1`. No new domains are introduced: TDD green evidence and merged-tree verification evidence use `loomcode/plugin-verification/v1`; developer authorization proof signatures use the decision-purpose domain (`loomcode/developer-approval/v1` or `loomcode/developer-acceptance/v1`) with the plugin signer kind, and verification checks the signer kind/key and purpose.
 
 ### Trust config and key lifecycle
 
@@ -213,12 +213,17 @@ Provisioning/lifecycle:
 ### KeyProvider and developer authorization
 
 ```ts
+type DecisionTarget =
+  | { kind: "approval"; artifact: string; documentId: string; revision: number; contentSha256: string }
+  | { kind: "acceptance"; version: string; candidateTreeSha: string; releaseBranchHead: string };
+
 interface DeveloperAuthorizationProof {
   proofId: string;
   purpose: "approval" | "acceptance";
-  nonce: string;                 // single-use, >= 128-bit random
+  nonce: string;                 // single-use, >= 128-bit random; referenced as payload.nonce
   issuedAt: string;              // ISO timestamp
   expiresAt: string;             // issuedAt + <= 5 minutes
+  target: DecisionTarget;        // must equal the decision input target
   session: {
     sessionID: string;
     agent: string;               // must be in local trust interactiveDeveloperAgents allowlist and match session metadata
@@ -230,11 +235,12 @@ interface DeveloperAuthorizationProof {
   confirmation: {
     method: "permission-assert" | "form";
     confirmed: true;
-    confirmedAt: string;
+    confirmedAt: string;         // must satisfy issuedAt <= confirmedAt <= expiresAt
     nonce: string;               // must match proof.nonce
+    targetDigest: string;        // SHA-256 hex of canonicalJson(proof.target)
   };
   developerIdentity: { id: string; keyFingerprint: string }; // must equal trust config authoritative identity
-  proofSignature: string;        // plugin-key signature, domain = purpose approval ? loomcode/developer-approval/v1 : loomcode/developer-acceptance/v1, over `${domain}\n${canonicalJson({ signer: { kind: "plugin", fingerprint }, proof: proofWithoutSignature })}`
+  proofSignature: string;        // standard envelope preimage via KeyProvider.signPlugin/verifyPlugin: domain = purpose approval ? loomcode/developer-approval/v1 : loomcode/developer-acceptance/v1, signer = { kind: "plugin", fingerprint }, payload = proofWithoutSignature (all fields above except proofSignature); proofDigest = SHA-256 hex of canonicalJson(proofWithoutSignature)
 }
 
 interface KeyProvider {
@@ -249,16 +255,16 @@ interface KeyProvider {
 
 Proof validation rules (in `DeveloperDecisionService` and re-checked by `KeyProvider.signDeveloper` before signing):
 
-1. `proofSignature` verifies with the active plugin key using the decision-purpose domain (`loomcode/developer-approval/v1` for `purpose: "approval"`, `loomcode/developer-acceptance/v1` for `purpose: "acceptance"`) and the proof preimage excluding `proofSignature`; `purpose` must match the called decision method; `origin === "interactive-command"`; `toolCallId` absent.
+1. `proofSignature` verifies with the active plugin key using the standard envelope preimage via `KeyProvider.verifyPlugin(domain, proofWithoutSignature, proofSignature, pluginFingerprint)` where `domain` is `loomcode/developer-approval/v1` for `purpose: "approval"` or `loomcode/developer-acceptance/v1` for `purpose: "acceptance"` and `signer = { kind: "plugin", fingerprint: pluginFingerprint }`; `purpose` must match the called decision method; `origin === "interactive-command"`; `toolCallId` absent.
 2. `session.sessionID` is not in the durable orchestration-session registry (`.loom/evidence/sessions/registry.json` plus cache), and `session.agent` must be in the explicit local trust allowlist `interactiveDeveloperAgents` with `session.origin` and `session.metadataInteractive === true` matching adapter-verified interactive session metadata; any agent not on the allowlist (including all `loom-*` roles and unknown agents) is rejected. Only the OpenCode adapter's verified interactive command handler creates proofs after `ctx.permission.assert` or form confirmation.
-3. `nonce` is fresh, unexpired, and unused; used nonces are recorded atomically under guard in durable local file `~/.local/share/opencode/loomcode/nonces/<project-id>.json`; `proofId`, `nonce`, and `proofDigest` (SHA-256 of canonical proof fields) are bound into the signed approval/acceptance payload, and replay fails.
+3. `nonce` is fresh, unexpired, and unused; `issuedAt <= confirmation.confirmedAt <= expiresAt`; `confirmation.nonce === proof.nonce`; `confirmation.targetDigest === SHA-256(canonicalJson(proof.target))`; `proof.target` equals the decision input target (prevents target substitution). Used nonces are recorded atomically under guard in durable local file `~/.local/share/opencode/loomcode/nonces/<project-id>.json`; `proofId`, `nonce`, and `proofDigest = SHA-256(canonicalJson(proofWithoutSignature))` are bound into the signed approval/acceptance payload, and replay fails.
 4. `developerIdentity` equals `KeyProvider.authoritativeDeveloperIdentity()` from local trust config, and approval/acceptance payloads bind `approver: { id, keyFingerprint }` equal to that authoritative identity; repository label is ignored.
 5. Only `DeveloperDecisionService` calls `signDeveloper`; signing is unreachable from tools/agents/unverified callers. Self-approval (agent/orchestrated/tool session) fails before signing.
 
 ### Evidence payload shapes
 
-- Approval: `{ artifact, documentId, revision, contentSha256, commitSha, baseCommitSha, prNumber, approver: { id, keyFingerprint }, proofId, proofNonce, proofDigest, approvedAt }`; currency uses artifact/document/revision/contentSha256 only; commit/base/pr/proof fields are context.
-- Acceptance: `{ version, candidateTreeSha, releaseBranchHead, baseCommitSha, approver: { id, keyFingerprint }, proofId, proofNonce, proofDigest, acceptedAt, scenarios: [{ id, result }], prNumber }`.
+- Approval: `{ artifact, documentId, revision, contentSha256, commitSha, baseCommitSha, prNumber, approver: { id, keyFingerprint }, proofId, nonce, proofDigest, approvedAt }`; currency uses artifact/document/revision/contentSha256 only; commit/base/pr/proof fields are context.
+- Acceptance: `{ version, candidateTreeSha, releaseBranchHead, baseCommitSha, approver: { id, keyFingerprint }, proofId, nonce, proofDigest, acceptedAt, scenarios: [{ id, result }], prNumber }`.
 - Review:
   ```ts
   interface ReviewFinding {
@@ -281,16 +287,17 @@ Proof validation rules (in `DeveloperDecisionService` and re-checked by `KeyProv
     githubCommentId: string;
     githubMarker: string;
     bodyDigest: string;
+    reviewedAt: string;
   }
   ```
   GitHub gateway returns review/comment IDs; currency reconciliation requires marker + `githubReviewId`/`githubCommentId` + commit SHA + body digest matching authoritative GitHub records. Missing/mismatched IDs are rejected.
 - Verification: `{ checkName, command, exitCode, passed, startedAt, finishedAt, commitSha, baseCommitSha, treeKind: "subject" | "candidate", boundTreeSha, subjectTreeSha, candidateTreeSha?, outputSummary, runId }`.
-- TDD red: `{ taskId, kind: "e2e" | "unit", testCommitSha, preImplementationSubjectTreeSha, subjectTreeSha, testPaths, command, exitCode, failureParser, failingTestCount, outputSummary, sessionId, runId }` under `loomcode/plugin-tdd-red/v1`.
-- TDD green: `{ taskId, kind: "e2e" | "unit", commitSha, subjectTreeSha, command, exitCode, passed, outputSummary, sessionId, runId }` stored at `.loom/evidence/tdd/<task>-green-<kind>.json` under `loomcode/plugin-verification/v1` (signed by plugin key).
-- TDD gate: `{ taskId, finalSubjectTreeSha, redAttestations: [{ id, domain, signerFingerprint, signature, payloadSha256 }], greenEvidence: [{ id, domain, signerFingerprint, signature, payloadSha256 }], docsOnlyRationale? }` under `loomcode/plugin-tdd-gate/v1`.
-- Merged-tree verification: `{ prNumber, reviewedHeadCommit, reviewedSubjectTreeSha, mergeMethod, mergeCommitSha, mergedTreeSha, verified: boolean, checkedAt, runId }` stored at `.loom/evidence/verification/<subject>-merged-<run>.json` under `loomcode/plugin-verification/v1` (signed by plugin key).
-- Version validation: `{ version, releaseType, planRevision, planContentSha256, previousTag, rule, valid }` under `loomcode/plugin-version-validation/v1`.
-- Tag: annotation payload `{ version, candidateTreeSha, releasePr, mergeCommit, verifiedAt, signerFingerprint, signature }` under `loomcode/plugin-tag/v1`, where `signature` is the plugin-key Ed25519 signature over `${domain}\n${canonicalJson({ version, candidateTreeSha, releasePr, mergeCommit, verifiedAt, signerFingerprint })}` (the signature field is excluded from the preimage, avoiding circularity). The annotated tag annotation is authoritative at release time; a local durable tag record is kept outside `ctx.storage`, and `.loom/evidence/tags/<version>.json` is written only through a follow-up PR (not required to complete tagging).
+- TDD red: `{ taskId, kind: "e2e" | "unit", testCommitSha, preImplementationSubjectTreeSha, subjectTreeSha, baseCommitSha, testPaths, command, exitCode, failureParser, failingTestCount, outputSummary, sessionId, runId, recordedAt }` under `loomcode/plugin-tdd-red/v1` (baseCommitSha is the release base branch head at test commit).
+- TDD green: `{ taskId, kind: "e2e" | "unit", commitSha, subjectTreeSha, baseCommitSha, command, exitCode, passed, outputSummary, sessionId, runId, recordedAt }` stored at `.loom/evidence/tdd/<task>-green-<kind>.json` under `loomcode/plugin-verification/v1` (signed by plugin key).
+- TDD gate: `{ taskId, finalSubjectTreeSha, baseCommitSha, redAttestations: [{ id, domain, signerFingerprint, signature, payloadSha256 }], greenEvidence: [{ id, domain, signerFingerprint, signature, payloadSha256 }], docsOnlyRationale?, recordedAt }` under `loomcode/plugin-tdd-gate/v1`.
+- Merged-tree verification: `{ prNumber, baseCommitSha, reviewedHeadCommit, reviewedSubjectTreeSha, mergeMethod, mergeCommitSha, mergedTreeSha, verified: boolean, checkedAt, runId }` stored at `.loom/evidence/verification/<reviewedSubjectTreeSha>-merged-<run>.json` under `loomcode/plugin-verification/v1` (signed by plugin key), where `<subject>` is the full `reviewedSubjectTreeSha`; `baseCommitSha` must equal the base commit recorded for the reviewed PR/merge, and mismatch rejects the evidence.
+- Version validation: `{ version, releaseType, planRevision, planContentSha256, previousTag, rule, valid, commitSha, baseCommitSha, recordedAt }` under `loomcode/plugin-version-validation/v1`.
+- Tag: annotation payload `{ version, candidateTreeSha, releasePr, mergeCommit, verifiedAt, signerFingerprint, signature }` under `loomcode/plugin-tag/v1`. `signature` is the plugin-key Ed25519 signature using the standard envelope preimage via `KeyProvider.signPlugin("loomcode/plugin-tag/v1", tagPayloadWithoutSignature)`/`verifyPlugin(...)`, where `tagPayloadWithoutSignature = { version, candidateTreeSha, releasePr, mergeCommit, verifiedAt, signerFingerprint }` and `signer = { kind: "plugin", fingerprint: signerFingerprint }` (the signature field is excluded from payload, avoiding circularity). Local durable tag record lives outside `ctx.storage` at `~/.local/share/opencode/loomcode/tags/<project-id>/<version>.json` with `{ version, candidateTreeSha, releasePr, mergeCommit, verifiedAt, signerFingerprint, signature, recordedAt }`; the follow-up PR `.loom/evidence/tags/<version>.json` is a `SignedEnvelope` with domain `loomcode/plugin-tag/v1`, plugin signer, and payload `tagPayloadWithoutSignature` (plus envelope signature). The annotated tag annotation is authoritative at release time; `.loom/evidence/tags/<version>.json` is written only through a follow-up PR and is not required to complete tagging.
 
 ## 5. Binding and Gate Rules
 
@@ -348,7 +355,7 @@ States: `tests_required -> red_recorded -> implementation -> green_recorded -> v
 
 Auth resolver precedence: valid `GITHUB_TOKEN` -> active OpenCode GitHub integration credential (non-external; `Credential.External` routes to CLI or fails closed) -> authenticated `gh` CLI. Invalid configured credential fails closed; identity/permissions validated before use. `FakeGitHubGateway` in tests implements full contract including IDs, markers, failures/races.
 
-Merged-tree verification algorithm: after GitHub confirms merge, sign and persist merged-tree verification evidence at `.loom/evidence/verification/<subject>-merged-<run>.json` under domain `loomcode/plugin-verification/v1` with payload `{ prNumber, reviewedHeadCommit, reviewedSubjectTreeSha, mergeMethod, mergeCommitSha, mergedTreeSha, verified: boolean, checkedAt, runId }`. For merge commits, verify `isAncestor(reviewedHeadCommit, mergeCommitSha)` and subject tree equality; for squash/rebase, compute subject tree of merge commit and require equality with reviewed subject tree (and record equivalence). Evidence signature validation follows the standard plugin envelope rules. If unverifiable, `verified: false` blocks release readiness/tagging with blocker.
+Merged-tree verification algorithm: after GitHub confirms merge, sign and persist merged-tree verification evidence at `.loom/evidence/verification/<reviewedSubjectTreeSha>-merged-<run>.json` (where `<subject>` is the full `reviewedSubjectTreeSha`) under domain `loomcode/plugin-verification/v1` with payload `{ prNumber, baseCommitSha, reviewedHeadCommit, reviewedSubjectTreeSha, mergeMethod, mergeCommitSha, mergedTreeSha, verified: boolean, checkedAt, runId }`; `baseCommitSha` must equal the base commit recorded for the reviewed PR/merge, otherwise the evidence is rejected. For merge commits, verify `isAncestor(reviewedHeadCommit, mergeCommitSha)` and subject tree equality; for squash/rebase, compute subject tree of merge commit and require equality with reviewed subject tree (and record equivalence). Evidence signature validation follows the standard plugin envelope rules. If unverifiable, `verified: false` blocks release readiness/tagging with blocker.
 
 ## 9. Sandboxed Process Runner
 
@@ -367,9 +374,9 @@ Fixed environment allowlist (no config-defined env extension): `PATH`, `HOME` (s
 - `RoleOrchestrator`: `AgentRuntime.runRole({ role, directory, prompt, permissions, title })` creates session with `agent`, `model`, `location: { directory }`, permissions; records session ID in `.loom/evidence/sessions/registry.json`; waits with timeout, interrupts on cleanup; reviewer permissions deny shell/edit and only allow `loom_submit_review`.
 - `WorkflowToolService`: `status`, `readArtifact`, `writeArtifact`, `advance`, `tddPhase`, `verify`, `submitReview`; validates caller session/role against active runs and role-to-path policy.
 - `ReviewSubmissionService`: resolves reviewer session -> ReviewRun (PR, round, base, reviewed subject tree), validates structured findings/verdict, posts/reconciles the deterministic marker and body to GitHub first to obtain `githubReviewId`/`githubCommentId`, then signs and persists review evidence with those IDs, resolves orchestrator, and rejects duplicates. On partial failure, retry reconciles marker/body digest/IDs against authoritative GitHub records without duplicate posts before signing/persisting evidence.
-- `DeveloperDecisionService`: validates `DeveloperAuthorizationProof` (including purpose, proof signature, interactive session allowlist, orchestration registry, nonce), resolves authoritative identity+key fingerprint from trust config, binds proofId/nonce/proofDigest and approver into the signed approval/acceptance payload, calls `DeveloperSigner`/`KeyProvider.signDeveloper`, writes signed evidence; not exposed on tool service.
+- `DeveloperDecisionService`: validates `DeveloperAuthorizationProof` (including purpose, target, confirmation time/targetDigest, proof signature, interactive session allowlist, orchestration registry, nonce), resolves authoritative identity+key fingerprint from trust config, binds proofId/nonce/proofDigest and approver into the signed approval/acceptance payload, calls `DeveloperSigner`/`KeyProvider.signDeveloper`, writes signed evidence; not exposed on tool service.
 - `TaskManager`, `ReleaseManager`, `Verifier`, `Reconciler`, `ChangeRouter` implement flows from architecture. Release order: release-prep PR (release notes + CHANGELOG generated by shared `core/changelog.ts`/`scripts/changelog.mjs`) merged -> fresh full release verification bound to updated candidate tree -> release readiness -> developer acceptance -> release PR review/merge -> tag. `CHANGELOG.md` aggregates all `.loom/releases/*/release-notes.md` present on the release branch in descending semver order (newest first: numeric major/minor/patch descending, tie-break full version string descending; release notes file is created only during release prep, so current release is included before tagging and future releases without notes are excluded). Unit tests cover multiple releases, ordering, inclusion/exclusion, and drift detection.
-- Tag creation: annotated tag `vX.Y.Z` with annotation payload `{ version, candidateTreeSha, releasePr, mergeCommit, verifiedAt, signerFingerprint, signature }`; signature is computed over the payload excluding `signature` under domain `loomcode/plugin-tag/v1`. The annotated tag is authoritative at release time and a local durable record is kept outside `ctx.storage`; `.loom/evidence/tags/<version>.json` is added only via a follow-up PR and is not required to complete tagging. Existing tag on expected merge commit records idempotently; existing tag on different commit blocks.
+- Tag creation: annotated tag `vX.Y.Z` with annotation payload `{ version, candidateTreeSha, releasePr, mergeCommit, verifiedAt, signerFingerprint, signature }`; signature uses the standard envelope preimage via `KeyProvider.signPlugin("loomcode/plugin-tag/v1", tagPayloadWithoutSignature)` where `tagPayloadWithoutSignature = { version, candidateTreeSha, releasePr, mergeCommit, verifiedAt, signerFingerprint }`. The annotated tag is authoritative at release time; local durable record is stored outside `ctx.storage` at `~/.local/share/opencode/loomcode/tags/<project-id>/<version>.json` with `{ version, candidateTreeSha, releasePr, mergeCommit, verifiedAt, signerFingerprint, signature, recordedAt }`; `.loom/evidence/tags/<version>.json` is a follow-up-PR `SignedEnvelope` with domain `loomcode/plugin-tag/v1`, plugin signer, and payload `tagPayloadWithoutSignature`, and is not required to complete tagging. Existing tag on expected merge commit records idempotently; existing tag on different commit blocks.
 
 ## 11. OpenCode Adapter
 
@@ -398,4 +405,12 @@ Fixed environment allowlist (no config-defined env extension): `PATH`, `HOME` (s
 
 ## 13. Task Mapping
 
-Backlog `.loom/releases/v0.1.0/backlog.md` maps vertical, end-to-end testable user stories US-01..US-09 one-to-one to tasks `task-001`..`task-009`; each behavioral task requires e2e + unit red/green TDD evidence, full verification, PR, and independent review. Docs-only tasks use a `docsOnly: true` rationale only when non-behavioral. Task ownership boundaries: task-002 owns evidence schemas/signing/key provider/credential store/proof validation primitives; task-007 owns `DeveloperDecisionService` and `ReviewSubmissionService` that consume them; task-001 owns the shared changelog renderer; task-004 owns process runner/sandbox with subprocess isolation tests; task-005 owns GitHub gateway/auth; task-008 owns task/release workflow services; task-009 owns the OpenCode adapter, agent/shell/symlink-tool isolation tests, and activation of the full `opencode --standalone` smoke check.
+Backlog `.loom/releases/v0.1.0/backlog.md` maps vertical, end-to-end testable user stories US-01..US-09 one-to-one to tasks `task-001`..`task-009`; each behavioral task requires e2e + unit TDD red/green evidence, full verification, PR, and independent review. Docs-only tasks use a `docsOnly: true` rationale only when non-behavioral. Task ownership boundaries: task-002 owns all evidence schemas (including verification evidence schema), envelope/signing/key provider/credential store/proof validation primitives; task-004 owns process runner/sandbox with subprocess isolation tests and production of bound verification evidence (no currency/required-check ownership); task-007 owns PR type sets/`requiredFor` matrix/binding/gates including `isVerificationCurrent`/required-check selection/currency tests, plus `DeveloperDecisionService` and `ReviewSubmissionService` consuming task-002 primitives; task-001 owns the shared changelog renderer; task-005 owns GitHub gateway/auth; task-006 owns lock/fencing/resume and Verifier orchestration using task-002 schemas/task-004 runner; task-008 owns task/release workflow services; task-009 owns the OpenCode adapter, agent/shell/symlink-tool isolation tests, and activation of the full `opencode --standalone` smoke check.
+
+## 14. Bootstrap and Adoption Policy
+
+LoomCode builds itself using the same substantive workflow while automation is being constructed (`docs/idea.md`: carry out steps manually and record evidence until automated; adopt each automated step as soon as ready):
+
+- **Bootstrap mode for tasks 001-009**: because the plugin adapter/commands/tools do not exist until task-009 and signing/verification primitives arrive progressively in tasks 002/004, tasks 001-009 do not require plugin-signed TDD gates. Instead each behavioral task must carry out and record: (a) e2e and unit tests written first on a test-only commit, with genuine red failures captured, then implementation and green results; (b) full local verification (format/lint/typecheck/unit/e2e/coverage/smoke/changelog as configured at that stage); (c) serial task branch/worktree and PR into `release/v0.1.0`; (d) fresh-context independent review with blocking findings resolved; (e) bootstrap evidence records in Git under `.loom/evidence/tdd/<task>-bootstrap.md` (test commit SHA, failing/passing output summaries, verification results), `.loom/evidence/verification/<task>-bootstrap.md`, and `.loom/evidence/reviews/pr-<n>-r<round>.md`. Bootstrap records are unsigned but must include commit/tree SHAs, commands, exit codes, and reviewer verdict.
+- **Adoption points**: task-002 provides signed evidence primitives, task-004 sandboxed verification, task-007 gates/decision/review services, task-008 task/release managers, and task-009 the OpenCode adapter/commands/tools/standalone smoke. After task-009 merges and the plugin smoke passes, automated plugin gates (signed TDD/verification/review/approval/acceptance evidence) are adopted for the v0.1.0 release preparation/acceptance/release/tag flow and all subsequent changes, tasks, and releases. If a specific plugin capability is not yet usable in the current environment, that step is carried out manually with bootstrap evidence and a recorded justification, and the automated path is adopted as soon as it is usable.
+- Task-001 bootstraps `.loom/config.json` with staged checks (baseline smoke until task-009), shared changelog renderer, test directories, and documentation; its own tests are committed before implementation and verified manually; its PR requires fresh-context independent review.
