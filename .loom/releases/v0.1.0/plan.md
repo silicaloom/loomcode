@@ -1,15 +1,15 @@
 # Release Plan: v0.1.0
 
 - Document ID: `release-plan`
-- Revision: `2`
+- Revision: `3`
 - Status: `draft`
 - Release: `v0.1.0`
 - Release type: `initial` (bootstrap version `v0.1.0`)
 - Release branch: `release/v0.1.0`
 - Requirements: `.loom/requirements/requirements.md` revision 5
 - Architecture: `.loom/architecture/architecture.md` revision 7
-- Detailed design: `.loom/design/design.md` revision 2
-- Backlog: `.loom/releases/v0.1.0/backlog.md` revision 2
+- Detailed design: `.loom/design/design.md` revision 3
+- Backlog: `.loom/releases/v0.1.0/backlog.md` revision 3
 
 ## Goal
 
@@ -27,9 +27,9 @@ Out of scope: team workflows, parallel tasks, Claude Code/Codex adapters, non-Gi
 
 Every behavioral task requires both e2e and unit TDD red/green evidence (tests committed on a clean test commit containing only configured test paths, genuine red failures parsed from configured `redFailure` parsers, implementation, green, full verification, signed TDD gate). Docs-only tasks may use a `docsOnly: true` rationale only when genuinely non-behavioral and validated by the reviewer.
 
-Smoke check is staged: task-001 uses a baseline smoke test; task-009 switches `.loom/config.json` to the full `opencode --standalone` plugin smoke with isolated temporary `HOME`/XDG directories, `OPENCODE_DB`, and project-local config, verifying command/tool/agent/skill registration and cleanup without touching the developer's shared service state.
+Smoke check is staged: task-001 uses a baseline smoke test; task-009 switches `.loom/config.json` to the full `opencode --standalone` plugin smoke with isolated temporary `HOME`/XDG directories, `OPENCODE_DB`, and project-local config, verifying command/tool/agent/skill registration and cleanup without touching the developer's shared service state, plus GitHub/Git adapter contract tests.
 
-The deterministic changelog renderer is owned by task-001 (`src/core/changelog.ts` plus thin `scripts/changelog.mjs --write|--check`); task-008 reuses it for release-prep generation and tests rather than reimplementing it.
+The deterministic changelog renderer is owned by task-001 (`src/core/changelog.ts` plus thin `scripts/changelog.mjs --write|--check`); task-008 reuses it for release-prep generation and tests rather than reimplementing it. `CHANGELOG.md` includes all `.loom/releases/*/release-notes.md` present on the release branch, sorted in descending semver order (newest first; numeric major/minor/patch descending, tie-break full version string descending); unit/e2e tests cover multiple releases, ordering, inclusion/exclusion, and drift detection.
 
 ## Task Sequence
 
@@ -49,12 +49,12 @@ Tasks run serially; the next task starts only after the previous task PR merges 
 
 After all task PRs merge into `release/v0.1.0`, the release gate sequence is fixed and tested:
 
-1. Release-prep PR (`task/<id>-release-prep` -> `release/v0.1.0`) adds `.loom/releases/<version>/release-notes.md` and generates `CHANGELOG.md` deterministically from all `.loom/releases/*/release-notes.md` entries present on the release branch (release notes exist only once release prep creates them, so the current release is included before tagging and future drafts without notes are excluded). The release-prep PR requires independent review and `format`/`lint`/`changelog` checks (no TDD, no developer approval).
+1. Release-prep PR (`task/<id>-release-prep` -> `release/v0.1.0`) adds `.loom/releases/<version>/release-notes.md` and generates `CHANGELOG.md` deterministically from all `.loom/releases/*/release-notes.md` entries present on the release branch, ordered newest-first by descending semver (numeric major/minor/patch, tie-break full version string descending; release notes exist only once release prep creates them, so the current release is included before tagging and future drafts without notes are excluded). The release-prep PR requires independent review and `format`/`lint`/`changelog` checks (no TDD, no developer approval).
 2. Release-prep PR merges; `CHANGELOG.md` is now part of the release candidate tree.
 3. Fresh full release verification runs bound to the updated release candidate tree (`treeKind: "candidate"`, `candidateTreeSha`, current `baseCommitSha`) and must pass before the release is reported ready for acceptance.
 4. Release readiness is reported only after step 3 passes; developer runs `/loom-accept` (interactive signed acceptance bound to candidate tree/version/base).
 5. Release PR `release/vX.Y.Z` -> `main` opens; independent review runs; plugin merges when acceptance + review + verification + GitHub rules permit. Release-notes-only updates after acceptance remain excluded from the candidate tree; any other change (including `CHANGELOG.md`) invalidates acceptance and requires new verification/acceptance.
-6. After GitHub confirms merge, plugin verifies merged state/tree, creates annotated tag `vX.Y.Z` with signed payload including `signerFingerprint` and `signature`, and records tag evidence. An existing tag on the expected merge commit is recorded idempotently; an existing tag on a different commit blocks.
+6. After GitHub confirms merge, plugin verifies merged state/tree (signed merged-tree verification evidence at `.loom/evidence/verification/<subject>-merged-<run>.json` under `loomcode/plugin-verification/v1`), creates annotated tag `vX.Y.Z` with payload `{ version, candidateTreeSha, releasePr, mergeCommit, verifiedAt, signerFingerprint, signature }` where `signature` is over the payload excluding `signature` under `loomcode/plugin-tag/v1` (non-circular), and records the tag locally. The annotated tag is authoritative at release time; `.loom/evidence/tags/<version>.json` is added only via a follow-up PR and is not required to complete tagging. An existing tag on the expected merge commit is recorded idempotently; an existing tag on a different commit blocks.
 
 ## Risks and Mitigations
 

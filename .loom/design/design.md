@@ -1,7 +1,7 @@
 # LoomCode Detailed Design
 
 - Document ID: `design`
-- Revision: `2`
+- Revision: `3`
 - Status: `draft`
 - Target release: `v0.1.0`
 - Requirements: `.loom/requirements/requirements.md` revision 5
@@ -126,6 +126,7 @@ interface ProjectConfig {
   testPaths: {
     unit: string[];       // glob-like prefixes, e.g. ["test/unit/"]
     e2e: string[];        // e.g. ["test/e2e/"]
+    shared: string[];     // shared test helpers allowed in test commits, e.g. ["test/helpers/"]
   };
   checks: CheckConfig[];
 }
@@ -167,11 +168,11 @@ interface SignedEnvelope<T> {
   domain: string;
   signer: { kind: "developer" | "plugin"; fingerprint: string };
   payload: T;
-  signature: string;      // base64 Ed25519 over `${domain}\n${canonicalJson(payload)}`
+  signature: string;      // base64 Ed25519 over `${domain}\n${canonicalJson({ signer: envelope.signer, payload: envelope.payload })}`
 }
 ```
 
-Domains: `loomcode/developer-approval/v1`, `loomcode/developer-acceptance/v1`, `loomcode/plugin-review/v1`, `loomcode/plugin-verification/v1`, `loomcode/plugin-tdd-red/v1`, `loomcode/plugin-tdd-green/v1`, `loomcode/plugin-tdd-gate/v1`, `loomcode/plugin-version-validation/v1`, `loomcode/plugin-tag/v1`.
+Signer fingerprint/kind are included in the signed preimage so `signer` metadata cannot be swapped. Domains are exactly the eight architecture-approved prefixes: `loomcode/developer-approval/v1`, `loomcode/developer-acceptance/v1`, `loomcode/plugin-review/v1`, `loomcode/plugin-verification/v1`, `loomcode/plugin-tdd-red/v1`, `loomcode/plugin-tdd-gate/v1`, `loomcode/plugin-version-validation/v1`, `loomcode/plugin-tag/v1`. No new domains are introduced: TDD green evidence and merged-tree verification evidence use `loomcode/plugin-verification/v1`; developer authorization proof signatures use the decision-purpose domain (`loomcode/developer-approval/v1` or `loomcode/developer-acceptance/v1`) with the plugin signer kind, and verification checks the signer kind/key and purpose.
 
 ### Trust config and key lifecycle
 
@@ -191,6 +192,7 @@ interface TrustConfig {
     revokedAt?: string;
   }>; // keyed by fingerprint
   activeKeys: { developer: string; plugin: string };
+  interactiveDeveloperAgents: string[]; // explicit allowlist of trusted interactive OpenCode agents (e.g. ["build","plan"]); loom-* roles never included
   keyStorage: {
     developer: { provider: "keychain" | "credential-store" | "in-process-broker"; reference: string };
     plugin: { provider: "keychain" | "credential-store" | "in-process-broker"; reference: string };
@@ -213,11 +215,16 @@ Provisioning/lifecycle:
 ```ts
 interface DeveloperAuthorizationProof {
   proofId: string;
+  purpose: "approval" | "acceptance";
   nonce: string;                 // single-use, >= 128-bit random
   issuedAt: string;              // ISO timestamp
   expiresAt: string;             // issuedAt + <= 5 minutes
-  sessionID: string;
-  agent: string;                 // interactive developer session agent, never a loom-* role
+  session: {
+    sessionID: string;
+    agent: string;               // must be in local trust interactiveDeveloperAgents allowlist and match session metadata
+    origin: "interactive-tui" | "interactive-cli";
+    metadataInteractive: true;   // adapter-verified OpenCode session metadata marking an interactive developer session
+  };
   origin: "interactive-command";
   toolCallId?: never;            // must be absent (not a tool call)
   confirmation: {
@@ -226,8 +233,8 @@ interface DeveloperAuthorizationProof {
     confirmedAt: string;
     nonce: string;               // must match proof.nonce
   };
-  developerIdentity: { id: string; keyFingerprint: string }; // must equal trust config
-  proofSignature: string;        // plugin-key signature over proof payload
+  developerIdentity: { id: string; keyFingerprint: string }; // must equal trust config authoritative identity
+  proofSignature: string;        // plugin-key signature, domain = purpose approval ? loomcode/developer-approval/v1 : loomcode/developer-acceptance/v1, over `${domain}\n${canonicalJson({ signer: { kind: "plugin", fingerprint }, proof: proofWithoutSignature })}`
 }
 
 interface KeyProvider {
@@ -242,23 +249,48 @@ interface KeyProvider {
 
 Proof validation rules (in `DeveloperDecisionService` and re-checked by `KeyProvider.signDeveloper` before signing):
 
-1. `proofSignature` verifies with active plugin key; `origin === "interactive-command"`; `toolCallId` absent.
-2. `sessionID` is not in the durable orchestration-session registry (`.loom/evidence/sessions/registry.json` plus cache) and `agent` is not any `loom-*` role; only the OpenCode adapter's verified interactive command handler creates proofs after `ctx.permission.assert` or form confirmation.
-3. `nonce` is fresh, unexpired, and unused; used nonces are recorded atomically under guard in durable local file `~/.local/share/opencode/loomcode/nonces/<project-id>.json` and referenced in evidence; replay fails.
-4. `developerIdentity` equals `KeyProvider.authoritativeDeveloperIdentity()` from local trust config; repo label is ignored.
+1. `proofSignature` verifies with the active plugin key using the decision-purpose domain (`loomcode/developer-approval/v1` for `purpose: "approval"`, `loomcode/developer-acceptance/v1` for `purpose: "acceptance"`) and the proof preimage excluding `proofSignature`; `purpose` must match the called decision method; `origin === "interactive-command"`; `toolCallId` absent.
+2. `session.sessionID` is not in the durable orchestration-session registry (`.loom/evidence/sessions/registry.json` plus cache), and `session.agent` must be in the explicit local trust allowlist `interactiveDeveloperAgents` with `session.origin` and `session.metadataInteractive === true` matching adapter-verified interactive session metadata; any agent not on the allowlist (including all `loom-*` roles and unknown agents) is rejected. Only the OpenCode adapter's verified interactive command handler creates proofs after `ctx.permission.assert` or form confirmation.
+3. `nonce` is fresh, unexpired, and unused; used nonces are recorded atomically under guard in durable local file `~/.local/share/opencode/loomcode/nonces/<project-id>.json`; `proofId`, `nonce`, and `proofDigest` (SHA-256 of canonical proof fields) are bound into the signed approval/acceptance payload, and replay fails.
+4. `developerIdentity` equals `KeyProvider.authoritativeDeveloperIdentity()` from local trust config, and approval/acceptance payloads bind `approver: { id, keyFingerprint }` equal to that authoritative identity; repository label is ignored.
 5. Only `DeveloperDecisionService` calls `signDeveloper`; signing is unreachable from tools/agents/unverified callers. Self-approval (agent/orchestrated/tool session) fails before signing.
 
 ### Evidence payload shapes
 
-- Approval: `{ artifact, documentId, revision, contentSha256, commitSha, baseCommitSha, prNumber, approver, approvedAt }`; currency uses artifact/document/revision/contentSha256 only; commit/base/pr are context.
-- Acceptance: `{ version, candidateTreeSha, releaseBranchHead, baseCommitSha, approver, acceptedAt, scenarios: [{ id, result }], prNumber }`.
-- Review: `{ prNumber, round, baseCommitSha, headCommitSha, subjectTreeSha, verdict, findings, reviewerSessionId, githubReviewId, githubCommentId, githubMarker, bodyDigest }`. GitHub gateway returns review/comment IDs; currency reconciliation requires marker + `githubReviewId`/`githubCommentId` + commit SHA + body digest matching authoritative GitHub records. Missing/mismatched IDs are rejected.
+- Approval: `{ artifact, documentId, revision, contentSha256, commitSha, baseCommitSha, prNumber, approver: { id, keyFingerprint }, proofId, proofNonce, proofDigest, approvedAt }`; currency uses artifact/document/revision/contentSha256 only; commit/base/pr/proof fields are context.
+- Acceptance: `{ version, candidateTreeSha, releaseBranchHead, baseCommitSha, approver: { id, keyFingerprint }, proofId, proofNonce, proofDigest, acceptedAt, scenarios: [{ id, result }], prNumber }`.
+- Review:
+  ```ts
+  interface ReviewFinding {
+    severity: "blocking" | "non-blocking";
+    file?: string;
+    line?: number;
+    issue: string;
+    requiredFix?: string;
+  }
+  interface ReviewPayload {
+    prNumber: number;
+    round: number;
+    baseCommitSha: string;
+    headCommitSha: string;
+    subjectTreeSha: string;
+    verdict: "approved" | "changes_requested";
+    findings: ReviewFinding[];
+    reviewerSessionId: string;
+    githubReviewId: string;
+    githubCommentId: string;
+    githubMarker: string;
+    bodyDigest: string;
+  }
+  ```
+  GitHub gateway returns review/comment IDs; currency reconciliation requires marker + `githubReviewId`/`githubCommentId` + commit SHA + body digest matching authoritative GitHub records. Missing/mismatched IDs are rejected.
 - Verification: `{ checkName, command, exitCode, passed, startedAt, finishedAt, commitSha, baseCommitSha, treeKind: "subject" | "candidate", boundTreeSha, subjectTreeSha, candidateTreeSha?, outputSummary, runId }`.
-- TDD red: `{ taskId, kind: "e2e" | "unit", testCommitSha, preImplementationSubjectTreeSha, subjectTreeSha, testPaths, command, exitCode, failureParser, failingTestCount, outputSummary, sessionId, runId }`.
-- TDD green: `{ taskId, kind: "e2e" | "unit", commitSha, subjectTreeSha, command, exitCode, passed, outputSummary, sessionId, runId }` stored at `.loom/evidence/tdd/<task>-green-<kind>.json` under domain `loomcode/plugin-tdd-green/v1`.
-- TDD gate: `{ taskId, finalSubjectTreeSha, redAttestations: [{ id, domain, signerFingerprint, signature, payloadSha256 }], greenEvidence: [{ id, domain, signerFingerprint, signature, payloadSha256 }], docsOnlyRationale? }`.
-- Version validation: `{ version, releaseType, planRevision, planContentSha256, previousTag, rule, valid }`.
-- Tag: `{ version, candidateTreeSha, releasePr, mergeCommit, verifiedAt, signerFingerprint, signature }` (payload includes signer fingerprint/signature; annotation also carries signed envelope).
+- TDD red: `{ taskId, kind: "e2e" | "unit", testCommitSha, preImplementationSubjectTreeSha, subjectTreeSha, testPaths, command, exitCode, failureParser, failingTestCount, outputSummary, sessionId, runId }` under `loomcode/plugin-tdd-red/v1`.
+- TDD green: `{ taskId, kind: "e2e" | "unit", commitSha, subjectTreeSha, command, exitCode, passed, outputSummary, sessionId, runId }` stored at `.loom/evidence/tdd/<task>-green-<kind>.json` under `loomcode/plugin-verification/v1` (signed by plugin key).
+- TDD gate: `{ taskId, finalSubjectTreeSha, redAttestations: [{ id, domain, signerFingerprint, signature, payloadSha256 }], greenEvidence: [{ id, domain, signerFingerprint, signature, payloadSha256 }], docsOnlyRationale? }` under `loomcode/plugin-tdd-gate/v1`.
+- Merged-tree verification: `{ prNumber, reviewedHeadCommit, reviewedSubjectTreeSha, mergeMethod, mergeCommitSha, mergedTreeSha, verified: boolean, checkedAt, runId }` stored at `.loom/evidence/verification/<subject>-merged-<run>.json` under `loomcode/plugin-verification/v1` (signed by plugin key).
+- Version validation: `{ version, releaseType, planRevision, planContentSha256, previousTag, rule, valid }` under `loomcode/plugin-version-validation/v1`.
+- Tag: annotation payload `{ version, candidateTreeSha, releasePr, mergeCommit, verifiedAt, signerFingerprint, signature }` under `loomcode/plugin-tag/v1`, where `signature` is the plugin-key Ed25519 signature over `${domain}\n${canonicalJson({ version, candidateTreeSha, releasePr, mergeCommit, verifiedAt, signerFingerprint })}` (the signature field is excluded from the preimage, avoiding circularity). The annotated tag annotation is authoritative at release time; a local durable tag record is kept outside `ctx.storage`, and `.loom/evidence/tags/<version>.json` is written only through a follow-up PR (not required to complete tagging).
 
 ## 5. Binding and Gate Rules
 
@@ -268,8 +300,8 @@ Core functions:
 - `computeCandidateTreeSha(git, commit, version)` excludes evidence and `.loom/releases/<version>/release-notes.md`.
 - `isReviewCurrent(review, prState)`: approved verdict, subject tree/base head match, GitHub authoritative record matches marker + review/comment ID + commit SHA + body digest.
 - `isVerificationCurrent(evidence, { treeKind, boundTreeSha, baseHeadSha, prTypes })`: all required checks for PR types passed, evidence `treeKind`/`boundTreeSha` match the subject tree (for subject gates) or candidate tree (for release gates), and evidence `baseCommitSha` equals current base branch head (a base advance invalidates verification even if the tree hash is unchanged, e.g., evidence-only base commits). Evidence-only PR commits do not change the bound tree and keep verification current. Release-notes-only commits keep candidate-tree verification current.
-- `isApprovalCurrent(approval, artifactContent)`: signature valid, artifact/document/revision/contentSha256 match, key not revoked, approver equals authoritative identity. Base rebase/non-artifact changes do not invalidate; artifact content change does.
-- `isAcceptanceCurrent(acceptance, candidateTreeSha, version)`: signature valid, version/tree match, approver identity valid; any non-release-notes release branch change invalidates.
+- `isApprovalCurrent(approval, artifactContent)`: developer signature valid over signer+payload, artifact/document/revision/contentSha256 match, key not revoked, `approver` equals authoritative identity and signed signer fingerprint matches, proof fields present/consistent. Base rebase/non-artifact changes do not invalidate; artifact content change does.
+- `isAcceptanceCurrent(acceptance, candidateTreeSha, version)`: developer signature valid over signer+payload, version/tree match, `approver`/signer fingerprint equals authoritative identity, proof fields present/consistent; any non-release-notes release branch change invalidates.
 - Historical merged-task evidence remains valid for its merged PR; TDD red attestations remain valid via ancestry.
 - `evaluateMergeEligibility(state, prTypes: PrTypeSet)` unions requirements across all types:
   - `approval` only: approval required, no independent review, `format`.
@@ -280,17 +312,17 @@ Core functions:
   - `release`: developer acceptance + independent review + fresh candidate-tree full release verification + merged-task evidence.
   - `sync`: independent review + full task checks (task-like serialization), no TDD unless conflict resolution changes behavior (then TDD rules apply per task row).
   - Combined PRs require union of all applicable gates (e.g., `approval` + `analysis` requires approval AND independent review).
-- Approval/acceptance records include commit/base SHA context; approval currency remains artifact content; verification refresh is required on base advance for approval PRs too.
+- Approval/acceptance records include commit/base SHA context, approver identity/key fingerprint, and proofId/nonce/proofDigest; approval currency remains artifact content; verification refresh is required on base advance for approval PRs too.
 
 ## 6. TDD State Machine
 
 States: `tests_required -> red_recorded -> implementation -> green_recorded -> verified -> pr_open`.
 
-- Author writes e2e and unit tests under configured `testPaths` (`testPaths.unit`, `testPaths.e2e`); plugin commits test files on task branch (`testCommitSha`).
-- **Test commit rule**: diff between pre-test commit and `testCommitSha` must contain at least one path matching each required test path policy (e2e and unit) and must contain ONLY paths under the configured test path policies (plus optional task artifact notes if policy allows); any source/implementation file in the test commit is rejected as implementation-before-red.
+- Author writes e2e and unit tests under configured `testPaths` (`testPaths.unit`, `testPaths.e2e`) and may update shared test helpers under `testPaths.shared`; plugin commits test files on task branch (`testCommitSha`).
+- **Test commit rule**: diff between pre-test commit and `testCommitSha` must contain at least one path matching each required test path policy (e2e and unit) and must contain ONLY paths under the configured test path policies (unit, e2e, or shared helpers; plus optional task artifact notes if policy allows); any source/implementation file in the test commit is rejected as implementation-before-red. Tests verify shared helper paths are allowed while `src/` implementation paths are rejected.
 - `loom_tdd_phase("red")`: active author session/worktree; requires clean tree at `testCommitSha` (no dirty/uncommitted changes); runs configured e2e and unit commands in sandbox; each check's `redFailure` parser must report `failingTestCount > 0` and exit code != 0; rejects infra/config/command-not-found/syntax/compile error patterns; records signed red attestations for both kinds (including `sessionId`/`runId`, test paths, pre-implementation subject tree = subject tree at testCommitSha); state -> `red_recorded`.
 - Author implements; plugin commits implementation changes; commits descend from `testCommitSha`.
-- `loom_tdd_phase("green")`: runs e2e and unit commands; both exit 0; records current green evidence (`plugin-tdd-green/v1`) for both kinds bound to current subject tree/commit; state -> `green_recorded`.
+- `loom_tdd_phase("green")`: runs e2e and unit commands; both exit 0; records current green evidence (`loomcode/plugin-verification/v1`, path `.loom/evidence/tdd/<task>-green-<kind>.json`) for both kinds bound to current subject tree/commit; state -> `green_recorded`.
 - `loom_verify`: runs full required checks for `task` including `coverage`; writes signed final TDD gate record; validation algorithm: verify each red/green signature + active/retired key fingerprint; verify red `testCommitSha` is ancestor of final head and `preImplementationSubjectTreeSha` equals subject tree at `testCommitSha`; verify test paths in test commit; verify green `subjectTreeSha`/`commitSha` match final head and exit 0; both kinds present; docs-only tasks declare `docsOnly: true` + rationale and reviewer validates; state -> `verified`.
 - `openTaskPullRequest`: requires `verified` or docs-only rationale; state -> `pr_open`.
 - Base advance: merge base branch into task branch via GitPort (never rebase), preserving ancestry; subject tree changes, so green evidence, full verification, and review refresh while red attestations stay valid.
@@ -316,7 +348,7 @@ States: `tests_required -> red_recorded -> implementation -> green_recorded -> v
 
 Auth resolver precedence: valid `GITHUB_TOKEN` -> active OpenCode GitHub integration credential (non-external; `Credential.External` routes to CLI or fails closed) -> authenticated `gh` CLI. Invalid configured credential fails closed; identity/permissions validated before use. `FakeGitHubGateway` in tests implements full contract including IDs, markers, failures/races.
 
-Merged-tree verification algorithm: after GitHub confirms merge, record merge evidence `{ prNumber, reviewedHeadCommit, reviewedSubjectTreeSha, mergeMethod, mergeCommitSha, mergedTreeSha, verified: boolean }`. For merge commits, verify `isAncestor(reviewedHeadCommit, mergeCommitSha)` and subject tree equality; for squash/rebase, compute subject tree of merge commit and require equality with reviewed subject tree (and record equivalence). If unverifiable, `verified: false` blocks release readiness/tagging with blocker.
+Merged-tree verification algorithm: after GitHub confirms merge, sign and persist merged-tree verification evidence at `.loom/evidence/verification/<subject>-merged-<run>.json` under domain `loomcode/plugin-verification/v1` with payload `{ prNumber, reviewedHeadCommit, reviewedSubjectTreeSha, mergeMethod, mergeCommitSha, mergedTreeSha, verified: boolean, checkedAt, runId }`. For merge commits, verify `isAncestor(reviewedHeadCommit, mergeCommitSha)` and subject tree equality; for squash/rebase, compute subject tree of merge commit and require equality with reviewed subject tree (and record equivalence). Evidence signature validation follows the standard plugin envelope rules. If unverifiable, `verified: false` blocks release readiness/tagging with blocker.
 
 ## 9. Sandboxed Process Runner
 
@@ -325,7 +357,7 @@ Fixed environment allowlist (no config-defined env extension): `PATH`, `HOME` (s
 - macOS: `sandbox-exec -p <profile>` with `(version 1)`, `(allow default)`, deny `file-read*`/`file-write*` for trust/key/credential/config paths, deny `mach-lookup` credential-store/keychain services (securityd/SecurityServer), deny `process-exec` for `/usr/bin/security` and similar credential CLI tools, deny `network*`. Worktree under `/Users` remains accessible.
 - Linux: `bwrap --die-with-parent --unshare-net --new-session --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --tmpfs /home --tmpfs /run/user/<uid> --tmpfs /run/dbus --dir <parent dirs> --bind <cwd> <cwd> --bind <sandboxHome> <sandboxHome> --ro-bind /dev/null <credential tool paths if present> --tmpfs <trust/key dirs if outside /home>`. Ordered mounts ensure default worktree root under `/home` is re-bound after `/home` tmpfs, trust/key paths and D-Bus sockets are hidden, credential CLI tools are blocked, and network is unshared.
 - If sandbox unavailable/init fails -> `SandboxUnavailableError` fail closed; verification/TDD blocked. Linux integration tests run when `bwrap` exists; unit tests verify fail-closed behavior on missing sandbox and profile content.
-- Redaction: built-in patterns (GitHub tokens `ghp_`/`github_pat_`, `GITHUB_TOKEN`/`ARK_API_KEY`/provider keys, `Bearer ...`, `sk-...`) applied to output/errors/logs; no config-provided secrets/patterns.
+- Redaction: built-in patterns (GitHub tokens `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`, `GITHUB_TOKEN`/`ARK_API_KEY`/provider keys, `Bearer ...`, `sk-...`) applied to output/errors/logs with tests for each GitHub token prefix; no config-provided secrets/patterns.
 - Tests: subprocess attempts direct file reads, keychain IPC/CLI, symlink escapes, network; all fail/denied; default worktree root accessible; logs redacted.
 
 ## 10. Application Services
@@ -334,10 +366,10 @@ Fixed environment allowlist (no config-defined env extension): `PATH`, `HOME` (s
 - `WorkspaceManager`: isolated worktrees under local worktree root; document roles get `task/<id>-<slug>` branch from target release branch; author gets task branch; reviewer gets detached read-only checkout at reviewed head; plugin owns commits/pushes; canonical checkout untouched.
 - `RoleOrchestrator`: `AgentRuntime.runRole({ role, directory, prompt, permissions, title })` creates session with `agent`, `model`, `location: { directory }`, permissions; records session ID in `.loom/evidence/sessions/registry.json`; waits with timeout, interrupts on cleanup; reviewer permissions deny shell/edit and only allow `loom_submit_review`.
 - `WorkflowToolService`: `status`, `readArtifact`, `writeArtifact`, `advance`, `tddPhase`, `verify`, `submitReview`; validates caller session/role against active runs and role-to-path policy.
-- `ReviewSubmissionService`: resolves reviewer session -> ReviewRun (PR, round, base, reviewed subject tree), validates findings/verdict, signs review evidence with GitHub review/comment IDs from gateway, posts deterministic marker, reconciles, resolves orchestrator, rejects duplicates.
-- `DeveloperDecisionService`: validates `DeveloperAuthorizationProof`, resolves authoritative identity from trust config, calls `DeveloperSigner`/`KeyProvider.signDeveloper`, writes signed approval/acceptance; not exposed on tool service.
-- `TaskManager`, `ReleaseManager`, `Verifier`, `Reconciler`, `ChangeRouter` implement flows from architecture. Release order: release-prep PR (release notes + CHANGELOG generated by shared `core/changelog.ts`/`scripts/changelog.mjs`) merged -> fresh full release verification bound to updated candidate tree -> release readiness -> developer acceptance -> release PR review/merge -> tag. `CHANGELOG.md` aggregates all `.loom/releases/*/release-notes.md` present on the release branch (release notes file is created only during release prep, so current release is included before tagging and future releases without notes are excluded).
-- Tag creation: annotated tag `vX.Y.Z` with signed payload including `signerFingerprint` and `signature`; existing tag on expected merge commit records idempotently; existing tag on different commit blocks.
+- `ReviewSubmissionService`: resolves reviewer session -> ReviewRun (PR, round, base, reviewed subject tree), validates structured findings/verdict, posts/reconciles the deterministic marker and body to GitHub first to obtain `githubReviewId`/`githubCommentId`, then signs and persists review evidence with those IDs, resolves orchestrator, and rejects duplicates. On partial failure, retry reconciles marker/body digest/IDs against authoritative GitHub records without duplicate posts before signing/persisting evidence.
+- `DeveloperDecisionService`: validates `DeveloperAuthorizationProof` (including purpose, proof signature, interactive session allowlist, orchestration registry, nonce), resolves authoritative identity+key fingerprint from trust config, binds proofId/nonce/proofDigest and approver into the signed approval/acceptance payload, calls `DeveloperSigner`/`KeyProvider.signDeveloper`, writes signed evidence; not exposed on tool service.
+- `TaskManager`, `ReleaseManager`, `Verifier`, `Reconciler`, `ChangeRouter` implement flows from architecture. Release order: release-prep PR (release notes + CHANGELOG generated by shared `core/changelog.ts`/`scripts/changelog.mjs`) merged -> fresh full release verification bound to updated candidate tree -> release readiness -> developer acceptance -> release PR review/merge -> tag. `CHANGELOG.md` aggregates all `.loom/releases/*/release-notes.md` present on the release branch in descending semver order (newest first: numeric major/minor/patch descending, tie-break full version string descending; release notes file is created only during release prep, so current release is included before tagging and future releases without notes are excluded). Unit tests cover multiple releases, ordering, inclusion/exclusion, and drift detection.
+- Tag creation: annotated tag `vX.Y.Z` with annotation payload `{ version, candidateTreeSha, releasePr, mergeCommit, verifiedAt, signerFingerprint, signature }`; signature is computed over the payload excluding `signature` under domain `loomcode/plugin-tag/v1`. The annotated tag is authoritative at release time and a local durable record is kept outside `ctx.storage`; `.loom/evidence/tags/<version>.json` is added only via a follow-up PR and is not required to complete tagging. Existing tag on expected merge commit records idempotently; existing tag on different commit blocks.
 
 ## 11. OpenCode Adapter
 
@@ -359,12 +391,11 @@ Fixed environment allowlist (no config-defined env extension): `PATH`, `HOME` (s
   - `unit`: `node --test test/unit` with `redFailure` TAP parser
   - `e2e`: `node --test test/e2e` with `redFailure` TAP parser
   - `coverage`: `node --test --experimental-test-coverage --test-coverage-lines=90 --test-coverage-branches=90 --test-coverage-include=src/core/** --test-coverage-include=src/app/** test/unit test/e2e`
-  - `smoke`: staged — task-001 uses baseline smoke test `node --test test/smoke/baseline.test.ts`; task-009 switches config to full `opencode --standalone` smoke with isolated temp `HOME`/XDG/`OPENCODE_DB`
-  - `changelog`: owned by task-001 (`src/core/changelog.ts` deterministic renderer + thin `scripts/changelog.mjs` CLI over it); task-008 reuses the same renderer for release-prep generation and adds release-flow tests without reimplementing it
-  - `changelog`: `node scripts/changelog.mjs --check`
+  - `smoke`: staged — task-001 uses baseline smoke test `node --test test/smoke/baseline.test.ts`; task-009 switches config to full `opencode --standalone` smoke with isolated temp `HOME`/XDG/`OPENCODE_DB` plus GitHub/Git adapter contract tests
+  - `changelog`: owned by task-001 (`src/core/changelog.ts` deterministic renderer with descending semver ordering + thin `scripts/changelog.mjs --write|--check` CLI over it); task-008 reuses the same renderer for release-prep generation and adds release-flow tests without reimplementing it; check command is `node scripts/changelog.mjs --check`; tests cover multiple releases, ordering, inclusion/exclusion, and drift
 - Coverage policy: >=90% line and branch coverage for core/app modules; all business rules/gates/error paths covered; residual uncovered defensive/unreachable/platform code justified in review.
-- Redaction/pattern and sandbox fail-closed tests are unit/integration tests; agent/shell permission isolation tests run in task-008 where OpenCode adapter exists.
+- Redaction/pattern and sandbox fail-closed tests are unit/integration tests; agent/shell permission isolation tests run in task-009 where the OpenCode adapter/permissions exist.
 
 ## 13. Task Mapping
 
-Backlog `.loom/releases/v0.1.0/backlog.md` maps vertical, end-to-end testable user stories US-01..US-09 one-to-one to tasks `task-001`..`task-009`; each behavioral task requires e2e + unit red/green TDD evidence, full verification, PR, and independent review. Docs-only tasks use a `docsOnly: true` rationale only when non-behavioral. Task ownership boundaries: task-002 owns evidence schemas/signing/key provider/credential store/proof validation primitives; task-007 owns `DeveloperDecisionService` and `ReviewSubmissionService` that consume them; task-001 owns the shared changelog renderer; task-005 owns process runner/sandbox with subprocess isolation tests while agent/shell/symlink-tool isolation tests run in task-009 once the OpenCode adapter/permissions exist; task-009 activates the full `opencode --standalone` smoke check.
+Backlog `.loom/releases/v0.1.0/backlog.md` maps vertical, end-to-end testable user stories US-01..US-09 one-to-one to tasks `task-001`..`task-009`; each behavioral task requires e2e + unit red/green TDD evidence, full verification, PR, and independent review. Docs-only tasks use a `docsOnly: true` rationale only when non-behavioral. Task ownership boundaries: task-002 owns evidence schemas/signing/key provider/credential store/proof validation primitives; task-007 owns `DeveloperDecisionService` and `ReviewSubmissionService` that consume them; task-001 owns the shared changelog renderer; task-004 owns process runner/sandbox with subprocess isolation tests; task-005 owns GitHub gateway/auth; task-008 owns task/release workflow services; task-009 owns the OpenCode adapter, agent/shell/symlink-tool isolation tests, and activation of the full `opencode --standalone` smoke check.
