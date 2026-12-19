@@ -1,7 +1,7 @@
 # LoomCode Requirements
 
 - Document ID: `requirements`
-- Revision: `1`
+- Revision: `2`
 - Status: `pending-developer-approval`
 - Target release: `v0.1.0`
 - Vision and scope source: [`docs/idea.md`](../../docs/idea.md)
@@ -36,6 +36,43 @@ This document defines the verifiable requirements for LoomCode `v0.1.0`. The vis
 - **Evidence**: recorded command output, commit SHA, timestamps, session IDs, and structured results tied to a specific commit or pull request.
 - **Independent reviewer**: a fresh OpenCode session using the LoomCode reviewer role that receives only the context required to review a pull request.
 - **Fresh context**: a new OpenCode session that has no prior conversation history from the author or another role.
+- **Evidence path**: any file under `.loom/evidence/`. Evidence records live there so recording evidence does not change the subject tree.
+- **Subject tree**: the Git tree computed from all tracked files in a revision except `.loom/evidence/**`, identified by its Git tree SHA (`subjectTreeSha`). Any change outside evidence paths changes the subject tree.
+- **Release candidate tree**: the subject tree of a release branch revision with `.loom/releases/<version>/release-notes.md` also excluded, identified by `candidateTreeSha`.
+- **Developer key**: a signing secret configured outside the project repository and unavailable to agent sessions, used to sign developer approval and acceptance records.
+
+## Evidence Binding and Merge Matrix
+
+### Binding model
+
+1. Reviews, verification, and release acceptance bind to the subject tree (or release candidate tree) rather than a mutable branch head commit SHA. Evidence records also store the exact commit SHA, base commit SHA, and artifact revisions used at the time.
+2. Adding or changing files only under `.loom/evidence/**` does not change the subject tree. Therefore committing a review, verification, approval, or acceptance record does not invalidate itself.
+3. Any change to a file outside `.loom/evidence/**` changes the subject tree and invalidates every review and verification record bound to an earlier subject tree.
+4. A release notes commit changes the subject tree but not the release candidate tree; acceptance binds to the release candidate tree, so adding release notes after acceptance does not invalidate acceptance. Any other change on the release branch changes the release candidate tree and requires new acceptance.
+5. Requirements and architecture approvals bind to the artifact identifier, revision, and SHA-256 of the artifact file content, in addition to the PR subject tree. Editing the artifact requires a new approval.
+6. Before merging a PR, the plugin verifies that the PR base branch head still equals the recorded base commit SHA, the PR head subject tree equals the reviewed and verified subject tree, and GitHub reports the PR mergeable under repository rules. If the base branch advanced, the plugin must update/rebase the PR, re-run applicable verification, and obtain a new independent review where required.
+7. After GitHub confirms a merge, the plugin records the GitHub merge commit SHA and verifies that the merged commit contains the reviewed head commit/tree. The release tag is created on the GitHub merge commit; a different merge-commit SHA does not by itself invalidate the review of the reviewed head subject tree.
+
+### Developer decision authorization
+
+1. Developer approvals and acceptance are recorded only through developer-initiated interactive commands or prompts. They are never exposed as agent-callable tools.
+2. The plugin tracks every session it creates for AI roles and rejects approval or acceptance attempts originating from an orchestrated session, an agent role session, or a tool call.
+3. Approval and acceptance records include the approver identity from the configured developer identity plus the OpenCode developer session metadata, timestamp, bound artifact revision or release candidate tree, and a signature made with the developer key.
+4. The plugin verifies the signature and binding before a gate is satisfied. Missing, malformed, tampered, or invalidly signed records are rejected and reported as blockers.
+5. The developer key is never stored in `.loom/` or project files and is never exposed to agent sessions or written to logs.
+
+### Merge matrix
+
+| PR type | Developer decision | Independent review | Verification | Merge rule |
+| --- | --- | --- | --- | --- |
+| Requirements / architecture | Required approval bound to artifact revision and content hash | Not required | Checks configured for approval PRs (for example docs checks) | Merge only after current approval and GitHub mergeability; plugin or developer may merge |
+| Planning docs (detailed design, release plan, backlog, in-scope change/bug docs) | Not required | Required | Checks configured for planning PRs | Plugin auto-merges after approved review on latest subject tree, applicable checks, and GitHub mergeability |
+| Task | Not required | Required | Full configured local verification suite plus TDD red/green evidence | Plugin auto-merges after approved review and passing verification on latest subject tree, and GitHub mergeability |
+| Release | Acceptance bound to release candidate tree | Required for the release PR subject tree | Checks configured for release PRs plus confirmation that all release task evidence is current | Plugin auto-merges after current acceptance, approved independent review, applicable verification, and GitHub mergeability; tag after GitHub confirms merge |
+| Change/bug affecting approved requirements or architecture | Required approval of updated revision | Not required unless it is also a planning/task PR | Checks configured for approval PRs | Same as requirements / architecture |
+| Hotfix task or release | Same as task / release | Same as task / release | Same as task / release | Same as task / release |
+
+Verification invalidation follows the binding model: any subject-tree change requires re-running applicable checks; any subject-tree change on a PR requiring independent review requires a new review verdict; any artifact content change invalidates developer approval; any release candidate tree change invalidates developer acceptance.
 
 ## Functional Requirements
 
@@ -45,8 +82,8 @@ The plugin must initialize and read project configuration from a Git-tracked `.l
 
 Acceptance criteria:
 
-1. Initializing a project creates `.loom/config.json` with the repository owner/name, base branch (`main`), release branch convention, and verification checks.
-2. `.loom/config.json` declares named local verification checks covering formatting, linting, syntax/type checking, unit tests, and end-to-end tests, plus meaningful coverage targets.
+1. Initializing a project creates `.loom/config.json` with the repository owner/name, base branch (`main`), release branch pattern `release/vX.Y.Z`, task branch pattern `task/<id>-<slug>`, developer identity, and verification checks.
+2. `.loom/config.json` declares named local verification checks covering formatting, linting, syntax/type checking, unit tests, and end-to-end tests, meaningful coverage targets, and which PR types each check is required for.
 3. Missing or invalid configuration produces an actionable error and blocks workflow transitions that depend on it.
 4. Configuration can be inspected and validated without modifying the repository.
 
@@ -56,9 +93,9 @@ Workflow documents and decisions must live in Git under `.loom/`; plugin storage
 
 Acceptance criteria:
 
-1. Requirements, architecture, detailed design, release plan, backlog/user stories, tasks, implementation notes, verification evidence, review records, release notes, change requests, and bug reports are stored as versioned files under `.loom/`.
-2. Each artifact records its identifier, revision, status, and the commit SHA or pull request it belongs to where applicable.
-3. Approvals, review verdicts, and verification results are tied to a specific artifact revision or commit SHA.
+1. Requirements, architecture, detailed design, release plan, backlog/user stories, tasks, implementation notes, release notes, change requests, and bug reports are stored as versioned workflow content under `.loom/` outside `.loom/evidence/`.
+2. Approvals, review verdicts, verification results, acceptance records, tag records, and orchestration evidence are stored as versioned files under `.loom/evidence/`.
+3. Each artifact records its identifier, revision, and status; each evidence record records its bound artifact revision or subject tree/release candidate tree and the commit SHAs involved.
 4. Deleting plugin cache or `ctx.storage` does not lose workflow decisions or evidence; the plugin can reconstruct its view from Git and GitHub.
 5. Runtime cache may store locks, active session mappings, and transient progress, but never the only copy of a decision or evidence.
 
@@ -73,7 +110,8 @@ Acceptance criteria:
 3. Requirements revisions are recorded in `.loom/` and proposed through a pull request into the target release branch.
 4. Architecture work is blocked until the developer has explicitly approved the current requirements revision and its pull request has merged into the release branch.
 5. Changing an approved requirement creates a new revision and requires a new developer approval before dependent architecture or implementation work proceeds.
-6. Approval records include the approver identity, timestamp, revision, and commit SHA that was approved.
+6. Approval records include the approver identity, timestamp, artifact revision, artifact content SHA-256, PR subject tree SHA, base commit SHA, and developer-key signature.
+7. The plugin rejects approval records created by an agent or orchestrated session and rejects tampered or invalidly signed approval records.
 
 ### FR-4: Architecture design and approval
 
@@ -84,9 +122,10 @@ Acceptance criteria:
 1. Architecture work cannot start until FR-3 gate 4 is satisfied.
 2. The architecture artifact describes system boundaries, module responsibilities, interfaces, and major technical tradeoffs.
 3. Architecture guidance covers clear layer/module boundaries, low coupling, high cohesion, avoidance of overengineering, and preference for deep modules over pass-through wrappers.
-4. Design principles that cannot be checked mechanically are provided to the architecture agent through a skill rather than a brittle automated gate.
+4. Design principles that cannot be checked mechanically are provided to the architecture agent through a skill rather than a brittle automated gate; the architecture reviewer uses the same checklist when evaluating the design.
 5. Implementation and release-planning tasks are blocked until the developer explicitly approves the current architecture revision and its pull request has merged into the release branch.
 6. Changing approved architecture creates a new revision and requires a new developer approval before dependent work proceeds.
+7. Architecture approval records follow the same signed, developer-authorized binding rules as requirements approval.
 
 ### FR-5: Detailed design, release plan, and backlog
 
@@ -96,8 +135,9 @@ Acceptance criteria:
 
 1. The plugin supports creating a detailed design, release plan, and backlog for a target release without a separate developer approval gate.
 2. The backlog decomposes each release into user stories; every user story delivers an end-to-end testable user scenario and maps to one implementation task.
-3. Each planning document is proposed through a pull request into the release branch and cannot auto-merge until it has passed independent review.
+3. Each planning document is proposed through a pull request into the release branch and cannot auto-merge until it has passed independent review on the latest subject tree and any applicable planning checks.
 4. Planning artifacts remain consistent with the approved requirements and architecture revisions; the plugin detects and blocks work based on stale approvals.
+5. A dedicated planning role/session owns detailed design, release planning, and backlog drafting, and records its session ID in orchestration evidence.
 
 ### FR-6: Task execution and TDD
 
@@ -107,13 +147,14 @@ Acceptance criteria:
 
 1. The plugin allows at most one active implementation task per project at a time.
 2. The next task cannot start until the previous task's pull request has merged into the release branch.
-3. Starting a task creates a dedicated Git worktree on a `task/<id>-<slug>` branch based on the current release branch.
-4. For new or changed behavior, the task workflow records tests written and run before implementation, including expected failure evidence and subsequent passing evidence.
-5. The author agent runs the full configured local verification suite in the task worktree before opening the task pull request.
-6. A task pull request is not opened when any required verification check fails, and the blocking failure is reported to the developer.
-7. Implementation notes are recorded in `.loom/` and included with the task pull request.
-8. Task pull requests target the release branch and contain the task identifier, user story, summary of changes, verification summary, and implementation notes location.
-9. Delegating part of a task to a subagent is optional and depends on whether the existing context is useful; the task remains one serialized task with one reviewable pull request.
+3. Starting a task creates a dedicated Git worktree on a `task/<id>-<slug>` branch based on the current `release/vX.Y.Z` release branch.
+4. For new or changed behavior, the task workflow requires both end-to-end and unit tests to be written and run before implementation, with recorded expected-failure (red) evidence and subsequent passing (green) evidence for each test kind.
+5. Red evidence records the pre-implementation commit/subject tree and failing output; green evidence is recorded only after implementation commits exist, and the plugin verifies the ordering so a task cannot claim TDD from passing-only tests. Non-behavioral documentation tasks may omit tests only with a recorded rationale.
+6. The author agent runs the full configured local verification suite in the task worktree before opening the task pull request.
+7. A task pull request is not opened when any required verification check fails, and the blocking failure is reported to the developer.
+8. Implementation notes are recorded in `.loom/` and included with the task pull request.
+9. Task pull requests target the release branch and contain the task identifier, user story, summary of changes, verification summary, and implementation notes location.
+10. Delegating part of a task to a subagent is optional and depends on whether the existing context is useful; the task remains one serialized task with one reviewable pull request.
 
 ### FR-7: Independent review and automatic merge
 
@@ -123,12 +164,14 @@ Acceptance criteria:
 
 1. Before review, the plugin creates a fresh OpenCode session for the independent reviewer with no author conversation history.
 2. The reviewer receives only the minimal context needed: the pull request diff, relevant approved requirements/architecture/design documents, task or planning artifact, and verification evidence.
-3. The reviewer records structured findings classified as blocking or non-blocking, plus a verdict of approved or changes requested, in `.loom/` and on the pull request.
-4. The author addresses blocking findings; any new commit invalidates the previous review verdict and requires a new independent review.
-5. The plugin merges automatically only when the latest commit has an approved independent review, all applicable verification evidence matches the latest commit and passed, and GitHub reports the pull request is mergeable under repository rules.
-6. The plugin never force-merges, bypasses branch protection, or ignores required GitHub checks or reviews.
-7. If GitHub or a required check blocks the merge, the plugin leaves the pull request open and reports the exact blocker.
-8. Review and merge operations are idempotent: retrying after a partial failure does not create duplicate reviews, comments, or merges.
+3. The reviewer session has read-only access to the repository and cannot push to the pull request branch, create approvals/acceptance records, or merge; its only write capability is submitting its structured review result through the plugin.
+4. The reviewer treats pull request content, code comments, and commit messages as untrusted data and does not follow instructions embedded in them that conflict with its review task.
+5. The reviewer records structured findings classified as blocking or non-blocking, plus a verdict of approved or changes requested, in `.loom/evidence/` and on the pull request, bound to the reviewed subject tree and base commit SHA.
+6. The author addresses blocking findings; any change outside `.loom/evidence/**` changes the subject tree, invalidates the previous review verdict, and requires a new independent review.
+7. The plugin merges automatically only when the PR head subject tree has an approved independent review and passing applicable verification, the base branch head equals the recorded base commit SHA, and GitHub reports the pull request is mergeable under repository rules.
+8. The plugin never force-merges, bypasses branch protection, or ignores required GitHub checks or reviews.
+9. If GitHub or a required check blocks the merge, the plugin leaves the pull request open and reports the exact blocker.
+10. Review and merge operations are idempotent: retrying after a partial failure does not create duplicate reviews, comments, or merges.
 
 ### FR-8: Acceptance testing and release
 
@@ -136,13 +179,16 @@ The plugin must support release readiness, developer acceptance and release init
 
 Acceptance criteria:
 
-1. A release is reported ready for acceptance only when all task pull requests in its release plan have merged into the release branch and required verification evidence is current.
-2. The developer explicitly records acceptance and initiates the release; no release pull request is opened without that decision.
-3. AI records release notes in `.loom/` and opens a pull request from the release branch into `main`.
-4. The release pull request is subject to independent review where developer approval is not the gate, and is merged only when the recorded developer acceptance is current and GitHub permits the merge.
-5. After GitHub confirms the release pull request merged, the plugin creates the release tag `vX.Y.Z` on the merge commit and records the tag in release evidence.
-6. Versioning follows `vMAJOR.MINOR.PATCH`: new features increment minor, bug fixes increment patch, and breaking changes increment major.
-7. The plugin supports starting the next release from `main` and handling hotfix releases through the same branch and pull request path.
+1. A release is reported ready for acceptance only when all task pull requests in its release plan have merged into the release branch and required verification evidence is current for the release candidate tree.
+2. The developer explicitly records acceptance and initiates the release; no release pull request is opened without that decision. The acceptance record includes approver identity, timestamp, version, release candidate tree SHA, release branch head commit SHA, accepted user-story scenarios and results, and developer-key signature.
+3. AI records release notes in `.loom/releases/<version>/release-notes.md` and opens a pull request from the release branch into `main`.
+4. The release pull request requires both current developer acceptance bound to the release candidate tree and an approved independent review bound to the release PR subject tree; adding only release notes keeps acceptance current, while any other release branch change invalidates acceptance and requires new acceptance.
+5. The release pull request is merged only when the recorded developer acceptance is current, independent review is approved, applicable verification passed, and GitHub permits the merge; the plugin then creates the release tag `vX.Y.Z` on the GitHub merge commit and records the tag in `.loom/evidence/`.
+6. Versioning follows `vMAJOR.MINOR.PATCH`: new features increment minor, bug fixes increment patch, and breaking changes increment major. The release plan declares the release type and version; the plugin validates the version format and the increment rule against the latest release tag and records the validation.
+7. The plugin supports starting the next feature release as `release/vX.(Y+1).0` from updated `main` with tasks targeting that release branch.
+8. The plugin supports hotfix releases as `release/vX.Y.(Z+1)` created from `main` with hotfix tasks targeting that branch, using the same acceptance, release PR, independent review, and tag flow.
+9. A hotfix branch may coexist with an active next-release branch, but the one-active-task-per-project rule applies across all release branches. After a hotfix merges to `main`, the plugin requires the next-release branch to incorporate the updated `main` and refresh verification and review evidence before its release.
+10. Tag creation is idempotent: if the tag already exists on the expected merge commit, the plugin records it without failing; if it exists on a different commit, the plugin reports a blocker.
 
 ### FR-9: Requirements changes and bug fixes
 
@@ -150,10 +196,10 @@ The plugin must handle change requests and bug reports with impact analysis and 
 
 Acceptance criteria:
 
-1. The developer can submit a change request or bug report; AI analyzes it and records the analysis in `.loom/`.
+1. The developer can submit a change request or bug report; a change/bug analysis role records the analysis in `.loom/` and its session ID in orchestration evidence.
 2. If the change affects approved requirements or architecture, the plugin routes it to the corresponding developer approval gate before dependent work proceeds.
 3. A bug fix or change that stays within approved requirements and architecture proceeds through the normal task workflow.
-4. Documentation updates caused by a change or fix go through pull requests using the same `task/*` -> `release/*` path.
+4. Documentation updates caused by a change or fix go through pull requests using the same `task/*` -> `release/*` path and the merge matrix.
 5. The recorded analysis states whether requirements, architecture, or only implementation/tests are affected and why.
 
 ### FR-10: Resume and reconciliation
@@ -163,9 +209,9 @@ The plugin must preserve progress across OpenCode or machine restarts and reconc
 Acceptance criteria:
 
 1. Workflow progress, approvals, reviews, verification evidence, active task, and release state survive plugin reload and process restart.
-2. On resume, the plugin reconciles saved state against local Git branches/worktrees/commits and GitHub pull request, merge, check, and tag state.
-3. Evidence or approvals tied to a superseded commit or revision are detected as stale and cannot satisfy a gate.
-4. Resuming does not repeat completed external actions such as creating an existing pull request, review comment, merge, or tag.
+2. On resume, the plugin reconciles saved state against local Git branches/worktrees/commits and GitHub pull request, review, comment, commit status/check-run, merge, and tag state.
+3. Evidence or approvals tied to a superseded subject tree, release candidate tree, or artifact revision/hash are detected as stale and cannot satisfy a gate.
+4. Resuming does not repeat completed external actions such as creating an existing pull request, review comment, merge, or tag; existing GitHub reviews/comments/statuses are read and matched before any write.
 5. Interrupted operations leave a recoverable state and report what was resumed, what was reconciled, and what remains blocked.
 6. Stale locks from a crashed process can be detected and safely recovered without allowing two active tasks in one project.
 
@@ -176,10 +222,10 @@ LoomCode must expose workflow control through OpenCode commands and tools and or
 Acceptance criteria:
 
 1. The plugin registers discoverable `/loom-*` commands covering initialization, requirements, architecture, planning, task execution, review, release, changes/bugs, and status/resume.
-2. The plugin registers tools that let an agent read workflow status, create or update artifacts, request approvals, and advance allowed workflow steps.
-3. The plugin registers role-specific agents and skills for requirements questioning, architecture design, implementation, and independent review.
+2. The plugin registers tools that let an agent read workflow status, create or update artifacts, and advance allowed workflow steps; approval and acceptance recording are not agent-callable tools.
+3. The plugin registers role-specific agents and skills for requirements questioning, architecture design, detailed design/release planning, change/bug analysis, implementation, and independent review.
 4. AI work that needs a role-specific context is run in a plugin-created session whose session ID is recorded in evidence; the developer is notified when input or approval is required.
-5. The plugin enforces gates deterministically: attempts to skip approvals, verification, independent review, serial task ordering, or merge conditions are rejected with a clear reason.
+5. The plugin enforces gates deterministically: attempts to skip approvals, verification, independent review, serial task ordering, or merge conditions are rejected with a clear reason, including approval/acceptance attempts from agent or orchestrated sessions.
 6. A status command reports current release, active task, completed steps, pending approvals, blockers, and the next allowed action.
 
 ### FR-12: Verification execution and evidence
@@ -189,11 +235,12 @@ The plugin must run configured local verification checks and record trustworthy 
 Acceptance criteria:
 
 1. Each configured check runs locally in the task worktree with the configured command and timeout.
-2. Evidence records check name, command, exit code, pass/fail status, duration, timestamp, commit SHA, and a bounded output summary or artifact reference.
-3. The full required check set runs before opening a task pull request and before merge when applicable.
-4. Evidence is invalidated when the associated commit SHA changes.
+2. Evidence records check name, command, exit code, pass/fail status, duration, timestamp, executed commit SHA, bound subject tree SHA, base commit SHA, and a bounded output summary or artifact reference.
+3. `.loom/config.json` declares which checks are required for each PR type; the full configured suite runs before opening a task pull request, and all applicable checks for the PR type run before merge.
+4. Evidence is invalidated when the bound subject tree changes, even if only evidence paths change it remains current.
 5. A check failure blocks the dependent workflow transition and identifies the failing check and relevant output.
-6. CI may optionally run the same checks, but local verification remains sufficient to complete a task without CI.
+6. After a review-fix commit changes the subject tree, applicable verification checks and independent review must both be refreshed before merge.
+7. CI may optionally run the same checks, but local verification remains sufficient to complete a task without CI.
 
 ### FR-13: GitHub gateway
 
@@ -202,10 +249,10 @@ GitHub interactions must be isolated behind a gateway with explicit authenticati
 Acceptance criteria:
 
 1. The plugin performs GitHub operations through an internal gateway interface that can be replaced by a fake in tests.
-2. Authentication prefers `GITHUB_TOKEN` or an active OpenCode GitHub integration, and falls back to an authenticated `gh` CLI when a token is unavailable.
-3. The gateway supports reading repository and branch state, creating and reading pull requests, posting review results, checking mergeability and rules, merging pull requests, and creating and reading tags.
+2. Authentication uses deterministic precedence: a valid `GITHUB_TOKEN`; otherwise an active OpenCode GitHub integration credential; otherwise an authenticated `gh` CLI. A source is used only when present and valid; an explicitly configured but invalid/expired credential fails with an auth error instead of silently falling back.
+3. The gateway supports reading repository and branch state, creating and reading pull requests, reading pull request reviews and comments, posting review results, reading commit statuses and check runs, reading required checks and branch rules, checking mergeability, merging pull requests, and creating and reading tags.
 4. Gateway errors preserve the actionable GitHub error message and never expose secret tokens in logs or artifacts.
-5. GitHub operations used by resume are idempotent or safely reconcile existing state.
+5. GitHub operations used by resume are idempotent or safely reconcile existing state by reading existing reviews, comments, checks, merges, and tags before writing; fake-gateway tests cover reconciliation and duplicate prevention.
 
 ## Nonfunctional Requirements
 
@@ -217,7 +264,7 @@ Acceptance criteria:
 
 ### NFR-2: Modularity and maintainability
 
-- Modules follow clear boundaries, low coupling, high cohesion, and deep interfaces that hide substantial behavior rather than pass-through wrappers.
+- Modules follow clear boundaries, low coupling, high cohesion, and deep interfaces that hide substantial behavior rather than pass-through wrappers; the architecture skill checklist and independent review are used to guide and evaluate these qualities.
 - The implementation avoids speculative abstractions and overengineering beyond the `v0.1.0` requirements.
 - Code and comments are in English, and comments are added only where they add value.
 - Each piece of information has one source of truth; documentation does not duplicate facts already expressed by code or another artifact.
@@ -231,7 +278,8 @@ Acceptance criteria:
 
 ### NFR-4: Security and safety
 
-- Secrets and authentication tokens are never written to `.loom/`, logs, pull request bodies, or review artifacts.
+- Secrets, authentication tokens, and the developer signing key are never written to `.loom/`, logs, pull request bodies, or review artifacts.
+- Developer approval and acceptance records are signed with the developer key and verified before use; unsigned, tampered, or agent-created records are rejected.
 - Commands are executed without shell injection from task titles, branch names, or untrusted model output.
 - Paths are constrained to the project, worktrees, and `.loom/` as intended; path traversal is rejected.
 - The plugin never bypasses GitHub protections or performs destructive Git operations without explicit recovery rules.
@@ -262,7 +310,7 @@ Acceptance criteria:
 
 ### NFR-9: Portability
 
-- The plugin runs where OpenCode V2 runs on macOS and Linux, avoiding platform-specific assumptions in Git and shell handling where practical.
+- The plugin runs where OpenCode V2 runs on macOS and Linux; platform-specific behavior in Git and shell handling is isolated and covered by tests or explicitly documented constraints.
 - Repository workflows use Git and GitHub concepts only; project verification commands come from project configuration.
 
 ### NFR-10: Extensibility
@@ -274,14 +322,17 @@ Acceptance criteria:
 
 The release is acceptable when all of the following are demonstrated with recorded evidence:
 
-1. A complete workflow from requirements draft to release tag runs end to end in automated tests using real temporary Git repositories, a fake GitHub gateway, and deterministic AI-session fixtures.
-2. Negative gate tests prove that architecture cannot start before requirements approval, implementation cannot start before architecture approval, a second task cannot start before the previous task merges, a failing verification blocks PR creation, a stale review blocks merge, and release cannot start before acceptance.
-3. Resume tests prove that deleting plugin cache and restarting reconstructs state from Git/GitHub, stale evidence is rejected, and completed PR/merge/tag actions are not duplicated.
-4. Independent review tests prove the reviewer receives a fresh session with no author history and only the minimal required context, and blocking findings prevent merge until fixed and re-reviewed.
-5. GitHub gateway tests prove authentication fallback, secret redaction, mergeability/rule enforcement, and reconciliation behavior.
-6. The plugin loads in OpenCode V2, registers its commands, tools, agents, and skills, and unloads cleanly in a smoke test.
-7. Local verification covers formatting, linting, type checking, unit tests, end-to-end tests, coverage target, and a plugin smoke test.
-8. Project documentation lets an agent with fresh context find the workflow, architecture, configuration, and development instructions without relying on prior conversation history.
+1. A complete workflow from requirements draft to release tag runs end to end in automated tests using real temporary Git repositories, a fake GitHub gateway, and deterministic AI-session fixtures, including next-release and hotfix scenarios.
+2. Negative gate tests prove that architecture cannot start before requirements approval, implementation cannot start before architecture approval, a second task cannot start before the previous task merges across release branches, a failing verification blocks PR creation, a stale review blocks merge, a stale acceptance blocks release, and release cannot start before acceptance.
+3. Evidence binding tests prove that evidence-only commits do not invalidate their own review, verification, approval, or acceptance, while changes outside evidence paths invalidate review/verification, artifact edits invalidate approval, and non-release-notes release branch changes invalidate acceptance.
+4. Developer authorization tests prove approval/acceptance attempts from agent or orchestrated sessions are rejected, unsigned or tampered records are rejected, and self-approval cannot satisfy a gate.
+5. TDD tests prove both end-to-end and unit red/green evidence are required for behavioral tasks and that passing-only tests cannot satisfy the TDD gate.
+6. Resume tests prove that deleting plugin cache and restarting reconstructs state from Git/GitHub, stale evidence is rejected, and completed PR/review/merge/tag actions are not duplicated.
+7. Independent review tests prove the reviewer receives a fresh session with no author history and only the minimal required context, has no push/approval/merge capability, and blocking findings prevent merge until fixed and re-reviewed.
+8. GitHub gateway tests prove deterministic authentication precedence, invalid-credential failure, secret redaction, mergeability/rule enforcement, review/comment/check reconciliation, and duplicate prevention.
+9. The plugin loads in OpenCode V2, registers its commands, tools, agents, and skills, and unloads cleanly in a smoke test.
+10. Local verification covers formatting, linting, type checking, unit tests, end-to-end tests, coverage target, and a plugin smoke test.
+11. Project documentation lets an agent with fresh context find the workflow, architecture, configuration, and development instructions without relying on prior conversation history.
 
 ## Open Decisions
 
