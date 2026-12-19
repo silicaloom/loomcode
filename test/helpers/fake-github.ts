@@ -203,15 +203,32 @@ export class FakeGitHubGateway implements GitHubGatewayLike {
     this.#races.push({ method, handler });
   }
 
-  addReview(number: number, review: GitHubReview): void {
+  addReview(
+    number: number,
+    review: Pick<GitHubReview, "id" | "body"> & Partial<GitHubReview>,
+  ): void {
     const list = this.#reviews.get(number) ?? [];
-    list.push(structuredClone(review));
+    list.push({
+      state: "COMMENTED",
+      commitSha: null,
+      authorLogin: null,
+      submittedAt: null,
+      ...structuredClone(review),
+    });
     this.#reviews.set(number, list);
   }
 
-  addComment(number: number, comment: GitHubComment): void {
+  addComment(
+    number: number,
+    comment: Pick<GitHubComment, "id" | "body"> & Partial<GitHubComment>,
+  ): void {
     const list = this.#comments.get(number) ?? [];
-    list.push(structuredClone(comment));
+    list.push({
+      authorLogin: null,
+      createdAt: null,
+      updatedAt: null,
+      ...structuredClone(comment),
+    });
     this.#comments.set(number, list);
   }
 
@@ -709,6 +726,13 @@ export class FakeGitHubGateway implements GitHubGatewayLike {
     method: "merge" | "squash" | "rebase",
   ): Promise<GitHubMergeResult> {
     await this.#start("mergePullRequest", [number, method]);
+    if (method !== "merge" && method !== "squash" && method !== "rebase") {
+      throw fakeError("merge method must be merge, squash, or rebase", {
+        code: "GITHUB_INVALID_REQUEST",
+        status: 422,
+        path: "github.merge.method",
+      });
+    }
     const pull = this.#pullRequest(number);
     if (pull.merged) {
       this.#finish("mergePullRequest");

@@ -241,6 +241,10 @@ test("fake GitHub gateway implements the full gateway contract with idempotent e
     () => gateway.mergePullRequest(2, "merge"),
     (error: unknown) => assertGitHubError(error, "GITHUB_MERGE_BLOCKED", 405),
   );
+  await assert.rejects(
+    () => gateway.mergePullRequest(2, "invalid" as never),
+    (error: unknown) => assertGitHubError(error, "GITHUB_INVALID_REQUEST", 422),
+  );
 
   assert.equal(await gateway.readTag("v0.1.0"), null);
   const lightweight = await gateway.createTag({

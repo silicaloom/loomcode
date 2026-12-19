@@ -69,20 +69,19 @@ test("GitHub repository, marker, and review post builders validate inputs and ar
       "repository",
     );
   }
+  expectGitHubError(
+    () => core.parseGitHubRepository(null as unknown as string),
+    "GITHUB_INVALID_REQUEST",
+    "repository",
+  );
 
   assert.equal(core.computeReviewMarker(7, 2, GIT_SUBJECT_A), MARKER);
   assert.equal(core.computeReviewMarker(7, 2, GIT_SUBJECT_A), MARKER);
   assert.equal(core.computeReviewCommitMarker(GIT_COMMIT_A), COMMIT_MARKER);
-  assert.throws(
+  expectGitHubError(
     () => core.computeReviewMarker(0, 2, GIT_SUBJECT_A),
-    (error: unknown) =>
-      expectGitHubError(
-        () => {
-          throw error;
-        },
-        "GITHUB_INVALID_REQUEST",
-        "prNumber",
-      ) instanceof Error,
+    "GITHUB_INVALID_REQUEST",
+    "prNumber",
   );
   assert.throws(() => core.computeReviewMarker(1.5, 2, GIT_SUBJECT_A), {
     code: "GITHUB_INVALID_REQUEST",

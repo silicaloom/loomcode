@@ -375,6 +375,20 @@ async function runGatewayContract(
   assert.equal(idempotentMerge.merged, true);
   assert.equal(idempotentMerge.mergeCommitSha, GIT_MERGE_SHA);
 
+  const raceMergePull = await gateway.createPullRequest({
+    title: "Concurrent merge",
+    head: "task/task-005-github-gateway",
+    base: "release/v0.1.0",
+  });
+  const [raceMergeA, raceMergeB] = await Promise.all([
+    gateway.mergePullRequest(raceMergePull.number, "merge"),
+    gateway.mergePullRequest(raceMergePull.number, "merge"),
+  ]);
+  assert.equal(raceMergeA.merged, true);
+  assert.equal(raceMergeB.merged, true);
+  assert.equal(raceMergeA.mergeCommitSha, GIT_MERGE_SHA);
+  assert.equal(raceMergeB.mergeCommitSha, GIT_MERGE_SHA);
+
   await gateway.updatePullRequest(2, { state: "closed" });
   await assert.rejects(
     () => gateway.mergePullRequest(2, "merge"),
@@ -447,7 +461,7 @@ async function runGatewayContract(
   assert.equal(await gateway.readTag("missing-tag"), null);
 
   assert.ok(t);
-  assert.equal(server.state.pullRequests.size, 2);
+  assert.equal(server.state.pullRequests.size, 3);
 }
 
 test("REST gateway implements the full GitHub contract against a local HTTP server", async (t) => {
@@ -556,6 +570,66 @@ test("REST gateway normalizes HTTP, network, timeout, malformed response, and va
       (error: unknown) => assertGitHubError(error, code, status),
     );
   }
+  server.injectNext("GET", `/repos/${REPOSITORY}`, {
+    status: 200,
+    body: {
+      full_name: "other/repository",
+      owner: { login: "other" },
+      name: "repository",
+      default_branch: "main",
+      private: false,
+      html_url: "https://github.com/other/repository",
+      permissions: { admin: true, maintain: true, push: true, triage: true, pull: true },
+    },
+  });
+  await assert.rejects(
+    () => gateway.validateAuth(),
+    (error: unknown) => assertGitHubError(error, "GITHUB_REPOSITORY_MISMATCH", 422),
+  );
+  server.injectNext("GET", `/repos/${REPOSITORY}/branches/main/protection`, {
+    status: 200,
+    body: {
+      required_status_checks: {
+        strict: false,
+        checks: [{ context: "ci" }, { context: "ci" }],
+      },
+      required_pull_request_reviews: null,
+      enforce_admins: null,
+    },
+  });
+  assert.deepEqual(await gateway.getBranchRules("main"), {
+    branch: "main",
+    protected: true,
+    requiredChecks: ["ci"],
+    strict: false,
+    requiredApprovingReviewCount: 0,
+    enforceAdmins: false,
+  });
+  server.injectNext("GET", `/repos/${REPOSITORY}/branches/main/protection`, {
+    status: 200,
+    body: { required_status_checks: { contexts: [123] } },
+  });
+  await assert.rejects(
+    () => gateway.getBranchRules("main"),
+    (error: unknown) => assertGitHubError(error, "GITHUB_INVALID_RESPONSE"),
+  );
+  server.injectNext("GET", `/repos/${REPOSITORY}/branches/main/protection`, {
+    status: 200,
+    body: { required_status_checks: { checks: [{}] } },
+  });
+  await assert.rejects(
+    () => gateway.getBranchRules("main"),
+    (error: unknown) => assertGitHubError(error, "GITHUB_INVALID_RESPONSE"),
+  );
+  server.injectNext("GET", `/repos/${REPOSITORY}/branches/main/protection`, {
+    status: 200,
+    body: { required_status_checks: null, required_pull_request_reviews: null },
+  });
+  assert.deepEqual(await gateway.getRequiredChecks("main"), {
+    branch: "main",
+    checks: [],
+    strict: false,
+  });
   server.injectNext("GET", `/repos/${REPOSITORY}`, { status: 500, rawBody: "not-json" });
   await assert.rejects(
     () => gateway.getRepo(),
