@@ -1,7 +1,7 @@
 # LoomCode Requirements
 
 - Document ID: `requirements`
-- Revision: `4`
+- Revision: `5`
 - Status: `pending-developer-approval`
 - Target release: `v0.1.0`
 - Vision and scope source: [`docs/idea.md`](../../docs/idea.md)
@@ -298,7 +298,7 @@ Acceptance criteria:
 
 - Business logic is covered by unit and end-to-end tests without requiring real GitHub access; fakes implement the GitHub and agent/session boundaries.
 - End-to-end tests use real temporary Git repositories and worktrees for Git behavior.
-- A meaningful coverage target is enforced locally: at least 80% line coverage for core workflow modules, with all business rules covered by behavior-focused tests; redundant tests are not added just to reach 100%.
+- A meaningful coverage target is enforced locally: at least 90% line coverage and 90% branch coverage for core workflow modules. All business rules, gate conditions, state transitions, and error paths must be covered by behavior-focused tests; any uncovered lines or branches must be limited to defensive, unreachable, or platform-specific code and justified in review. Redundant tests are not added just to reach 100%.
 - An OpenCode plugin smoke test verifies registration, commands/tools availability, and cleanup.
 
 ### NFR-6: Observability
@@ -342,7 +342,7 @@ The release is acceptable when all of the following are demonstrated with record
 8. Independent review tests prove the reviewer receives a fresh session with no author history and only the minimal required context, has no push/approval/merge capability, and blocking findings prevent merge until fixed and re-reviewed; an analysis-only change/bug PR requires independent review.
 9. GitHub gateway tests prove deterministic authentication precedence with identity/permission validation for each source, invalid-credential failure including active-but-invalid integration fail-closed behavior, secret redaction, mergeability/rule enforcement, review/comment/check/merge-state reconciliation including merged commit SHA, and duplicate prevention.
 10. The plugin loads in OpenCode V2, registers its commands, tools, agents, and skills, and unloads cleanly in a smoke test.
-11. Local verification covers formatting, linting, type checking, unit tests, end-to-end tests, coverage target, and a plugin smoke test.
+11. Local verification covers formatting, linting, type checking, unit tests, end-to-end tests, coverage target (at least 90% line and 90% branch coverage for core workflow modules, with every business rule/gate/error path covered and any uncovered code justified), and a plugin smoke test.
 12. Project documentation lets an agent with fresh context find the workflow, architecture, configuration, and development instructions without relying on prior conversation history.
 
 ## Open Decisions
