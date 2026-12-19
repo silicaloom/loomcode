@@ -1,15 +1,15 @@
 # Release Plan: v0.1.0
 
 - Document ID: `release-plan`
-- Revision: `4`
+- Revision: `5`
 - Status: `draft`
 - Release: `v0.1.0`
 - Release type: `initial` (bootstrap version `v0.1.0`)
 - Release branch: `release/v0.1.0`
 - Requirements: `.loom/requirements/requirements.md` revision 5
 - Architecture: `.loom/architecture/architecture.md` revision 7
-- Detailed design: `.loom/design/design.md` revision 4
-- Backlog: `.loom/releases/v0.1.0/backlog.md` revision 4
+- Detailed design: `.loom/design/design.md` revision 5
+- Backlog: `.loom/releases/v0.1.0/backlog.md` revision 5
 
 ## Goal
 
