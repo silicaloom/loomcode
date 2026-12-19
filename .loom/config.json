@@ -1,0 +1,86 @@
+{
+  "repository": "silicaloom/loomcode",
+  "baseBranch": "main",
+  "releaseBranchPattern": "release/vX.Y.Z",
+  "taskBranchPattern": "task/<id>-<slug>",
+  "developerLabel": "codingpotato",
+  "coverage": {
+    "lines": 90,
+    "branches": 90
+  },
+  "testPaths": {
+    "unit": ["test/unit/"],
+    "e2e": ["test/e2e/"],
+    "shared": ["test/helpers/"]
+  },
+  "checks": [
+    {
+      "name": "format",
+      "argv": ["npx", "prettier", "--check", "."],
+      "requiredFor": [
+        "approval",
+        "planning",
+        "analysis",
+        "task",
+        "release-prep",
+        "release",
+        "sync"
+      ],
+      "timeoutMs": 120000
+    },
+    {
+      "name": "lint",
+      "argv": ["npx", "eslint", "."],
+      "requiredFor": ["task", "release-prep", "release", "sync"],
+      "timeoutMs": 120000
+    },
+    {
+      "name": "typecheck",
+      "argv": ["npx", "tsc", "--noEmit"],
+      "requiredFor": ["task", "release", "sync"],
+      "timeoutMs": 120000
+    },
+    {
+      "name": "unit",
+      "argv": ["node", "--test", "test/unit"],
+      "requiredFor": ["task", "release", "sync"],
+      "timeoutMs": 300000,
+      "redFailure": { "kind": "tap" }
+    },
+    {
+      "name": "e2e",
+      "argv": ["node", "--test", "test/e2e"],
+      "requiredFor": ["task", "release", "sync"],
+      "timeoutMs": 300000,
+      "redFailure": { "kind": "tap" }
+    },
+    {
+      "name": "coverage",
+      "argv": [
+        "node",
+        "--test",
+        "--experimental-test-coverage",
+        "--test-coverage-lines=90",
+        "--test-coverage-branches=90",
+        "--test-coverage-include=src/core/**",
+        "--test-coverage-include=src/app/**",
+        "test/unit",
+        "test/e2e"
+      ],
+      "requiredFor": ["task", "release", "sync"],
+      "timeoutMs": 300000
+    },
+    {
+      "name": "smoke",
+      "argv": ["node", "--test", "test/smoke/baseline.test.ts"],
+      "requiredFor": ["task", "release", "sync"],
+      "timeoutMs": 120000
+    },
+    {
+      "name": "changelog",
+      "argv": ["node", "scripts/changelog.mjs", "--check"],
+      "requiredFor": ["release-prep", "release"],
+      "timeoutMs": 60000
+    }
+  ]
+}
