@@ -47,7 +47,17 @@ export function requiredChecks(): Array<Record<string, unknown>> {
     },
     {
       name: "coverage",
-      argv: ["node", "--test", "test/unit", "test/e2e"],
+      argv: [
+        "node",
+        "--test",
+        "--experimental-test-coverage",
+        "--test-coverage-lines=90",
+        "--test-coverage-branches=90",
+        "--test-coverage-include=src/core/**",
+        "--test-coverage-include=src/app/**",
+        "test/unit",
+        "test/e2e",
+      ],
       requiredFor: ["task", "release", "sync"],
       timeoutMs: 300_000,
     },

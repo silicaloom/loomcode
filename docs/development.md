@@ -31,4 +31,4 @@ Core workflow modules are tested with unit tests and in-memory fakes. End-to-end
 
 ## Contribution workflow
 
-Follow the serial task workflow in [workflow](workflow.md). Use `/loom-task` for task work and `/loom-review` for fresh independent review. Work in an isolated worktree, keep commits focused, run the verification suite, record task evidence, and request review before merge. Do not edit generated `CHANGELOG.md` by hand; update release notes and regenerate it with `npm run changelog` or `node scripts/changelog.mjs --write`.
+Follow the serial task workflow in [workflow](workflow.md). Use `/loom-task` for task work and `/loom-review` for fresh independent review. Work in an isolated worktree, keep commits focused, run the verification suite, record task evidence, and request review before merge. Do not edit generated `CHANGELOG.md` by hand; update release notes and regenerate it with `node scripts/changelog.mjs --write`. Use `npm run changelog` to check for drift.
