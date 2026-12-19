@@ -101,3 +101,44 @@ export class KeyError extends LoomError {
     });
   }
 }
+
+export class SandboxError extends LoomError {
+  constructor(
+    message: string,
+    options: {
+      code?: string;
+      path: string;
+      nextAction?: string;
+      context?: Record<string, unknown>;
+    },
+  ) {
+    super(message, {
+      code: options.code ?? "SANDBOX_INVALID",
+      path: options.path,
+      nextAction:
+        options.nextAction ??
+        "Fix the sandbox request or platform configuration and retry verification.",
+      context: options.context,
+    });
+  }
+}
+
+export class SandboxUnavailableError extends LoomError {
+  constructor(
+    message: string,
+    options: {
+      path?: string;
+      nextAction?: string;
+      context?: Record<string, unknown>;
+    } = {},
+  ) {
+    super(message, {
+      code: "SANDBOX_UNAVAILABLE",
+      path: options.path ?? "sandbox",
+      nextAction:
+        options.nextAction ??
+        "Ensure the platform OS sandbox is available and permitted, then retry; verification fails closed without it.",
+      context: options.context,
+    });
+  }
+}
