@@ -623,6 +623,26 @@ test("REST gateway normalizes HTTP, network, timeout, malformed response, and va
   );
   server.injectNext("GET", `/repos/${REPOSITORY}/branches/main/protection`, {
     status: 200,
+    body: {
+      required_status_checks: {
+        strict: true,
+        contexts: ["legacy"],
+        checks: [{ context: "modern" }, { context: "legacy" }],
+      },
+      required_pull_request_reviews: null,
+      enforce_admins: null,
+    },
+  });
+  assert.deepEqual(await gateway.getBranchRules("main"), {
+    branch: "main",
+    protected: true,
+    requiredChecks: ["legacy", "modern"],
+    strict: true,
+    requiredApprovingReviewCount: 0,
+    enforceAdmins: false,
+  });
+  server.injectNext("GET", `/repos/${REPOSITORY}/branches/main/protection`, {
+    status: 200,
     body: { required_status_checks: null, required_pull_request_reviews: null },
   });
   assert.deepEqual(await gateway.getRequiredChecks("main"), {
@@ -872,6 +892,152 @@ test("REST gateway reconciles partial review posts and rejects missing, mismatch
   );
 });
 
+async function runPaginationScenario(
+  t: { after(fn: () => unknown): void },
+  modules: Awaited<ReturnType<typeof loadGitHubModules>>,
+  kind: "rest" | "gh",
+): Promise<void> {
+  const server = await startFakeGitHubServer(t, await serverOptions());
+  let gateway: GitHubGatewayLike;
+  if (kind === "rest") {
+    gateway = new modules.githubRest.GitHubRestGateway({
+      repository: REPOSITORY,
+      token: "rest-token",
+      apiBaseUrl: server.url,
+      timeoutMs: 5000,
+    });
+  } else {
+    const baseDir = await makeTempDir(t, "loomcode-task-005-gh-pagination-");
+    const shim = await createGhShim(baseDir, { apiUrl: server.url });
+    gateway = new modules.githubGh.GhCliGateway({
+      repository: REPOSITORY,
+      ghBinary: shim.ghBinary,
+      environment: ghEnvironment(server.url, shim.logPath),
+      timeoutMs: 10_000,
+    });
+  }
+
+  await gateway.createPullRequest({
+    title: "Other PR",
+    head: "task/other",
+    base: "release/v0.1.0",
+  });
+  for (let index = 0; index < 105; index += 1) {
+    const number = 101 + index;
+    server.state.pullRequests.set(number, {
+      number,
+      title: `Paginated PR ${number}`,
+      body: "",
+      state: "open",
+      draft: false,
+      merged: false,
+      merged_at: null,
+      merge_commit_sha: null,
+      mergeable: true,
+      mergeable_state: "clean",
+      base: { ref: "release/v0.1.0", sha: GIT_RELEASE_SHA },
+      head: { ref: "task/paginated", sha: GIT_HEAD_SHA },
+      user: { login: "paginated-user" },
+      html_url: `https://github.com/${REPOSITORY}/pull/${number}`,
+    });
+  }
+  const paginated = await gateway.listPullRequests({ state: "open", head: "task/paginated" });
+  assert.equal(paginated.length, 105);
+  assert.deepEqual(
+    paginated.map((pull) => pull.number),
+    Array.from({ length: 105 }, (_, index) => 101 + index),
+  );
+  assert.ok(paginated.every((pull) => pull.headBranch === "task/paginated"));
+  const listRequests = server.requests
+    .filter(
+      (request) =>
+        request.method === "GET" && request.path.startsWith(`/repos/${REPOSITORY}/pulls?`),
+    )
+    .map((request) => new URL(`http://127.0.0.1${request.path}`).searchParams);
+  assert.ok(listRequests.length >= 2);
+  for (const query of listRequests) {
+    assert.equal(query.get("per_page"), "100");
+    assert.equal(query.get("head"), "silicaloom:task/paginated");
+  }
+
+  const marker = `<!-- loomcode:review:1:9:${GIT_SUBJECT_A} -->`;
+  const commitMarker = `<!-- loomcode:review-commit:${GIT_COMMIT_A} -->`;
+  const existingBody = `Existing review\n\n${marker}\n${commitMarker}`;
+  for (let index = 0; index < 100; index += 1) {
+    server.addReview(1, { id: index + 1, body: `Filler review ${index}` });
+    server.addComment(1, { id: index + 1, body: `Filler comment ${index}` });
+  }
+  server.addReview(1, {
+    id: 9001,
+    body: existingBody,
+    state: "APPROVED",
+    commitSha: GIT_COMMIT_A,
+  });
+  server.addComment(1, { id: 9002, body: existingBody });
+  const reviews = await gateway.getPullRequestReviews(1);
+  assert.equal(reviews.length, 101);
+  assert.equal(reviews.at(-1)?.id, "9001");
+  const comments = await gateway.getPullRequestComments(1);
+  assert.equal(comments.length, 101);
+  assert.equal(comments.at(-1)?.id, "9002");
+  const posted = await gateway.postReview(1, {
+    round: 9,
+    subjectTreeSha: GIT_SUBJECT_A,
+    commitSha: GIT_COMMIT_A,
+    verdict: "approved",
+    body: "Existing review",
+  });
+  assert.equal(posted.reviewId, "9001");
+  assert.equal(posted.commentId, "9002");
+  assert.equal(posted.marker, marker);
+  assert.equal((await gateway.getPullRequestReviews(1)).length, 101);
+  assert.equal((await gateway.getPullRequestComments(1)).length, 101);
+  const postRequests = server.requests.filter((request) => {
+    if (request.method !== "POST") {
+      return false;
+    }
+    const pathname = new URL(`http://127.0.0.1${request.path}`).pathname;
+    return pathname.endsWith("/reviews") || pathname.endsWith("/comments");
+  });
+  assert.equal(postRequests.length, 0);
+
+  const statuses = Array.from({ length: 105 }, (_, index) => ({
+    context: `status-${index}`,
+    state: "success",
+    description: `status ${index}`,
+    target_url: null,
+    created_at: "2026-12-19T12:00:00.000Z",
+    updated_at: "2026-12-19T12:00:00.000Z",
+  }));
+  server.state.statuses.set(GIT_COMMIT_A, statuses);
+  const runs = Array.from({ length: 105 }, (_, index) => ({
+    id: 1000 + index,
+    name: `check-${index}`,
+    status: "completed",
+    conclusion: "success",
+    head_sha: GIT_COMMIT_A,
+    started_at: null,
+    completed_at: null,
+    details_url: null,
+    output: null,
+  }));
+  server.state.checkRuns.set(GIT_COMMIT_A, runs);
+  const fetchedStatuses = await gateway.getCommitStatuses(GIT_COMMIT_A);
+  assert.equal(fetchedStatuses.length, 105);
+  assert.equal(fetchedStatuses[0]?.context, "status-0");
+  assert.equal(fetchedStatuses.at(-1)?.context, "status-104");
+  const fetchedRuns = await gateway.getCheckRuns(GIT_COMMIT_A);
+  assert.equal(fetchedRuns.length, 105);
+  assert.equal(fetchedRuns[0]?.name, "check-0");
+  assert.equal(fetchedRuns.at(-1)?.name, "check-104");
+}
+
+test("REST and gh gateways paginate list operations and normalize head filters", async (t) => {
+  const modules = await loadGitHubModules();
+  await runPaginationScenario(t, modules, "rest");
+  await runPaginationScenario(t, modules, "gh");
+});
+
 test("gh CLI gateway normalizes failures, timeouts, missing binary, and redacts secrets", async (t) => {
   const modules = await loadGitHubModules();
   const baseDir = await makeTempDir(t, "loomcode-task-005-gh-errors-");
@@ -1001,6 +1167,7 @@ test("gh CLI gateway normalizes failures, timeouts, missing binary, and redacts 
 
   for (const options of [
     { repository: "bad", ghBinary: shim.ghBinary },
+    { repository: REPOSITORY, ghBinary: 42 as unknown as string },
     { repository: REPOSITORY, ghBinary: shim.ghBinary, timeoutMs: -1 },
   ]) {
     assert.throws(

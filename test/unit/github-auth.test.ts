@@ -436,6 +436,53 @@ test("auth resolver fails closed for invalid configured tokens without fallback 
   assert.equal(recorder.ghCalls.length, 0);
 });
 
+test("auth resolver normalizes and redacts gateway construction failures", async () => {
+  const modules = await loadGitHubModules();
+  const restRecorder = makeFactory({}, {});
+  const failingRestFactory: GitHubGatewayFactoryLike = {
+    createRest() {
+      throw new Error("rest construction failed for env-token-constructor");
+    },
+    createGh: restRecorder.factory.createGh,
+  };
+  const restResolver = await resolverFor(modules, {
+    environment: { GITHUB_TOKEN: "env-token-constructor" },
+    factory: failingRestFactory,
+  });
+  await assert.rejects(
+    () => restResolver.resolve(),
+    (error: unknown) => {
+      assertGitHubError(error, "GITHUB_AUTH_INVALID", 401);
+      assert.equal((error as Error).message.includes("env-token-constructor"), false);
+      assert.match((error as Error).message, /\[REDACTED\]/);
+      return true;
+    },
+  );
+  assert.equal(restRecorder.ghCalls.length, 0);
+
+  const ghRecorder = makeFactory({}, {});
+  const failingGhFactory: GitHubGatewayFactoryLike = {
+    createRest: ghRecorder.factory.createRest,
+    createGh() {
+      throw new Error("gh construction failed with ghp_constructorSecret");
+    },
+  };
+  const ghResolver = await resolverFor(modules, {
+    environment: {},
+    factory: failingGhFactory,
+  });
+  await assert.rejects(
+    () => ghResolver.resolve(),
+    (error: unknown) => {
+      assertGitHubError(error, "GITHUB_AUTH_INVALID", 401);
+      assert.equal((error as Error).message.includes("ghp_constructorSecret"), false);
+      assert.match((error as Error).message, /\[REDACTED\]/);
+      return true;
+    },
+  );
+  assert.equal(ghRecorder.restCalls.length, 0);
+});
+
 test("auth resolver preserves permission failures and wraps non-auth gateway failures as auth failures", async () => {
   const modules = await loadGitHubModules();
   const permissionError = new modules.errors.GitHubError(

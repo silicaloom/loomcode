@@ -642,6 +642,19 @@ export async function startFakeGitHubServer(
     const method = request.method ?? "GET";
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
     const path = url.pathname;
+    const parsePositiveInt = (value: string | null, fallback: number): number => {
+      if (value === null) {
+        return fallback;
+      }
+      const parsed = Number(value);
+      return Number.isInteger(parsed) && parsed >= 1 ? parsed : fallback;
+    };
+    const paginate = <T>(items: T[]): T[] => {
+      const perPage = Math.min(parsePositiveInt(url.searchParams.get("per_page"), 30), 100);
+      const page = parsePositiveInt(url.searchParams.get("page"), 1);
+      const start = (page - 1) * perPage;
+      return items.slice(start, start + perPage);
+    };
     let rawBody = "";
     for await (const chunk of request) {
       rawBody += chunk;
@@ -767,16 +780,15 @@ export async function startFakeGitHubServer(
         if (filterBase && base.ref !== filterBase) {
           return false;
         }
-        if (filterHead) {
-          const expectedHead = filterHead.includes(":") ? filterHead : `${owner}:${filterHead}`;
-          const actualHead = head.ref.startsWith(`${owner}:`) ? head.ref : `${owner}:${head.ref}`;
-          if (actualHead !== expectedHead) {
+        if (filterHead && filterHead.includes(":")) {
+          const actualHead = head.ref.includes(":") ? head.ref : `${owner}:${head.ref}`;
+          if (actualHead !== filterHead) {
             return false;
           }
         }
         return true;
       });
-      jsonResponse(response, 200, pullRequests);
+      jsonResponse(response, 200, paginate(pullRequests));
       return;
     }
     if (
@@ -865,7 +877,7 @@ export async function startFakeGitHubServer(
         return;
       }
       if (segments[5] === "reviews" && method === "GET") {
-        jsonResponse(response, 200, state.reviews.get(number) ?? []);
+        jsonResponse(response, 200, paginate(state.reviews.get(number) ?? []));
         return;
       }
       if (segments[5] === "reviews" && method === "POST") {
@@ -925,7 +937,7 @@ export async function startFakeGitHubServer(
     ) {
       const number = Number(segments[4]);
       if (method === "GET") {
-        jsonResponse(response, 200, state.comments.get(number) ?? []);
+        jsonResponse(response, 200, paginate(state.comments.get(number) ?? []));
         return;
       }
       if (method === "POST") {
@@ -964,7 +976,7 @@ export async function startFakeGitHubServer(
         state: statuses.length === 0 ? "pending" : "success",
         sha: segments[4],
         total_count: statuses.length,
-        statuses,
+        statuses: paginate(statuses),
       });
       return;
     }
@@ -978,7 +990,10 @@ export async function startFakeGitHubServer(
       method === "GET"
     ) {
       const runs = state.checkRuns.get(segments[4]) ?? [];
-      jsonResponse(response, 200, { total_count: runs.length, check_runs: runs });
+      jsonResponse(response, 200, {
+        total_count: runs.length,
+        check_runs: paginate(runs),
+      });
       return;
     }
     if (

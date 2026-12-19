@@ -62,6 +62,10 @@ test("GitHub repository, marker, and review post builders validate inputs and ar
     "own@r/name",
     "owner/na*me",
     " owner/name",
+    "../user",
+    "owner/..",
+    "./repo",
+    "owner/.",
   ]) {
     expectGitHubError(
       () => core.parseGitHubRepository(invalid),
