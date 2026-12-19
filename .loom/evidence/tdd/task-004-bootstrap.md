@@ -8,6 +8,8 @@
 - Initial implementation commit: `d44358d` (full commit `d44358d60f3b440b35a52d696ada95dc2c05244a`, tree `3ce939e24a41bd0285552821d400b408cc4ba98e`, subject tree excluding `.loom/evidence/**` `c37618469a1b19bb54b1426e89efee198c258321`)
 - Review round 1 fix test-only commit: `1691def` (full commit `1691deffa1dc73f74bfe9a1655b6f3b64f019979`, tree `30b4035bf0e91949e7afef4004083108b3227321`, subject tree excluding `.loom/evidence/**` `6b47d24720c05cc62e2f361ed8e6b1fdc9df38b6`)
 - Review round 1 fix implementation commit: `41e4226` (full commit `41e42266344029a03fbb07467545ba04d71b788c`, tree `65e5ca899ac05e364f53ae2c878d344d77d1aab3`, subject tree excluding `.loom/evidence/**` `147008c853f38c5549a5fa7baaddb0a52f353905`)
+- Review round 2 fix test-only commit: `d638207` (full commit `d6382072236ad28fd7f064e163cf48ce0b02cc0e`, tree `58c20f9af5aa8927aafdb2146cac53a1ddcf95d8`, subject tree excluding `.loom/evidence/**` `ae1d854f751971c442fabc8a5a5c93dfc3de8179`)
+- Review round 2 fix implementation commit: `2b4c57a` (full commit `2b4c57a0d9b2b233364dfb80b200b76da58e856d`, tree `8cac0c83fa3e6830171792763f6ccf2334291797`, subject tree excluding `.loom/evidence/**` `2d1ea1ccc592dacb1661585af4f98422dc889ef9`)
 
 ## Tests written first
 
@@ -95,6 +97,44 @@ Round 1 green verification log captured locally:
 
 - `/private/tmp/opencode/task-004-review1-verify.log`
 
+## Review round 2 fix cycle
+
+Independent review round 2 (`CHANGES_REQUESTED`, recorded in `.loom/evidence/reviews/pr-8-r2.md`) required fixes for the Linux real-host mount plan (macOS-only default paths, `--tmpfs` on regular files, symlink credential tool destinations) and fail-closed classification of all bubblewrap setup errors. Test-only commit `d638207` adds only test changes under configured test paths covering protected-file mounts, symlink credential tool resolution, platform-filtered default Linux paths, missing-path skipping, base tmpfs filtering, expanded `bwrap:` init-failure classification, positive sandbox-alive controls in real sandbox e2e tests, Linux symlink credential CLI denial, and D-Bus directory emptiness checks.
+
+Red run executed from clean test-only commit `d638207` with task-004 implementation changes stashed/absent:
+
+Commands:
+
+- `npm run unit` (`node --test test/unit`)
+  - Exit code: `1`
+  - Result: `tests 92`, `pass 90`, `fail 2`
+- `npm run e2e` (`node --test test/e2e`)
+  - Exit code: `0`
+  - Result: `tests 33`, `pass 33`, `fail 0` (macOS real sandbox positive controls pass pre-fix; new Linux-only real-sandbox branch is conditional on `bwrap`, which is absent locally, while the Linux mount plan and classification defects are captured by the failing unit shims)
+
+Failure nature: genuine contract failures for round 2 findings — `buildLinuxSandboxArgs` did not support protected-file `/dev/null` binds or filtered base tmpfs paths, and the Linux runner shim observed macOS-only keychain paths, `--tmpfs` on a regular trust file, and unresolved symlink credential-tool destinations while failing to classify `bwrap: Can't mkdir parents...`/`Destination is not a directory...`/symlink mount errors as `SANDBOX_UNAVAILABLE`.
+
+Round 2 red logs captured locally:
+
+- `/private/tmp/opencode/task-004-review2-red-unit.log`
+- `/private/tmp/opencode/task-004-review2-red-e2e.log`
+
+Green verification after implementation commit `2b4c57a`:
+
+Command: `npm run verify`
+
+- Exit code: `0`
+- Unit: `tests 92`, `pass 92`, `fail 0`
+- E2E: `tests 33`, `pass 33`, `fail 0`
+- Coverage run: `tests 125`, `pass 125`, `fail 0`
+- Coverage: all included core/app files 100% lines / 99.88% branches / 100% functions (`src/app/verification-producer.ts` 100/100/100, `src/core/sandbox.ts` 100/99.48/100, `src/core/verification.ts` 100/100/100, plus existing core files 100/100/100); residual uncovered branch is the platform-only `process.getuid` fallback
+- Smoke: `tests 1`, `pass 1`, `fail 0`
+- Changelog check: `CHANGELOG.md is up to date` (exit 0)
+
+Round 2 green verification log captured locally:
+
+- `/private/tmp/opencode/task-004-review2-verify.log`
+
 ## Evidence-only commits
 
-Bootstrap and review evidence commits change only `.loom/evidence/**`, preserving final implementation subject tree `147008c853f38c5549a5fa7baaddb0a52f353905` (excluding `.loom/evidence/**`). Independent review history is recorded under `.loom/evidence/reviews/` with concrete PR and round numbers; round 1 record is `.loom/evidence/reviews/pr-8-r1.md` and subsequent rounds are recorded as they complete.
+Bootstrap and review evidence commits change only `.loom/evidence/**`, preserving final implementation subject tree `2d1ea1ccc592dacb1661585af4f98422dc889ef9` (excluding `.loom/evidence/**`). Independent review history is recorded under `.loom/evidence/reviews/` with concrete PR and round numbers; round 1 record is `.loom/evidence/reviews/pr-8-r1.md`, round 2 record is `.loom/evidence/reviews/pr-8-r2.md`, and subsequent rounds are recorded as they complete.
