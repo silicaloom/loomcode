@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -181,8 +181,13 @@ test("SandboxedProcessRunner kills the process group on timeout and captures exi
     cwd: baseDir,
     timeoutMs: 5000,
   });
-  assert.equal(signalled.exitCode, null);
-  assert.equal(signalled.signal, "SIGTERM");
+  if (process.platform === "linux") {
+    assert.equal(signalled.exitCode, 143);
+    assert.equal(signalled.signal, null);
+  } else {
+    assert.equal(signalled.exitCode, null);
+    assert.equal(signalled.signal, "SIGTERM");
+  }
   assert.equal(signalled.timedOut, false);
 });
 
@@ -197,11 +202,19 @@ test("SandboxedProcessRunner honors abort signals before and during execution", 
   await mkdir(protectedDir, { recursive: true });
   const runner = new sandboxProcess.SandboxedProcessRunner({ protectedPaths: [protectedDir] });
 
+  const abortPidFile = join(baseDir, "abort-child.pid");
+  const abortScript = [
+    'import { spawn } from "node:child_process";',
+    'import { writeFileSync } from "node:fs";',
+    'const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });',
+    `writeFileSync(${JSON.stringify(abortPidFile)}, String(child.pid));`,
+    "setInterval(() => {}, 1000);",
+  ].join("\n");
   const controller = new AbortController();
-  setTimeout(() => controller.abort(), 100);
+  setTimeout(() => controller.abort(), 200);
   const started = Date.now();
   const aborted = await runner.run({
-    argv: [process.execPath, "-e", "setInterval(() => {}, 1000);"],
+    argv: [process.execPath, "--input-type=module", "-e", abortScript],
     cwd: baseDir,
     timeoutMs: 5000,
     signal: controller.signal,
@@ -212,6 +225,9 @@ test("SandboxedProcessRunner honors abort signals before and during execution", 
   assert.equal(aborted.signal, "SIGKILL");
   assert.match(aborted.outputSummary, /abort/i);
   assert.ok(Date.now() - started < 4000);
+  const abortPid = Number(await readFile(abortPidFile, "utf8"));
+  assert.ok(Number.isInteger(abortPid) && abortPid > 0);
+  await waitForDead(abortPid);
 
   const marker = join(baseDir, "should-not-exist.txt");
   const preAborted = new AbortController();
@@ -330,10 +346,13 @@ test("SandboxedProcessRunner fails closed for unavailable sandbox, init failure,
 });
 
 test("SandboxedProcessRunner builds Linux bwrap invocations, sanitizes env, and fails closed", async (t) => {
-  const { sandboxProcess } = await loadSandboxModules();
+  const { coreSandbox, sandboxProcess } = await loadSandboxModules();
   const baseDir = await makeTempDir(t, "loomcode-task-004-linux-");
   const protectedDir = join(baseDir, "protected");
   await mkdir(protectedDir, { recursive: true });
+  const customCredentialTool = join(baseDir, "fake-credential-tool");
+  await writeFile(customCredentialTool, "#!/bin/sh\necho leaked\n", "utf8");
+  await chmod(customCredentialTool, 0o755);
 
   const fakeBwrap = join(baseDir, "fake-bwrap");
   await writeFile(
@@ -346,6 +365,7 @@ test("SandboxedProcessRunner builds Linux bwrap invocations, sanitizes env, and 
     platform: "linux",
     protectedPaths: [protectedDir],
     bwrapBinary: fakeBwrap,
+    credentialTools: [customCredentialTool],
     baseEnv: {
       PATH: process.env.PATH,
       HOME: "/real/home",
@@ -368,11 +388,79 @@ test("SandboxedProcessRunner builds Linux bwrap invocations, sanitizes env, and 
   assert.ok(observed.argv.includes("--unshare-net"));
   assert.ok(observed.argv.includes("--die-with-parent"));
   assert.ok(observed.argv.includes("--new-session"));
-  assert.deepEqual(observed.argv.slice(observed.argv.indexOf("--") + 1), ["/bin/echo", "hello"]);
+  const separatorIndex = observed.argv.indexOf("--");
+  const innerCommand = observed.argv.slice(separatorIndex + 1);
+  assert.equal(innerCommand[0], "/usr/bin/env");
+  assert.equal(innerCommand[1], "-i");
+  assert.ok(innerCommand.some((entry) => entry.startsWith("HOME=")));
+  assert.deepEqual(innerCommand.slice(-2), ["/bin/echo", "hello"]);
+  assert.equal(
+    observed.argv.some(
+      (arg, index) =>
+        arg === "--ro-bind" &&
+        observed.argv[index + 1] === "/dev/null" &&
+        observed.argv[index + 2] === customCredentialTool,
+    ),
+    true,
+  );
   assert.equal(observed.env.GITHUB_TOKEN, undefined);
   assert.notEqual(observed.env.HOME, "/real/home");
   assert.notEqual(observed.env.TMPDIR, "/real/tmp");
   assert.equal(observed.env.LANG, "C");
+
+  const execBwrap = join(baseDir, "exec-bwrap.cjs");
+  await writeFile(
+    execBwrap,
+    [
+      "#!/usr/bin/env node",
+      'const { spawnSync } = require("node:child_process");',
+      "const args = process.argv.slice(2);",
+      'const separator = args.indexOf("--");',
+      "const command = args.slice(separator + 1);",
+      "const result = spawnSync(command[0], command.slice(1), {",
+      '  stdio: "inherit",',
+      '  env: { ...process.env, PWD: process.cwd(), ARK_API_KEY: "injected", SECRET_VALUE: "injected" },',
+      "});",
+      "process.exit(result.status ?? 1);",
+    ].join("\n"),
+    "utf8",
+  );
+  await chmod(execBwrap, 0o755);
+  const envRunner = new sandboxProcess.SandboxedProcessRunner({
+    platform: "linux",
+    protectedPaths: [protectedDir],
+    bwrapBinary: execBwrap,
+    baseEnv: {
+      PATH: process.env.PATH,
+      HOME: "/real/home",
+      TMPDIR: "/real/tmp",
+      LANG: "C",
+      GITHUB_TOKEN: "ghp_linuxsecret01234567890123456789012345",
+    },
+  });
+  const envResult = await envRunner.run({
+    argv: [process.execPath, "-e", "console.log(JSON.stringify(process.env))"],
+    cwd: baseDir,
+    timeoutMs: 5000,
+  });
+  assert.equal(envResult.exitCode, 0, envResult.stderr);
+  const envObserved = JSON.parse(envResult.stdout) as Record<string, string>;
+  const envKeys = Object.keys(envObserved).filter(
+    (key) => !(process.platform === "darwin" && key === "__CF_USER_TEXT_ENCODING"),
+  );
+  for (const key of envKeys) {
+    assert.ok(
+      (coreSandbox.SANDBOX_ENV_ALLOWLIST as string[]).includes(key),
+      `unexpected environment key: ${key}`,
+    );
+  }
+  assert.deepEqual(envKeys.sort(), ["HOME", "LANG", "PATH", "TMPDIR"]);
+  assert.equal("PWD" in envObserved, false);
+  assert.equal("ARK_API_KEY" in envObserved, false);
+  assert.equal("SECRET_VALUE" in envObserved, false);
+  assert.equal("GITHUB_TOKEN" in envObserved, false);
+  assert.notEqual(envObserved.HOME, "/real/home");
+  assert.equal(envObserved.LANG, "C");
 
   const missing = new sandboxProcess.SandboxedProcessRunner({
     platform: "linux",
@@ -400,4 +488,108 @@ test("SandboxedProcessRunner builds Linux bwrap invocations, sanitizes env, and 
     () => initFailure.run({ argv: ["/bin/echo", "hi"], cwd: baseDir, timeoutMs: 1000 }),
     (error: unknown) => assertSandboxError(error, "SANDBOX_UNAVAILABLE", /sandbox/i),
   );
+
+  const execvpBwrap = join(baseDir, "execvp-bwrap");
+  await writeFile(
+    execvpBwrap,
+    '#!/bin/sh\necho "bwrap: execvp /missing/cmd: No such file or directory" >&2\nexit 1\n',
+    "utf8",
+  );
+  await chmod(execvpBwrap, 0o755);
+  const execvpRunner = new sandboxProcess.SandboxedProcessRunner({
+    platform: "linux",
+    protectedPaths: [protectedDir],
+    bwrapBinary: execvpBwrap,
+  });
+  const execvpResult = await execvpRunner.run({
+    argv: ["/bin/echo", "hi"],
+    cwd: baseDir,
+    timeoutMs: 1000,
+  });
+  assert.equal(execvpResult.exitCode, 1);
+  assert.equal(execvpResult.signal, null);
+  assert.equal(execvpResult.timedOut, false);
+  assert.match(execvpResult.outputSummary, /execvp \/missing\/cmd/);
+});
+
+test("SandboxedProcessRunner kills Linux new-session descendants on timeout and abort", async (t) => {
+  const { sandboxProcess } = await loadSandboxModules();
+  const baseDir = await makeTempDir(t, "loomcode-task-004-linux-tree-");
+  const protectedDir = join(baseDir, "protected");
+  await mkdir(protectedDir, { recursive: true });
+  const directPidFile = join(baseDir, "direct.pid");
+  const grandchildPidFile = join(baseDir, "grandchild.pid");
+  const innerScript = [
+    'import { spawn } from "node:child_process";',
+    'import { writeFileSync } from "node:fs";',
+    `writeFileSync(${JSON.stringify(directPidFile)}, String(process.pid));`,
+    'const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });',
+    `writeFileSync(${JSON.stringify(grandchildPidFile)}, String(child.pid));`,
+    "setInterval(() => {}, 1000);",
+  ].join("\n");
+  const spawningBwrap = join(baseDir, "spawning-bwrap.cjs");
+  await writeFile(
+    spawningBwrap,
+    [
+      "#!/usr/bin/env node",
+      'const { spawn } = require("node:child_process");',
+      "const args = process.argv.slice(2);",
+      'const separator = args.indexOf("--");',
+      "const command = args.slice(separator + 1);",
+      'spawn(command[0], command.slice(1), { stdio: "ignore", detached: true });',
+      "setInterval(() => {}, 1000);",
+    ].join("\n"),
+    "utf8",
+  );
+  await chmod(spawningBwrap, 0o755);
+  t.after(async () => {
+    for (const file of [directPidFile, grandchildPidFile]) {
+      try {
+        const pid = Number(await readFile(file, "utf8"));
+        if (Number.isInteger(pid) && pid > 0) {
+          process.kill(pid, "SIGKILL");
+        }
+      } catch {
+        // Process already gone or pid file not written.
+      }
+    }
+  });
+  const runner = new sandboxProcess.SandboxedProcessRunner({
+    platform: "linux",
+    protectedPaths: [protectedDir],
+    bwrapBinary: spawningBwrap,
+  });
+
+  const timeoutResult = await runner.run({
+    argv: [process.execPath, "--input-type=module", "-e", innerScript],
+    cwd: baseDir,
+    timeoutMs: 700,
+  });
+  assert.equal(timeoutResult.timedOut, true);
+  assert.equal(timeoutResult.aborted, false);
+  assert.equal(timeoutResult.signal, "SIGKILL");
+  const directPid = Number(await readFile(directPidFile, "utf8"));
+  const grandchildPid = Number(await readFile(grandchildPidFile, "utf8"));
+  assert.ok(Number.isInteger(directPid) && directPid > 0);
+  assert.ok(Number.isInteger(grandchildPid) && grandchildPid > 0);
+  await waitForDead(grandchildPid);
+  await waitForDead(directPid);
+
+  await rm(directPidFile, { force: true });
+  await rm(grandchildPidFile, { force: true });
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(), 500);
+  const abortResult = await runner.run({
+    argv: [process.execPath, "--input-type=module", "-e", innerScript],
+    cwd: baseDir,
+    timeoutMs: 5000,
+    signal: controller.signal,
+  });
+  assert.equal(abortResult.aborted, true);
+  assert.equal(abortResult.timedOut, false);
+  assert.equal(abortResult.signal, "SIGKILL");
+  const abortedDirectPid = Number(await readFile(directPidFile, "utf8"));
+  const abortedGrandchildPid = Number(await readFile(grandchildPidFile, "utf8"));
+  await waitForDead(abortedGrandchildPid);
+  await waitForDead(abortedDirectPid);
 });

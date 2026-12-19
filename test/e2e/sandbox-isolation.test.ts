@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdir, mkdtemp, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rmdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 
 import { hasRealSandbox, loadSandboxModules } from "../helpers/sandbox.ts";
@@ -102,10 +102,19 @@ test("real sandbox denies network access while default worktree root remains acc
   }
 
   const worktreeParent = join(homedir(), ".local/share/opencode/loomcode/worktrees/loomcode");
+  const createdParents: string[] = [];
+  let cursor = worktreeParent;
+  while (cursor !== homedir() && cursor !== dirname(cursor) && !existsSync(cursor)) {
+    createdParents.push(cursor);
+    cursor = dirname(cursor);
+  }
   await mkdir(worktreeParent, { recursive: true });
   const worktreeDir = await mkdtemp(join(worktreeParent, "task-004-sandbox-"));
   t.after(async () => {
     await rm(worktreeDir, { recursive: true, force: true });
+    for (const dir of createdParents) {
+      await rmdir(dir).catch(() => undefined);
+    }
   });
   const worktreeFile = join(worktreeDir, "probe.txt");
   await writeFile(worktreeFile, "WORKTREE_OK\n", "utf8");
@@ -120,44 +129,82 @@ test("real sandbox denies network access while default worktree root remains acc
   assert.equal(accessible.outputSummary.includes("Operation not permitted"), false);
 });
 
-test("real sandbox denies keychain CLI execution and keychain IPC", async (t) => {
+test("real sandbox denies platform credential CLI execution and credential IPC", async (t) => {
   if (!hasRealSandbox()) {
     t.skip("OS sandbox is not available on this platform");
     return;
   }
   const { sandboxProcess } = await loadSandboxModules();
-  const baseDir = await makeTempDir(t, "loomcode-task-004-keychain-");
+  const baseDir = await makeTempDir(t, "loomcode-task-004-credentials-");
   const protectedDir = join(baseDir, "protected");
   await mkdir(protectedDir, { recursive: true });
   const runner = new sandboxProcess.SandboxedProcessRunner({
     protectedPaths: [protectedDir],
   });
 
-  const cli = await runner.run({
-    argv: ["/usr/bin/security", "list-keychains"],
-    cwd: baseDir,
-    timeoutMs: 5000,
-  });
-  assert.notEqual(cli.exitCode, 0);
-  assert.equal(cli.stdout.includes("/Library/Keychains"), false);
-
-  if (process.platform === "darwin" && existsSync("/usr/bin/python3")) {
-    const ipcScript = [
-      "import ctypes, sys",
-      'security = ctypes.CDLL("/System/Library/Frameworks/Security.framework/Security")',
-      "security.SecKeychainCopyDefault.argtypes = [ctypes.POINTER(ctypes.c_void_p)]",
-      "security.SecKeychainCopyDefault.restype = ctypes.c_int32",
-      "ref = ctypes.c_void_p()",
-      "status = security.SecKeychainCopyDefault(ctypes.byref(ref))",
-      'print("SECURITY_STATUS", status)',
-      "sys.exit(0 if status == 0 else 1)",
-    ].join("\n");
-    const ipc = await runner.run({
-      argv: ["/usr/bin/python3", "-c", ipcScript],
+  if (process.platform === "darwin") {
+    const cli = await runner.run({
+      argv: ["/usr/bin/security", "list-keychains"],
       cwd: baseDir,
       timeoutMs: 5000,
     });
-    assert.notEqual(ipc.exitCode, 0);
-    assert.equal(ipc.stdout.includes("SECURITY_STATUS 0"), false);
+    assert.notEqual(cli.exitCode, 0);
+    assert.equal(cli.stdout.includes("/Library/Keychains"), false);
+
+    if (existsSync("/usr/bin/python3")) {
+      const ipcScript = [
+        "import ctypes, sys",
+        'security = ctypes.CDLL("/System/Library/Frameworks/Security.framework/Security")',
+        "security.SecKeychainCopyDefault.argtypes = [ctypes.POINTER(ctypes.c_void_p)]",
+        "security.SecKeychainCopyDefault.restype = ctypes.c_int32",
+        "ref = ctypes.c_void_p()",
+        "status = security.SecKeychainCopyDefault(ctypes.byref(ref))",
+        'print("SECURITY_STATUS", status)',
+        "sys.exit(0 if status == 0 else 1)",
+      ].join("\n");
+      const ipc = await runner.run({
+        argv: ["/usr/bin/python3", "-c", ipcScript],
+        cwd: baseDir,
+        timeoutMs: 5000,
+      });
+      assert.notEqual(ipc.exitCode, 0);
+      assert.equal(ipc.stdout.includes("SECURITY_STATUS 0"), false);
+    }
+    return;
+  }
+
+  if (process.platform === "linux") {
+    const fakeCredentialTool = join(baseDir, "fake-secret-tool");
+    await writeFile(fakeCredentialTool, "#!/bin/sh\necho CREDENTIAL_TOOL_LEAKED\n", "utf8");
+    await chmod(fakeCredentialTool, 0o755);
+    const linuxRunner = new sandboxProcess.SandboxedProcessRunner({
+      platform: "linux",
+      protectedPaths: [protectedDir],
+      credentialTools: [fakeCredentialTool],
+    });
+    const cli = await linuxRunner.run({
+      argv: [fakeCredentialTool, "--version"],
+      cwd: baseDir,
+      timeoutMs: 5000,
+    });
+    assert.notEqual(cli.exitCode, 0);
+    assert.equal(cli.stdout.includes("CREDENTIAL_TOOL_LEAKED"), false);
+    assert.equal(cli.outputSummary.includes("CREDENTIAL_TOOL_LEAKED"), false);
+
+    const uid = typeof process.getuid === "function" ? process.getuid() : 0;
+    const dbusScript = [
+      'import { existsSync } from "node:fs";',
+      `const paths = ["/run/dbus/system_bus_socket", "/run/user/${uid}/bus"];`,
+      "const visible = paths.filter((path) => existsSync(path));",
+      "console.log(JSON.stringify({ visible }));",
+    ].join("\n");
+    const dbus = await linuxRunner.run({
+      argv: [process.execPath, "--input-type=module", "-e", dbusScript],
+      cwd: baseDir,
+      timeoutMs: 5000,
+    });
+    assert.equal(dbus.exitCode, 0, dbus.stderr);
+    const parsed = JSON.parse(dbus.stdout.trim()) as { visible: string[] };
+    assert.deepEqual(parsed.visible, []);
   }
 });

@@ -69,6 +69,7 @@ export interface SandboxedProcessRunnerOptionsLike {
   protectedPaths?: string[];
   sandboxExecBinary?: string;
   bwrapBinary?: string;
+  credentialTools?: string[];
   baseEnv?: Record<string, string | undefined>;
   now?: () => Date;
 }

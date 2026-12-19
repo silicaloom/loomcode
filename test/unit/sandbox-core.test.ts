@@ -66,6 +66,29 @@ test("redactSecrets redacts built-in token, authorization, and secret assignment
   assert.match(redacted, /\[REDACTED\]/);
   assert.match(redacted, /normal output 123/);
   assert.equal(coreSandbox.redactSecrets("plain output"), "plain output");
+
+  const structuredSecrets = [
+    "colon-github-secret",
+    "colon-ark-secret",
+    "quoted-ark-secret",
+    "json-ark-secret",
+    "json-github-secret",
+    "single-quoted-openai-secret",
+  ];
+  const structuredInput = [
+    `GITHUB_TOKEN: ${structuredSecrets[0]}`,
+    `ARK_API_KEY: ${structuredSecrets[1]}`,
+    `ARK_API_KEY="${structuredSecrets[2]}"`,
+    `{"ARK_API_KEY":"${structuredSecrets[3]}","GITHUB_TOKEN":"${structuredSecrets[4]}"}`,
+    `OPENAI_API_KEY='${structuredSecrets[5]}'`,
+  ].join("\n");
+  const structuredRedacted = coreSandbox.redactSecrets(structuredInput);
+  for (const secret of structuredSecrets) {
+    assert.equal(structuredRedacted.includes(secret), false, `structured secret leaked: ${secret}`);
+  }
+  assert.ok(structuredRedacted.includes('ARK_API_KEY="[REDACTED]"'));
+  assert.ok(structuredRedacted.includes('"ARK_API_KEY":"[REDACTED]"'));
+  assert.ok(structuredRedacted.includes("OPENAI_API_KEY='[REDACTED]'"));
 });
 
 test("buildSandboxEnvironment uses only the fixed allowlist and overrides HOME/TMPDIR", async () => {
@@ -463,6 +486,85 @@ test("verification core validates check inputs, builds bound payloads, and compu
   });
   assert.equal(abortedPayload.passed, false);
   assert.match(String(abortedPayload.outputSummary), /abort/i);
+
+  for (const failedRun of [
+    { ...successRun, exitCode: 0, timedOut: true, outputSummary: "zero-timeout" },
+    { ...successRun, exitCode: 0, aborted: true, outputSummary: "zero-abort" },
+    { ...successRun, exitCode: 0, signal: "SIGTERM", outputSummary: "zero-signal" },
+  ]) {
+    const normalizedFailed = coreVerification.buildVerificationPayload({
+      ...normalized,
+      run: failedRun,
+    });
+    assert.equal(normalizedFailed.passed, false);
+    assert.equal(typeof normalizedFailed.exitCode, "number");
+    assert.notEqual(normalizedFailed.exitCode, 0);
+  }
+
+  const deduplicated = coreVerification.buildVerificationPayload({
+    ...normalized,
+    run: {
+      ...successRun,
+      exitCode: null,
+      signal: "SIGKILL",
+      aborted: true,
+      outputSummary: "[aborted]",
+    },
+  });
+  assert.equal(deduplicated.outputSummary, "[aborted]\n[signal SIGKILL]");
+
+  const bounded = coreVerification.buildVerificationPayload({
+    ...normalized,
+    maxOutputBytes: 16,
+    run: {
+      ...successRun,
+      exitCode: null,
+      signal: "SIGKILL",
+      timedOut: true,
+      outputSummary: "partial output",
+    },
+  });
+  assert.ok(String(bounded.outputSummary).length <= 16);
+  assert.match(String(bounded.outputSummary), /timed out/i);
+
+  const emptyOutput = coreVerification.buildVerificationPayload({
+    ...normalized,
+    maxOutputBytes: 32,
+    run: {
+      ...successRun,
+      exitCode: null,
+      signal: "SIGKILL",
+      timedOut: true,
+      outputSummary: "",
+    },
+  });
+  assert.equal(emptyOutput.outputSummary, "[timed out] [signal SIGKILL]");
+
+  const markerOnlyBudget = coreVerification.buildVerificationPayload({
+    ...normalized,
+    maxOutputBytes: 12,
+    run: {
+      ...successRun,
+      exitCode: null,
+      signal: "SIGKILL",
+      timedOut: true,
+      outputSummary: "hello",
+    },
+  });
+  assert.equal(markerOnlyBudget.outputSummary, "[timed out]");
+
+  const tooSmallForMarker = coreVerification.buildVerificationPayload({
+    ...normalized,
+    maxOutputBytes: 5,
+    run: {
+      ...successRun,
+      exitCode: null,
+      signal: "SIGKILL",
+      timedOut: true,
+      outputSummary: "",
+    },
+  });
+  assert.equal(tooSmallForMarker.outputSummary, "[time");
 });
 
 test("sandbox core validation covers malformed signal-like values and profile edge cases", async () => {

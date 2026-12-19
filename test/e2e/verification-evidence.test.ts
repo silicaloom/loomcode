@@ -164,9 +164,51 @@ test("VerificationEvidenceProducer runs sandboxed checks and persists signed sub
   assert.deepEqual(storedCandidate, candidateResult.envelope);
   assert.equal(await adapter.subjectTreeSha(prepared.path, commitSha), subjectTreeSha);
 
+  const abortedController = new AbortController();
+  abortedController.abort();
+  const abortedResult = await producer.runCheck({
+    checkName: "lint",
+    argv: [process.execPath, "-e", "console.log('must-not-run')"],
+    cwd: prepared.path,
+    timeoutMs: 5000,
+    commitSha,
+    baseCommitSha: releaseSha,
+    treeKind: "subject",
+    subjectTreeSha,
+    runId: "run-aborted-1",
+    signal: abortedController.signal,
+  });
+  const expectedAbortedPath = `.loom/evidence/verification/${subjectTreeSha}-run-aborted-1.json`;
+  assert.equal(abortedResult.evidencePath, expectedAbortedPath);
+  assert.equal(abortedResult.run.aborted, true);
+  assert.equal(abortedResult.run.timedOut, false);
+  assert.equal(abortedResult.run.exitCode, null);
+  assert.equal(abortedResult.payload.passed, false);
+  assert.equal(abortedResult.payload.exitCode, 1);
+  assert.equal(abortedResult.payload.outputSummary, "[aborted]");
+  evidence.validateVerificationPayload(abortedResult.payload);
+  evidence.verifySignedEnvelope(
+    abortedResult.envelope,
+    (domain, payload, signature, fingerprint) =>
+      keySetup.provider.verifyPlugin(domain, payload, signature, fingerprint),
+    {
+      domain: evidence.DOMAINS.pluginVerification,
+      signerKind: "plugin",
+      fingerprint: keySetup.provider.pluginKeyFingerprint(),
+      validatePayload: evidence.validateVerificationPayload,
+    },
+  );
+  const storedAborted = JSON.parse(await workspace.readFile(expectedAbortedPath)) as Record<
+    string,
+    unknown
+  >;
+  assert.deepEqual(storedAborted, abortedResult.envelope);
+  assert.equal(await adapter.subjectTreeSha(prepared.path, commitSha), subjectTreeSha);
+
   const evidenceFiles = await workspace.listEvidence();
   assert.ok(evidenceFiles.includes(expectedSubjectPath));
   assert.ok(evidenceFiles.includes(expectedCandidatePath));
+  assert.ok(evidenceFiles.includes(expectedAbortedPath));
 
   await assert.rejects(
     () =>
