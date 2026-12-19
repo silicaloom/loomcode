@@ -188,14 +188,14 @@ export class DefaultGitHubAuthResolver implements GitHubAuthResolver {
     token: string,
     secrets: readonly (string | undefined)[],
   ): Promise<GitHubAuthResolution> {
-    const gateway = this.#gatewayFactory.createRest({
-      repository: this.#repository,
-      token,
-      ...(this.#apiBaseUrl !== undefined ? { apiBaseUrl: this.#apiBaseUrl } : {}),
-      ...(this.#fetchImpl !== undefined ? { fetchImpl: this.#fetchImpl } : {}),
-      ...(this.#timeoutMs !== undefined ? { timeoutMs: this.#timeoutMs } : {}),
-    });
     try {
+      const gateway = this.#gatewayFactory.createRest({
+        repository: this.#repository,
+        token,
+        ...(this.#apiBaseUrl !== undefined ? { apiBaseUrl: this.#apiBaseUrl } : {}),
+        ...(this.#fetchImpl !== undefined ? { fetchImpl: this.#fetchImpl } : {}),
+        ...(this.#timeoutMs !== undefined ? { timeoutMs: this.#timeoutMs } : {}),
+      });
       const auth = await gateway.validateAuth();
       return { source, gateway, auth };
     } catch (error) {
@@ -204,13 +204,13 @@ export class DefaultGitHubAuthResolver implements GitHubAuthResolver {
   }
 
   async #resolveGh(): Promise<GitHubAuthResolution> {
-    const gateway = this.#gatewayFactory.createGh({
-      repository: this.#repository,
-      ...(this.#ghBinary !== undefined ? { ghBinary: this.#ghBinary } : {}),
-      environment: this.#environment,
-      ...(this.#timeoutMs !== undefined ? { timeoutMs: this.#timeoutMs } : {}),
-    });
     try {
+      const gateway = this.#gatewayFactory.createGh({
+        repository: this.#repository,
+        ...(this.#ghBinary !== undefined ? { ghBinary: this.#ghBinary } : {}),
+        environment: this.#environment,
+        ...(this.#timeoutMs !== undefined ? { timeoutMs: this.#timeoutMs } : {}),
+      });
       const auth = await gateway.validateAuth();
       return { source: "gh-cli", gateway, auth };
     } catch (error) {

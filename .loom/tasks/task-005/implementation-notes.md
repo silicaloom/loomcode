@@ -15,6 +15,12 @@
 - Added `DefaultGitHubAuthResolver` in `src/adapters/github-auth-resolver.ts` implementing deterministic precedence `GITHUB_TOKEN` (trimmed) -> active OpenCode GitHub integration credential (valid non-expired oauth or non-empty key via REST; `external` or absent routes to `gh`) -> authenticated `gh` CLI. Invalid/expired/malformed/throwing integration credentials and invalid/read-only configured tokens fail closed with no fallback; all resolved gateways validate identity, configured repository match, and write permission before use; auth errors are normalized and secrets redacted.
 - Added unit tests covering core validation/redaction/reconciliation and auth resolver precedence/fail-closed behavior with injected gateway factories, plus e2e tests covering the full REST contract against a local HTTP server, the full `gh` CLI contract against an executable shim, REST/gh error/timeout/network/malformed-output/redaction normalization, partial review-post retries, duplicate/missing/mismatched reconciliation rejection, concurrent posts/merges, and the full fake gateway contract with failure/race injection.
 
+## Review round 1 fixes
+
+- Fixed paging for list/reconciliation reads shared by both REST and `gh` adapters: `listPullRequests`, `getPullRequestReviews`, `getPullRequestComments`, `getCommitStatuses`, and `getCheckRuns` now request `per_page=100` and iterate pages until a short page/empty page or (for status/check-run objects) `total_count` is reached, with a defensive page cap. The local HTTP fake server now paginates these endpoints with GitHub's default 30-item page size, and multi-page e2e tests cover REST and `gh` returns and cross-page `postReview` reconciliation without duplicate writes.
+- Normalized `listPullRequests({ head })` plain branch names to `${owner}:${head}` for GitHub's required `user:ref-name` filter semantics; the local server now mirrors real GitHub behavior (ignores unqualified `head` filters) and tests assert the qualified query parameter and filtered results for REST/`gh`.
+- Hardened validation and normalization: rejected `.`/`..` repository path segments, normalized non-string `ghBinary` constructor failures to `GITHUB_INVALID_REQUEST`, normalized gateway-factory construction failures in the auth resolver as redacted `GITHUB_AUTH_INVALID` failures, and merged legacy `contexts` plus newer `checks` entries when reading branch protection rules.
+
 ## Verification
 
 See `.loom/evidence/verification/task-005-bootstrap.md` and `.loom/evidence/tdd/task-005-bootstrap.md`.

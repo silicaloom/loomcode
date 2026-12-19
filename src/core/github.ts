@@ -184,6 +184,12 @@ export function parseGitHubRepository(repository: string): GitHubRepositoryParts
       "repository owner and name must contain only letters, digits, '.', '_', or '-'",
     );
   }
+  if (owner === "." || owner === ".." || name === "." || name === "..") {
+    throw invalidRequest(
+      "github.repository",
+      "repository owner and name must not be '.' or '..' path segments",
+    );
+  }
   return { owner, name, fullName: `${owner}/${name}` };
 }
 

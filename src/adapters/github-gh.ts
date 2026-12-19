@@ -100,9 +100,15 @@ export class GhCliGateway extends GitHubGatewayBase {
 
   constructor(options: GhCliGatewayOptions) {
     super(options.repository);
-    const ghBinary = options.ghBinary?.trim() || "gh";
-    if (typeof ghBinary !== "string" || ghBinary.length === 0) {
-      throw invalidOptions("github.ghBinary", "ghBinary must be a non-empty string");
+    let ghBinary = "gh";
+    if (options.ghBinary !== undefined) {
+      if (typeof options.ghBinary !== "string") {
+        throw invalidOptions("github.ghBinary", "ghBinary must be a non-empty string");
+      }
+      const trimmed = options.ghBinary.trim();
+      if (trimmed.length > 0) {
+        ghBinary = trimmed;
+      }
     }
     this.#ghBinary = ghBinary;
     const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;

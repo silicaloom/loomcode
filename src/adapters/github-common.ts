@@ -34,6 +34,8 @@ import type {
 } from "../ports/github.ts";
 
 const GIT_SHA_PATTERN = /^[0-9a-f]{40}$/;
+const LIST_PAGE_SIZE = 100;
+const MAX_LIST_PAGES = 1000;
 const MERGE_METHODS = new Set<GitHubMergeMethod>(["merge", "squash", "rebase"]);
 const PR_STATES = new Set(["open", "closed"]);
 const FILTER_STATES = new Set(["open", "closed", "all"]);
@@ -590,6 +592,69 @@ export abstract class GitHubGatewayBase implements GitHubGateway {
     );
   }
 
+  #pagePath(path: string, params: URLSearchParams, page: number): string {
+    const query = new URLSearchParams(params);
+    query.set("per_page", String(LIST_PAGE_SIZE));
+    query.set("page", String(page));
+    return `${path}?${query.toString()}`;
+  }
+
+  async #requestAllPages(
+    path: string,
+    params: URLSearchParams,
+    operation: string,
+    fieldPath: string,
+  ): Promise<unknown[]> {
+    const items: unknown[] = [];
+    for (let page = 1; page <= MAX_LIST_PAGES; page += 1) {
+      const raw = await this.request(
+        "GET",
+        this.#pagePath(path, params, page),
+        undefined,
+        operation,
+      );
+      const pageItems = requireArray(raw, fieldPath);
+      items.push(...pageItems);
+      if (pageItems.length < LIST_PAGE_SIZE) {
+        return items;
+      }
+    }
+    throw invalidResponse(fieldPath, `${fieldPath} pagination exceeded ${MAX_LIST_PAGES} pages`);
+  }
+
+  async #requestAllPagesFromObject(
+    path: string,
+    params: URLSearchParams,
+    operation: string,
+    fieldPath: string,
+    key: string,
+  ): Promise<unknown[]> {
+    const items: unknown[] = [];
+    for (let page = 1; page <= MAX_LIST_PAGES; page += 1) {
+      const raw = await this.request(
+        "GET",
+        this.#pagePath(path, params, page),
+        undefined,
+        operation,
+      );
+      const record = requireRecord(raw, fieldPath);
+      const pageItems = requireArray(record[key], `${fieldPath}.${key}`);
+      items.push(...pageItems);
+      const totalCount = record.total_count;
+      if (
+        typeof totalCount === "number" &&
+        Number.isFinite(totalCount) &&
+        items.length >= totalCount
+      ) {
+        return items;
+      }
+      if (pageItems.length < LIST_PAGE_SIZE) {
+        return items;
+      }
+    }
+    throw invalidResponse(fieldPath, `${fieldPath} pagination exceeded ${MAX_LIST_PAGES} pages`);
+  }
+
   async listPullRequests(filters: GitHubPullRequestFilters = {}): Promise<GitHubPullRequest[]> {
     if (!isRecord(filters)) {
       throw invalidRequest("github.pullRequest", "pull request filters must be an object");
@@ -608,41 +673,38 @@ export abstract class GitHubGatewayBase implements GitHubGateway {
       );
     }
     if (filters.head !== undefined) {
-      params.set(
-        "head",
-        requireNonEmptyInput(filters.head, "github.pullRequest.head", "head branch"),
-      );
+      const head = requireNonEmptyInput(filters.head, "github.pullRequest.head", "head branch");
+      params.set("head", head.includes(":") ? head : `${this.repository.owner}:${head}`);
     }
-    const query = params.toString();
-    const raw = await this.request(
-      "GET",
-      `/repos/${this.repository.owner}/${this.repository.name}/pulls${query.length > 0 ? `?${query}` : ""}`,
-      undefined,
+    const raw = await this.#requestAllPages(
+      `/repos/${this.repository.owner}/${this.repository.name}/pulls`,
+      params,
       "listPullRequests",
+      "github.pullRequests",
     );
-    return requireArray(raw, "github.pullRequests").map(normalizePullRequest);
+    return raw.map(normalizePullRequest);
   }
 
   async getPullRequestReviews(number: number): Promise<GitHubReview[]> {
     const pullNumber = requirePositiveIntegerInput(number, "github.review", "pull request number");
-    const raw = await this.request(
-      "GET",
+    const raw = await this.#requestAllPages(
       `/repos/${this.repository.owner}/${this.repository.name}/pulls/${pullNumber}/reviews`,
-      undefined,
+      new URLSearchParams(),
       "getPullRequestReviews",
+      "github.reviews",
     );
-    return requireArray(raw, "github.reviews").map(normalizeReview);
+    return raw.map(normalizeReview);
   }
 
   async getPullRequestComments(number: number): Promise<GitHubComment[]> {
     const pullNumber = requirePositiveIntegerInput(number, "github.comment", "pull request number");
-    const raw = await this.request(
-      "GET",
+    const raw = await this.#requestAllPages(
       `/repos/${this.repository.owner}/${this.repository.name}/issues/${pullNumber}/comments`,
-      undefined,
+      new URLSearchParams(),
       "getPullRequestComments",
+      "github.comments",
     );
-    return requireArray(raw, "github.comments").map(normalizeComment);
+    return raw.map(normalizeComment);
   }
 
   async #withReviewLock<T>(number: number, operation: () => Promise<T>): Promise<T> {
@@ -783,30 +845,26 @@ export abstract class GitHubGatewayBase implements GitHubGateway {
 
   async getCommitStatuses(sha: string): Promise<GitHubCommitStatus[]> {
     const commitSha = requireGitShaInput(sha, "github.commitStatus", "commit SHA");
-    const raw = requireRecord(
-      await this.request(
-        "GET",
-        `/repos/${this.repository.owner}/${this.repository.name}/commits/${commitSha}/status`,
-        undefined,
-        "getCommitStatuses",
-      ),
+    const raw = await this.#requestAllPagesFromObject(
+      `/repos/${this.repository.owner}/${this.repository.name}/commits/${commitSha}/status`,
+      new URLSearchParams(),
+      "getCommitStatuses",
       "github.commitStatus",
+      "statuses",
     );
-    return requireArray(raw.statuses, "github.commitStatus.statuses").map(normalizeCommitStatus);
+    return raw.map(normalizeCommitStatus);
   }
 
   async getCheckRuns(sha: string): Promise<GitHubCheckRun[]> {
     const commitSha = requireGitShaInput(sha, "github.checkRun", "commit SHA");
-    const raw = requireRecord(
-      await this.request(
-        "GET",
-        `/repos/${this.repository.owner}/${this.repository.name}/commits/${commitSha}/check-runs`,
-        undefined,
-        "getCheckRuns",
-      ),
+    const raw = await this.#requestAllPagesFromObject(
+      `/repos/${this.repository.owner}/${this.repository.name}/commits/${commitSha}/check-runs`,
+      new URLSearchParams(),
+      "getCheckRuns",
       "github.checkRun",
+      "check_runs",
     );
-    return requireArray(raw.check_runs, "github.checkRun.check_runs").map(normalizeCheckRun);
+    return raw.map(normalizeCheckRun);
   }
 
   async getBranchRules(branch: string): Promise<GitHubBranchRules> {
@@ -842,7 +900,13 @@ export abstract class GitHubGatewayBase implements GitHubGateway {
     const requiredChecks: string[] = [];
     if (requiredStatusChecks) {
       const contexts = requiredStatusChecks.contexts;
-      if (Array.isArray(contexts)) {
+      if (contexts !== undefined && contexts !== null) {
+        if (!Array.isArray(contexts)) {
+          throw invalidResponse(
+            "github.branchRules.required_status_checks.contexts",
+            "required status check contexts must be an array of strings",
+          );
+        }
         for (const context of contexts) {
           if (typeof context !== "string") {
             throw invalidResponse(
@@ -854,8 +918,16 @@ export abstract class GitHubGatewayBase implements GitHubGateway {
             requiredChecks.push(context);
           }
         }
-      } else if (Array.isArray(requiredStatusChecks.checks)) {
-        for (const check of requiredStatusChecks.checks) {
+      }
+      const checks = requiredStatusChecks.checks;
+      if (checks !== undefined && checks !== null) {
+        if (!Array.isArray(checks)) {
+          throw invalidResponse(
+            "github.branchRules.required_status_checks.checks",
+            "required status check checks must be an array",
+          );
+        }
+        for (const check of checks) {
           const checkRecord = requireRecord(
             check,
             "github.branchRules.required_status_checks.checks",
