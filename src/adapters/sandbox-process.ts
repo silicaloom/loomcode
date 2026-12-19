@@ -1,5 +1,5 @@
-import { spawn } from "node:child_process";
-import { constants as fsConstants } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { constants as fsConstants, readdirSync, readFileSync } from "node:fs";
 import { access, mkdtemp, realpath, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -11,6 +11,7 @@ import {
   buildSandboxEnvironment,
   DEFAULT_LINUX_CREDENTIAL_TOOLS,
   redactSecrets,
+  summarizeSandboxOutput,
   validateSandboxRequest,
 } from "../core/sandbox.ts";
 import type { SandboxPort, SandboxRunRequest, SandboxRunResult } from "../ports/process.ts";
@@ -20,6 +21,7 @@ export interface SandboxedProcessRunnerOptions {
   protectedPaths?: string[];
   sandboxExecBinary?: string;
   bwrapBinary?: string;
+  credentialTools?: string[];
   baseEnv?: Record<string, string | undefined>;
   now?: () => Date;
 }
@@ -68,42 +70,157 @@ async function existingCredentialTools(candidates: readonly string[]): Promise<s
   return existing;
 }
 
+interface ProcessEntry {
+  pid: number;
+  ppid: number;
+  pgid: number;
+}
+
+function readProcessTable(): ProcessEntry[] | null {
+  if (process.platform === "linux") {
+    try {
+      const table: ProcessEntry[] = [];
+      for (const entry of readdirSync("/proc")) {
+        if (!/^\d+$/.test(entry)) {
+          continue;
+        }
+        let statText: string;
+        try {
+          statText = readFileSync(`/proc/${entry}/stat`, "utf8");
+        } catch {
+          continue;
+        }
+        const closing = statText.lastIndexOf(")");
+        if (closing < 0) {
+          continue;
+        }
+        const fields = statText
+          .slice(closing + 2)
+          .trim()
+          .split(/\s+/);
+        if (fields.length < 3) {
+          continue;
+        }
+        const pid = Number(entry);
+        const ppid = Number(fields[1]);
+        const pgid = Number(fields[2]);
+        if (Number.isInteger(pid) && Number.isInteger(ppid) && Number.isInteger(pgid)) {
+          table.push({ pid, ppid, pgid });
+        }
+      }
+      return table;
+    } catch {
+      // Fall through to ps when /proc is unavailable.
+    }
+  }
+  for (const psBinary of ["ps", "/bin/ps", "/usr/bin/ps"]) {
+    try {
+      const output = execFileSync(psBinary, ["-eo", "pid=,ppid=,pgid="], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+      const table: ProcessEntry[] = [];
+      for (const line of output.split("\n")) {
+        const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s*$/.exec(line);
+        if (match) {
+          table.push({
+            pid: Number(match[1]),
+            ppid: Number(match[2]),
+            pgid: Number(match[3]),
+          });
+        }
+      }
+      return table;
+    } catch {
+      // Try the next ps location.
+    }
+  }
+  return null;
+}
+
+function collectDescendants(rootPid: number, table: ProcessEntry[]): ProcessEntry[] {
+  const children = new Map<number, ProcessEntry[]>();
+  for (const entry of table) {
+    const existing = children.get(entry.ppid);
+    if (existing) {
+      existing.push(entry);
+    } else {
+      children.set(entry.ppid, [entry]);
+    }
+  }
+  const descendants: ProcessEntry[] = [];
+  const queue: number[] = [rootPid];
+  const seen = new Set<number>([rootPid]);
+  while (queue.length > 0) {
+    const current = queue.shift() as number;
+    for (const child of children.get(current) ?? []) {
+      if (seen.has(child.pid)) {
+        continue;
+      }
+      seen.add(child.pid);
+      descendants.push(child);
+      queue.push(child.pid);
+    }
+  }
+  return descendants;
+}
+
+function killProcessTree(rootPid: number): void {
+  const table = readProcessTable();
+  const descendants = table === null ? [] : collectDescendants(rootPid, table);
+  const groups = new Set<number>();
+  for (const entry of descendants) {
+    if (entry.pgid > 1 && entry.pgid !== process.pid) {
+      groups.add(entry.pgid);
+    }
+  }
+  // Kill descendant process groups first so children started in a new session
+  // (bwrap --new-session) cannot survive after their parents are reaped.
+  for (const pgid of groups) {
+    try {
+      process.kill(-pgid, "SIGKILL");
+    } catch {
+      // Group already exited.
+    }
+  }
+  for (const entry of [...descendants].reverse()) {
+    try {
+      process.kill(entry.pid, "SIGKILL");
+    } catch {
+      // Process already exited.
+    }
+  }
+  try {
+    process.kill(-rootPid, "SIGKILL");
+  } catch {
+    // Root group already exited.
+  }
+  try {
+    process.kill(rootPid, "SIGKILL");
+  } catch {
+    // Root process already exited.
+  }
+}
+
+function isLinuxSandboxInitFailure(stderr: string): boolean {
+  return /^bwrap:(?!\s*execvp\b).*(?:setting up (?:uid|gid) map|namespace|mount|pivot_root|seccomp|Operation not permitted|Permission denied|Can't find source path|Failed to)/im.test(
+    stderr,
+  );
+}
+
 function formatOutputSummary(raw: RawProcessResult, maxOutputBytes: number): string {
   const combined =
     raw.stdoutRaw.length > 0 && raw.stderrRaw.length > 0
       ? `${raw.stdoutRaw}\n${raw.stderrRaw}`
       : `${raw.stdoutRaw}${raw.stderrRaw}`;
-  let summary = redactSecrets(combined);
-  const markers: string[] = [];
-  if (raw.timedOut) {
-    markers.push("[timed out]");
-  }
-  if (raw.aborted) {
-    markers.push("[aborted]");
-  }
-  if (raw.signal !== null) {
-    markers.push(`[signal ${raw.signal}]`);
-  }
-  if (raw.truncated) {
-    markers.push("[truncated]");
-  }
-  if (markers.length === 0) {
-    return summary.slice(0, maxOutputBytes);
-  }
-  const markerText = markers.join(" ");
-  if (summary.length > 0) {
-    summary = `${summary}\n${markerText}`;
-  } else {
-    summary = markerText;
-  }
-  if (summary.length <= maxOutputBytes) {
-    return summary;
-  }
-  const suffix = ` ${markerText}`;
-  if (suffix.length >= maxOutputBytes) {
-    return summary.slice(0, maxOutputBytes);
-  }
-  return `${summary.slice(0, maxOutputBytes - suffix.length)}${suffix}`;
+  return summarizeSandboxOutput({
+    output: combined,
+    timedOut: raw.timedOut,
+    aborted: raw.aborted,
+    signal: raw.signal,
+    truncated: raw.truncated,
+    maxOutputBytes,
+  });
 }
 
 export class SandboxedProcessRunner implements SandboxPort {
@@ -111,6 +228,7 @@ export class SandboxedProcessRunner implements SandboxPort {
   readonly #protectedPaths: string[];
   readonly #sandboxExecBinary: string;
   readonly #bwrapBinary: string;
+  readonly #credentialTools: string[];
   readonly #baseEnv: Record<string, string | undefined>;
   readonly #now: () => Date;
 
@@ -125,6 +243,7 @@ export class SandboxedProcessRunner implements SandboxPort {
     this.#protectedPaths = [...defaultProtectedPaths(), ...extraPaths];
     this.#sandboxExecBinary = options.sandboxExecBinary?.trim() || "/usr/bin/sandbox-exec";
     this.#bwrapBinary = options.bwrapBinary?.trim() || "bwrap";
+    this.#credentialTools = options.credentialTools ? [...options.credentialTools] : [];
     this.#baseEnv = options.baseEnv ?? process.env;
     this.#now = options.now ?? (() => new Date());
   }
@@ -182,7 +301,18 @@ export class SandboxedProcessRunner implements SandboxPort {
     }
 
     const sandboxBase = this.#platform === "linux" ? "/tmp" : tmpdir();
-    const sandboxHome = await mkdtemp(join(sandboxBase, "loomcode-sandbox-"));
+    let sandboxHome: string;
+    try {
+      sandboxHome = await mkdtemp(join(sandboxBase, "loomcode-sandbox-"));
+    } catch (error) {
+      throw new SandboxUnavailableError(
+        `Failed to create sandbox temporary home: ${redactSecrets(error instanceof Error ? error.message : String(error))}`,
+        {
+          path: "sandbox.home",
+          nextAction: "Ensure the system temporary directory is writable, then retry verification.",
+        },
+      );
+    }
     try {
       const env = buildSandboxEnvironment(this.#baseEnv, sandboxHome);
       let binary: string;
@@ -193,12 +323,16 @@ export class SandboxedProcessRunner implements SandboxPort {
         args = ["-p", profile, ...normalized.argv];
       } else {
         binary = await this.#resolveExecutable(this.#bwrapBinary, env.PATH);
-        const credentialTools = await existingCredentialTools(DEFAULT_LINUX_CREDENTIAL_TOOLS);
+        const credentialTools = await existingCredentialTools([
+          ...DEFAULT_LINUX_CREDENTIAL_TOOLS,
+          ...this.#credentialTools,
+        ]);
+        const innerEnv = Object.entries(env).map(([key, value]) => `${key}=${value}`);
         args = buildLinuxSandboxArgs({
           cwd,
           sandboxHome,
           protectedPaths: this.#protectedPaths,
-          argv: normalized.argv,
+          argv: [ENV_BINARY, "-i", ...innerEnv, ...normalized.argv],
           credentialTools,
         });
       }
@@ -219,7 +353,11 @@ export class SandboxedProcessRunner implements SandboxPort {
           },
         );
       }
-      if (this.#platform === "linux" && raw.exitCode !== 0 && /^bwrap:/m.test(raw.stderrRaw)) {
+      if (
+        this.#platform === "linux" &&
+        raw.exitCode !== 0 &&
+        isLinuxSandboxInitFailure(raw.stderrRaw)
+      ) {
         throw new SandboxUnavailableError(
           `Linux sandbox initialization failed: ${redactSecrets(raw.stderrRaw.trim())}`,
           {
@@ -315,19 +453,13 @@ export class SandboxedProcessRunner implements SandboxPort {
         stdio: ["ignore", "pipe", "pipe"],
       });
 
-      const killGroup = (signal: NodeJS.Signals): void => {
+      const killTree = (): void => {
         if (child.pid !== undefined) {
-          try {
-            process.kill(-child.pid, signal);
-            return;
-          } catch (error) {
-            if ((error as NodeJS.ErrnoException).code === "ESRCH") {
-              return;
-            }
-          }
+          killProcessTree(child.pid);
+          return;
         }
         try {
-          child.kill(signal);
+          child.kill("SIGKILL");
         } catch {
           // Process already exited; close event will report the final state.
         }
@@ -335,11 +467,11 @@ export class SandboxedProcessRunner implements SandboxPort {
 
       const timer = setTimeout(() => {
         timedOut = true;
-        killGroup("SIGKILL");
+        killTree();
       }, request.timeoutMs);
       const onAbort = (): void => {
         aborted = true;
-        killGroup("SIGKILL");
+        killTree();
       };
       const cleanup = (): void => {
         clearTimeout(timer);

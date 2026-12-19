@@ -35,6 +35,11 @@ export const DEFAULT_LINUX_CREDENTIAL_TOOLS = [
   "/usr/bin/gpg",
   "/usr/bin/gpg2",
   "/usr/bin/pass",
+  "/usr/bin/op",
+  "/usr/bin/bw",
+  "/usr/bin/keepassxc-cli",
+  "/usr/bin/kwallet-query",
+  "/usr/bin/keyring",
 ] as const;
 
 export interface SandboxRunRequestInput {
@@ -69,8 +74,11 @@ export interface LinuxSandboxArgsOptions {
 }
 
 const REDACTED = "[REDACTED]";
-const SECRET_ASSIGNMENT_PATTERN =
-  /\b((?:[A-Z][A-Z0-9_]*_)?(?:TOKEN|API_KEY|SECRET|PASSWORD)\s*=\s*)[^\s"'`]+/gi;
+const SECRET_KEY_PATTERN = "(?:[A-Z][A-Z0-9_]*_)?(?:TOKEN|API_KEY|SECRET|PASSWORD)";
+const SECRET_ASSIGNMENT_PATTERN = new RegExp(
+  `(["']?\\b${SECRET_KEY_PATTERN}\\b["']?\\s*[:=]\\s*)(?:"[^"\\n]*"|'[^'\\n]*'|[^\\s"'\`,;]+)`,
+  "gi",
+);
 const BEARER_PATTERN = /\bBearer\s+[A-Za-z0-9._~+/=-]+/gi;
 const GITHUB_TOKEN_PATTERN = /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]+/g;
 const GITHUB_PAT_PATTERN = /\bgithub_pat_[A-Za-z0-9_]+/g;
@@ -114,15 +122,69 @@ function isSignalLike(value: unknown): value is AbortSignal {
 }
 
 export function redactSecrets(input: string): string {
-  let redacted = input.replace(
-    SECRET_ASSIGNMENT_PATTERN,
-    (_match, prefix: string) => `${prefix}${REDACTED}`,
-  );
+  let redacted = input.replace(SECRET_ASSIGNMENT_PATTERN, (match, prefix: string) => {
+    const value = match.slice(prefix.length);
+    const first = value[0];
+    if ((first === '"' || first === "'") && value.endsWith(first)) {
+      return `${prefix}${first}${REDACTED}${first}`;
+    }
+    return `${prefix}${REDACTED}`;
+  });
   redacted = redacted.replace(BEARER_PATTERN, `Bearer ${REDACTED}`);
   redacted = redacted.replace(GITHUB_TOKEN_PATTERN, REDACTED);
   redacted = redacted.replace(GITHUB_PAT_PATTERN, REDACTED);
   redacted = redacted.replace(SK_KEY_PATTERN, REDACTED);
   return redacted;
+}
+
+export interface OutputSummaryInput {
+  output: string;
+  timedOut: boolean;
+  aborted: boolean;
+  signal: string | null;
+  truncated: boolean;
+  maxOutputBytes: number;
+}
+
+export function summarizeSandboxOutput(input: OutputSummaryInput): string {
+  const redacted = redactSecrets(input.output);
+  const candidates: string[] = [];
+  if (input.timedOut && !redacted.includes("[timed out]")) {
+    candidates.push("[timed out]");
+  }
+  if (input.aborted && !redacted.includes("[aborted]")) {
+    candidates.push("[aborted]");
+  }
+  if (input.signal !== null && !redacted.includes(`[signal ${input.signal}]`)) {
+    candidates.push(`[signal ${input.signal}]`);
+  }
+  if (input.truncated && !redacted.includes("[truncated]")) {
+    candidates.push("[truncated]");
+  }
+  if (candidates.length === 0) {
+    return redacted.slice(0, input.maxOutputBytes);
+  }
+  let markerText = "";
+  for (const candidate of candidates) {
+    const next = markerText.length === 0 ? candidate : `${markerText} ${candidate}`;
+    if (next.length <= input.maxOutputBytes) {
+      markerText = next;
+    }
+  }
+  if (markerText.length === 0) {
+    return candidates[0].slice(0, input.maxOutputBytes);
+  }
+  if (redacted.length === 0) {
+    return markerText;
+  }
+  if (redacted.length + 1 + markerText.length <= input.maxOutputBytes) {
+    return `${redacted}\n${markerText}`;
+  }
+  const available = input.maxOutputBytes - markerText.length - 1;
+  if (available <= 0) {
+    return markerText;
+  }
+  return `${redacted.slice(0, available)} ${markerText}`;
 }
 
 function validateArgv(value: unknown, path: string): string[] {

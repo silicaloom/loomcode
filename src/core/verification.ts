@@ -4,7 +4,7 @@ import {
   isValidCheckName,
   isValidGitSha,
   isValidRunId,
-  redactSecrets,
+  summarizeSandboxOutput,
   validateSandboxRequest,
 } from "./sandbox.ts";
 
@@ -211,27 +211,6 @@ function validateRunResult(value: unknown): VerificationRunResultInput {
   return value as unknown as VerificationRunResultInput;
 }
 
-function summarizeOutput(run: VerificationRunResultInput): string {
-  const markers: string[] = [];
-  if (run.timedOut) {
-    markers.push("[timed out]");
-  }
-  if (run.aborted) {
-    markers.push("[aborted]");
-  }
-  if (run.signal !== null) {
-    markers.push(`[signal ${run.signal}]`);
-  }
-  if (run.truncated) {
-    markers.push("[truncated]");
-  }
-  const redacted = redactSecrets(run.outputSummary);
-  if (markers.length === 0) {
-    return redacted;
-  }
-  return redacted.length > 0 ? `${redacted}\n${markers.join(" ")}` : markers.join(" ");
-}
-
 export function buildVerificationPayload(input: Record<string, unknown>): VerificationPayload {
   if (!isRecord(input)) {
     throw verificationError("verification.request", "input must be an object");
@@ -259,10 +238,12 @@ export function buildVerificationPayload(input: Record<string, unknown>): Verifi
   const normalized = validateVerificationCheckInput(rawInput);
   const run = validateRunResult(input.run);
   const passed = run.exitCode === 0 && run.signal === null && !run.timedOut && !run.aborted;
+  const exitCode =
+    typeof run.exitCode === "number" && run.exitCode !== 0 ? run.exitCode : passed ? 0 : 1;
   const payload: VerificationPayload = {
     checkName: normalized.checkName,
     command: normalized.argv,
-    exitCode: typeof run.exitCode === "number" ? run.exitCode : 1,
+    exitCode,
     passed,
     startedAt: run.startedAt,
     finishedAt: run.finishedAt,
@@ -271,7 +252,14 @@ export function buildVerificationPayload(input: Record<string, unknown>): Verifi
     treeKind: normalized.treeKind,
     boundTreeSha: normalized.boundTreeSha,
     subjectTreeSha: normalized.subjectTreeSha,
-    outputSummary: summarizeOutput(run),
+    outputSummary: summarizeSandboxOutput({
+      output: run.outputSummary,
+      timedOut: run.timedOut,
+      aborted: run.aborted,
+      signal: run.signal,
+      truncated: run.truncated,
+      maxOutputBytes: normalized.maxOutputBytes,
+    }),
     runId: normalized.runId,
   };
   if (normalized.candidateTreeSha !== undefined) {
