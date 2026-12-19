@@ -1,15 +1,15 @@
 # Release Plan: v0.1.0
 
 - Document ID: `release-plan`
-- Revision: `5`
+- Revision: `6`
 - Status: `draft`
 - Release: `v0.1.0`
 - Release type: `initial` (bootstrap version `v0.1.0`)
 - Release branch: `release/v0.1.0`
 - Requirements: `.loom/requirements/requirements.md` revision 5
 - Architecture: `.loom/architecture/architecture.md` revision 7
-- Detailed design: `.loom/design/design.md` revision 5
-- Backlog: `.loom/releases/v0.1.0/backlog.md` revision 5
+- Detailed design: `.loom/design/design.md` revision 6
+- Backlog: `.loom/releases/v0.1.0/backlog.md` revision 6
 
 ## Goal
 
@@ -27,7 +27,7 @@ Out of scope: team workflows, parallel tasks, Claude Code/Codex adapters, non-Gi
 
 Every behavioral task requires both e2e and unit TDD red/green evidence (tests committed on a clean test commit containing only configured test paths, including `testPaths.unit`, `testPaths.e2e`, and `testPaths.shared` for shared helpers; genuine red failures parsed from configured `redFailure` parsers; implementation; green; full verification; signed TDD gate). Docs-only tasks may use a `docsOnly: true` rationale only when genuinely non-behavioral and validated by the reviewer.
 
-**Bootstrap/adoption exception**: tasks 001-009 build LoomCode itself before the plugin adapter/commands/tools and signing/verification automation are complete. In bootstrap mode they follow the same substantive gates manually (test-first e2e+unit red/green, full local verification, serial branch/worktree and PR into `release/v0.1.0`, fresh-context independent review) and record unsigned bootstrap evidence under `.loom/evidence/tdd/<task>-bootstrap.md`, `.loom/evidence/verification/<task>-bootstrap.md`, and `.loom/evidence/reviews/pr-<n>-r<round>.md` with commit/tree SHAs, commands, exit codes, and reviewer verdict; plugin-signed TDD gates are not required for tasks 001-009. After task-009 merges and the standalone smoke passes, signed plugin gates are adopted for v0.1.0 release preparation/acceptance/release/tag and all subsequent work; any unavailable capability is carried out manually with recorded justification and adopted as soon as usable.
+**Bootstrap/adoption exception**: tasks 001-009 build LoomCode itself before the plugin adapter/commands/tools and signing/verification automation are complete. In bootstrap mode they follow the same substantive gates manually (test-first e2e+unit red/green, full local verification, serial branch/worktree and PR into `release/v0.1.0`, fresh-context independent review) and record unsigned bootstrap evidence under `.loom/evidence/tdd/<task>-bootstrap.md`, `.loom/evidence/verification/<task>-bootstrap.md`, `.loom/evidence/reviews/pr-<n>-r<round>.md`, and bootstrap approval records under `.loom/evidence/approvals/<artifact>-r<revision>.md` with commit/tree SHAs, commands, exit codes, and reviewer verdict. Tasks 001-009 do not require plugin-signed TDD, verification, or review evidence gates; the unsigned Git-tracked bootstrap records under `.loom/evidence/{tdd,verification,reviews}/...md` satisfy those evidence gates for tasks 001-009, and unsigned Markdown approval records satisfy bootstrap developer-approval gates for the approved artifact revisions (requirements r5, architecture r7). After task-009 merges and the standalone smoke passes, signed plugin gates are adopted for v0.1.0 release preparation/acceptance/release/tag and all subsequent work; any unavailable capability is carried out manually with recorded justification and adopted as soon as usable.
 
 Smoke check is staged: task-001 uses a baseline smoke test; task-009 switches `.loom/config.json` to the full `opencode --standalone` plugin smoke with isolated temporary `HOME`/XDG directories, `OPENCODE_DB`, and project-local config, verifying command/tool/agent/skill registration and cleanup without touching the developer's shared service state, plus GitHub/Git adapter contract tests.
 
@@ -49,7 +49,7 @@ Tasks run serially; the next task starts only after the previous task PR merges 
 
 ## Bootstrap and Adoption Policy
 
-Tasks 001-009 build LoomCode itself before plugin automation is available; they follow the same substantive gates manually (test-first e2e+unit red/green, full local verification, serial PRs, fresh-context independent review) and record unsigned bootstrap evidence under `.loom/evidence/tdd/<task>-bootstrap.md`, `.loom/evidence/verification/<task>-bootstrap.md`, and `.loom/evidence/reviews/pr-<n>-r<round>.md`. Task-001 bootstraps `.loom/config.json`, staged checks, shared changelog renderer, test directories, and docs with tests written first. After task-009 merges and the standalone smoke passes, automated signed plugin gates are adopted for the v0.1.0 release flow and all subsequent work; any capability not yet usable is carried out manually with recorded justification and adopted as soon as usable.
+Tasks 001-009 build LoomCode itself before plugin automation is available; they follow the same substantive gates manually (test-first e2e+unit red/green, full local verification, serial PRs, fresh-context independent review) and record unsigned bootstrap evidence under `.loom/evidence/tdd/<task>-bootstrap.md`, `.loom/evidence/verification/<task>-bootstrap.md`, `.loom/evidence/reviews/pr-<n>-r<round>.md`, and `.loom/evidence/approvals/<artifact>-r<revision>.md`. Tasks 001-009 do not require plugin-signed TDD, verification, or review evidence gates; the unsigned Git-tracked bootstrap records under `.loom/evidence/{tdd,verification,reviews}/...md` satisfy those evidence gates for tasks 001-009, and unsigned Markdown approval records satisfy bootstrap developer-approval gates for the approved artifact revisions. Task-001 bootstraps `.loom/config.json`, staged checks, shared changelog renderer, test directories, and docs with tests written first. After task-009 merges and the standalone smoke passes, automated signed plugin gates are adopted for the v0.1.0 release flow and all subsequent work; any capability not yet usable is carried out manually with recorded justification and adopted as soon as usable.
 
 ## Release Preparation, Acceptance, and Tag Order
 
