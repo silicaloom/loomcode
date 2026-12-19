@@ -1,7 +1,7 @@
 # LoomCode Architecture
 
 - Document ID: `architecture`
-- Revision: `6`
+- Revision: `7`
 - Status: `pending-developer-approval`
 - Target release: `v0.1.0`
 - Requirements: `.loom/requirements/requirements.md` revision 5
@@ -239,8 +239,8 @@ Planning/change role creates design/release plan/backlog or analysis in isolated
 ### Release lifecycle and base sync
 
 - `ReleaseManager.startRelease({ version, type })` validates the release plan artifact's declared release type/version (binding validation to the plan artifact, not only command input): initial release must be `v0.1.0`; next feature `release/vX.(Y+1).0`; hotfix `release/vX.Y.(Z+1)`; major `release/v(X+1).0.0`; validates increment against latest tag and writes signed version-validation evidence `.loom/evidence/versions/<version>.json` referencing the plan revision/content hash. Creates release branch from updated `main` (or records existing branch).
-- Release readiness requires all release tasks merged with valid merged-PR evidence (unverifiable squash/rebase merge blocks readiness) and a fresh full verification run bound to release candidate tree.
-- Developer runs `/loom-accept` (interactive, signed acceptance bound to candidate tree/version/scenarios). Release notes are drafted, `CHANGELOG.md` is updated as the human-facing rollup of `.loom/releases/<version>/release-notes.md`, release PR opens `release/vX.Y.Z` -> `main`, independent review runs, plugin merges when acceptance + review + verification + GitHub rules permit, verifies merged state/tree, creates annotated tag `vX.Y.Z` with evidence payload, records tag in durable evidence (Git-tracked tag record only via follow-up PR), idempotently handles existing tags.
+- Release readiness requires all release tasks merged with valid merged-PR evidence (unverifiable squash/rebase merge blocks readiness), release notes drafted, and `CHANGELOG.md` generated/consistent with `.loom/releases/*/release-notes.md`. Release preparation commits release notes and `CHANGELOG.md` through a release-prep docs PR (`task/<id>-release-prep` -> `release/vX.Y.Z`) requiring independent review and docs/changelog checks, before acceptance. Because `CHANGELOG.md` is part of the release candidate tree, it must be merged before fresh release verification and developer acceptance; adding or changing `CHANGELOG.md` after acceptance changes the candidate tree and requires new verification and acceptance.
+- After release prep merges, a fresh full configured release verification run executes bound to the updated release candidate tree. Developer runs `/loom-accept` (interactive, signed acceptance bound to that candidate tree/version/scenarios). Release PR opens `release/vX.Y.Z` -> `main`; release notes remain excluded from the candidate tree so release-notes-only updates after acceptance keep acceptance current, while any other change (including `CHANGELOG.md`) invalidates acceptance. Independent review runs on the release PR; plugin merges when acceptance + review + verification + GitHub rules permit, verifies merged state/tree, creates annotated tag `vX.Y.Z` with evidence payload, records tag in durable evidence (Git-tracked tag record only via follow-up PR), idempotently handles existing tags.
 - **Release branch base sync**: whenever `main` advances such that an active release branch must incorporate `main` (any release, including hotfix/major while a next-release branch exists), `ReleaseManager` detects divergence during status/resume and also at release readiness, acceptance, release PR creation, and merge gates (so direct `/loom-release` cannot bypass sync), requiring `syncReleaseBranch`: acquires the same task lock (sync is task-like for serialization), creates `task/<id>-sync-main` from release branch, merges `main` into a worktree (author role resolves conflicts if needed), runs full verification, opens sync PR `task/<id>-sync-main` -> `release/vX.Y.Z` with independent review, auto-merges when ready. The sync changes candidate tree, invalidating acceptance; next release PR requires new developer acceptance and a separate new independent review of the release PR. Already-merged task PRs are not re-reviewed.
 
 ### Resume and reconciliation
@@ -287,8 +287,8 @@ Planning/change role creates design/release plan/backlog or analysis in isolated
 | 8. Reviewer fresh/minimal/read-only context, blocking findings loop, analysis-only PR review | `e2e/review.test.ts`, `e2e/changes.test.ts`, `unit/merge-matrix.test.ts` |
 | 9. GitHub auth precedence, identity/permission validation, invalid/External fail-closed, secret redaction, merge/check reconciliation | `e2e/github-gateway.test.ts`, `unit/github-auth.test.ts` |
 | 10. OpenCode V2 plugin load/register/unload smoke (including `opencode --standalone`) | `smoke/opencode-plugin.test.ts` |
-| 11. Local verification format/lint/typecheck/unit/e2e/coverage 90-90/smoke | `.loom/config.json` checks; `unit/coverage-policy.test.ts` validates config thresholds |
-| 12. Fresh-context documentation discoverability (README, LICENSE MIT, CHANGELOG, AGENTS.md, docs links to `.loom/`) | `e2e/docs-discoverability.test.ts` checking root standard files, `AGENTS.md` links, and commands |
+| 11. Local verification format/lint/typecheck/unit/e2e/coverage 90-90/smoke/changelog | `.loom/config.json` checks; `unit/coverage-policy.test.ts` validates config thresholds; `unit/changelog.test.ts` validates generation/consistency |
+| 12. Fresh-context documentation discoverability (README, LICENSE MIT, CHANGELOG, AGENTS.md, docs links to `.loom/`, no duplicated workflow source content except derived CHANGELOG) | `e2e/docs-discoverability.test.ts` checking root standard files, `AGENTS.md` links/topics, docs links to `.loom/`, and no-duplication assertions |
 
 ## Testing and Verification Architecture
 
@@ -300,7 +300,8 @@ Local verification commands declared in `.loom/config.json` as argv arrays (no s
 4. `unit`: Node test runner over core/application modules with fake ports, generated key pairs, and deterministic clocks/IDs.
 5. `e2e`: Node test runner with real temporary Git repositories/worktrees and remotes, fake GitHub gateway, deterministic AI-session fixtures; scenarios cover requirements, architecture, planning, multi-task release, next-feature/major/hotfix releases, version validation, release sync PR handoff, changes/bugs, resume/cache deletion, tamper/authorization/TDD negatives, worktree/location binding, concurrent lock/crash recovery, and key isolation.
 6. `coverage`: enforced >=90% line and >=90% branch coverage for core workflow modules; all business rules/gates/state transitions/error paths covered; residual uncovered defensive/unreachable/platform code justified in review.
-7. `smoke`: OpenCode V2 plugin smoke test using `opencode --standalone` in a temporary project (no dependency on the shared background service; verify command/tool/agent/skill registration and cleanup) plus GitHub/Git adapter contract tests.
+7. `smoke`: OpenCode V2 plugin smoke test using `opencode --standalone` in a temporary project with isolated temporary `HOME`/XDG directories and `OPENCODE_DB` (no dependency on or mutation of the developer's shared service/config/database; verify command/tool/agent/skill registration and cleanup) plus GitHub/Git adapter contract tests.
+8. `changelog`: deterministic check that `CHANGELOG.md` matches the generated aggregation of `.loom/releases/*/release-notes.md` (required for release-prep/release PRs).
 
 Unit tests cover pure core and application services with in-memory fakes; e2e tests cover real Git behavior and cross-module integration; fake GitHub gateway implements full contract including reviews/comments/checks/merge state/credential validation. Timeout/output-cap/exit-code/redaction semantics of `ProcessRunner` are unit-tested. Key isolation tests prove agent sessions, tools, shell, verification subprocesses, keychain/credential-store IPC/CLI, and symlink-escape attempts cannot read/leak keys or forge records, and config/key substitution is rejected. Lock tests cover crash while holding guard, renewal/release racing takeover, concurrent stale takeover with one winner, and stale-owner delayed mutations.
 
@@ -317,13 +318,14 @@ Unit tests cover pure core and application services with in-memory fakes; e2e te
 Documentation is split by audience, with one source of truth per fact:
 
 - **AI/workflow source of truth (`.loom/`)**: requirements, architecture, design, release plans/backlog/release notes, tasks, changes, and evidence live under `.loom/` per FR-2. The LoomCode architecture document remains `.loom/architecture/architecture.md`; `docs/` links to it rather than duplicating it.
+- **Vision source**: `docs/idea.md` is the human-facing product vision/idea document (not a `.loom/` workflow artifact); `AGENTS.md` and `docs/` link to it.
 - **Human-facing docs (`docs/`)**: `docs/development.md` (local setup, verification commands, testing strategy, contribution workflow), `docs/setup.md` (local-only key/trust setup, provisioning/rotation/backup, OpenCode integration/GitHub auth precedence, worktree root), `docs/workflow.md` (command/artifact map and status/resume behavior, linking to `.loom/`), `docs/troubleshooting.md` (resume, stale locks, failed verification/review/merge recovery). They link to `.loom/` artifacts without restating their content.
 - **Root standard files**:
   - `README.md`: concise overview, install/usage, links to `docs/` and `.loom/` source-of-truth artifacts.
   - `LICENSE`: MIT license.
-  - `CHANGELOG.md`: human-facing release rollup updated by every release PR from `.loom/releases/<version>/release-notes.md`; per-release release notes remain the source of truth and the changelog is generated/aggregated from them, not hand-edited independently.
-  - `AGENTS.md`: fresh-context entry point pointing to `docs/idea.md`, `.loom/requirements/`, `.loom/architecture/`, design/backlog, local setup, verification commands, and conventions.
-- Documentation discoverability is tested by `e2e/docs-discoverability.test.ts` (required root files exist, `AGENTS.md` links resolve, no duplicated workflow source-of-truth content).
+  - `CHANGELOG.md`: human-facing release rollup deterministically generated from released `.loom/releases/<version>/release-notes.md` entries in semver order by a project script (`scripts/changelog.mjs`), with a consistency check used by verification; per-release release notes remain the source of truth and the changelog is never hand-edited independently.
+  - `AGENTS.md`: fresh-context entry point pointing to `docs/idea.md`, `.loom/config.json`, `.loom/requirements/`, `.loom/architecture/`, design/backlog, `docs/development.md`, `docs/setup.md`, `docs/workflow.md`, `docs/troubleshooting.md`, verification commands, and conventions.
+- Documentation discoverability is tested by `e2e/docs-discoverability.test.ts`: required root files exist, `AGENTS.md` links resolve and cover config/workflow/troubleshooting/verification topics, `docs/` links to `.loom/` resolve, and no workflow source-of-truth content is duplicated (except the intentional derived `CHANGELOG.md` aggregation).
 
 ## Out of Scope for v0.1.0
 
