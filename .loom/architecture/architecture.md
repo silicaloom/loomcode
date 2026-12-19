@@ -1,7 +1,7 @@
 # LoomCode Architecture
 
 - Document ID: `architecture`
-- Revision: `1`
+- Revision: `2`
 - Status: `pending-developer-approval`
 - Target release: `v0.1.0`
 - Requirements: `.loom/requirements/requirements.md` revision 5
@@ -12,11 +12,12 @@ This document defines the system boundaries, module responsibilities, interfaces
 ## Architectural Goals and Constraints
 
 1. **Deterministic workflow gates**: approvals, TDD ordering, verification currency, independent review, serial tasks, merge eligibility, acceptance, and release tags are enforced in code, not only in prompts.
-2. **Git and GitHub as the durable source of truth**: workflow content lives under `.loom/`, evidence under `.loom/evidence/`, and runtime caches in OpenCode `ctx.storage` are always rebuildable.
-3. **OpenCode V2 public interfaces only**: the plugin uses `@opencode/plugin` (`Plugin.define`, commands, tools, agents, skills, sessions, permissions, storage, integration) and keeps workflow logic independent of OpenCode.
-4. **Fresh-context AI roles**: requirements, architecture, planning, change analysis, implementation, and review run in plugin-created sessions with role-specific agents and minimal context.
+2. **Git and GitHub as the durable source of truth**: workflow content lives under `.loom/`, evidence under `.loom/evidence/`, and runtime caches in OpenCode `ctx.storage` are always rebuildable. Trust anchors and keys live only in local, non-repository configuration/credential storage.
+3. **OpenCode V2 public interfaces only**: the plugin uses `@opencode/plugin` (`Plugin.define`, commands, tools, agents, skills, sessions, permissions, hooks, storage, integration) and keeps workflow logic independent of OpenCode. The package declares compatibility with `@opencode/plugin` `>=2.6.4 <3` (pinned dev dependency `2.6.4`) and smoke-tests against the installed OpenCode V2 version.
+4. **Fresh-context AI roles**: requirements, architecture, planning, change analysis, implementation, and review run in plugin-created sessions with role-specific agents, isolated worktrees/locations, and minimal context.
 5. **Deep modules, low coupling**: small public interfaces hide substantial behavior (Git tree hashing, evidence signing/binding, GitHub reconciliation, session orchestration); avoid pass-through wrappers and speculative abstractions.
-6. **No overengineering for `v0.1.0`**: one project per plugin instance, serial tasks, GitHub only, OpenCode V2 only; extension seams exist only where the requirements demand future hosts or testability.
+6. **No overengineering for `v0.1.0`**: one project per plugin instance, serial tasks, GitHub only, OpenCode V2 only; extension seams exist only where requirements demand future hosts or testability.
+7. **Observability and portability**: structured, redacted transition logs; status categories completed/pending/blocked/stale/failed; errors include exact artifact revision, commit SHA, and PR; Git/shell/keychain platform differences are isolated and tested on macOS and Linux.
 
 ## System Context
 
@@ -27,22 +28,23 @@ Developer (OpenCode TUI)
 OpenCode V2 Server
   - commands / tools / agents / skills
   - sessions (developer + plugin-created roles)
-  - permissions / storage / integrations
+  - permissions / hooks / storage / integrations
         |
         v
 LoomCode plugin (server part, TypeScript ESM)
   - OpenCode adapter (thin)
-  - Application/use-case orchestration
+  - Application services (use cases, tool service, developer decision service)
   - Workflow core (pure rules, gates, evidence binding)
   - Ports + adapters:
-      Git CLI adapter
+      Git CLI adapter (local + remote fetch/push/refs)
       GitHub gateway (REST/token or gh CLI) + auth resolver
-      Process runner (verification)
-      Workspace/file store
-      Key provider (developer key + plugin evidence key)
+      Process runner (argv-only verification)
+      Workspace/file store (worktrees + .loom)
+      Key provider (local trust anchors; developer key + plugin evidence key)
         |
-        +--> local Git repo / worktrees / .loom artifacts & evidence
+        +--> local Git repo / external worktrees / .loom artifacts & evidence
         +--> GitHub API / gh CLI (branches, PRs, reviews, checks, merges, tags)
+        +--> local trust/key storage outside the repository
 ```
 
 External boundaries:
@@ -50,8 +52,20 @@ External boundaries:
 - **OpenCode V2** owns sessions, agents, skills, commands, tools, permissions, and storage. LoomCode never uses OpenCode private internals.
 - **Local Git** owns branches, worktrees, commits, subject trees, release tags, and ancestry checks.
 - **GitHub** owns PR state, reviews/comments, checks/statuses, mergeability, merged state/commit, and remote tags.
-- **Filesystem** owns `.loom/` workflow content and evidence and worktree directories outside the project tree.
-- **AI model providers** are only reached through OpenCode sessions; LoomCode does not call models directly.
+- **Filesystem** owns `.loom/` workflow content/evidence, external worktrees, and local-only trust/key configuration.
+- **AI model providers** are reached only through OpenCode sessions; LoomCode does not call models directly.
+
+## Trust Anchors and Secret Isolation
+
+Trust roots are never stored in `.loom/config.json` or any repository file. `.loom/config.json` is treated as untrusted until reviewed/merged and may contain only non-secret project settings (repository, branches, developer identity label, verification argv commands, coverage floors, worktree root, local key reference labels). Any attempt to set trust roots, public keys, fingerprints, key paths, or verification overrides through repository config is rejected.
+
+- **Local trust config**: `~/.config/opencode/loomcode/trust.json` (or OS credential store) holds pinned developer/plugin public keys, fingerprints, key references, and rotation/revocation state. It is loaded only by `KeyProvider`; agent sessions and repository content cannot modify or override it.
+- **Developer private key**: Ed25519 key outside the repository, held in OS keychain/credential store or protected file (`0600`). Only `DeveloperSigner` can request signatures after developer authorization verification. The public key fingerprint is pinned in local trust config; mismatch fails closed.
+- **Plugin evidence key**: Ed25519 key generated on first plugin initialization, stored in OS keychain/credential store or protected file under `~/.config/opencode/loomcode/` (`0600`, atomic creation), and outside `ctx.storage`. Public key/fingerprint is pinned in local trust config. Missing/invalid/mismatched key blocks all evidence-signed gates with an actionable error.
+- **Key lifecycle**: keys have IDs/fingerprints, creation/rotation/revocation records in local trust config, and retired public keys for verifying historical evidence. Revoking a key invalidates future signatures and marks evidence signed by it as requiring re-verification/re-approval per policy. Developer key backup/recovery is external; plugin evidence key backup is local, and regeneration invalidates old evidence (requiring re-verification) rather than silently trusting it.
+- **Domain-separated signing payloads**: signatures use versioned domain prefixes so records cannot be replayed across purposes: `loomcode/developer-approval/v1`, `loomcode/developer-acceptance/v1`, `loomcode/plugin-review/v1`, `loomcode/plugin-verification/v1`, `loomcode/plugin-tdd-red/v1`, `loomcode/plugin-tdd-gate/v1`, `loomcode/plugin-version-validation/v1`, `loomcode/plugin-tag/v1`.
+- **Agent/subprocess isolation**: plugin-created sessions are created with OpenCode permission rules denying access to local trust/key paths, `ctx.storage` internals, and sensitive environment resources. `ctx.tool.hook("execute.before")` rejects tool calls from plugin-created sessions that reference protected paths, credential variables, or trust config; `ctx.shell.hook("create.before")` applies a sanitized environment allowlist and strips GitHub/provider/developer secrets from shell commands in plugin-created sessions. Verification subprocesses always run with an explicit allowlisted environment (no `GITHUB_TOKEN`, integration credentials, key paths, or model provider secrets) and never inherit the plugin process environment. Tests prove agent sessions, tools, shell, verification subprocesses, and logs cannot read/leak key material or forge signed records.
+- **Reviewer least privilege**: reviewer sessions have read-only repository permissions, no push/merge/approval capability, and can write only through `loom_submit_review`. PR content is untrusted data; prompt-injection attempts in diffs/comments do not override review instructions.
 
 ## Layering and Module Boundaries
 
@@ -61,28 +75,28 @@ Thin translation layer. Registers LoomCode with `Plugin.define({ id: "loomcode",
 
 Responsibilities:
 
-- **Registration**: register `/loom-*` commands, `loom_*` tools, role agents, and skills using `ctx.command.transform`, `ctx.tool.transform`, `ctx.agent.transform`, and `ctx.skill.transform`.
-- **Command handlers**: parse developer commands, resolve location/project, invoke the `Loom` facade, and render clear status/errors.
-- **Tool handlers**: expose agent-callable workflow tools that enforce role/session authorization and gate checks. Approval/acceptance recording is never a tool.
-- **Session adapter**: implement `AgentRuntime` with `ctx.session.create` (with `agent`, `model`, `permissions`, `title`, metadata), `ctx.session.prompt`, `ctx.session.wait`, `ctx.session.context`, `ctx.session.interrupt`, and `ctx.agent`/`ctx.skill` access.
-- **Integration adapter**: resolve active OpenCode GitHub integration credentials through `ctx.integration.connection.active/resolve`.
-- **Storage adapter**: implement runtime cache/locks over `ctx.storage`.
-- **Lifecycle**: start plugin setup, register transforms/hooks, attach event subscription only if needed for status notifications, and return cleanup that stops background work and releases resources.
+- **Registration**: register `/loom-*` commands, `loom_*` tools, role agents, and skills via `ctx.command.transform`, `ctx.tool.transform`, `ctx.agent.transform`, and `ctx.skill.transform`. Transform callbacks are synchronous and replay-safe; registrations are disposed on plugin cleanup.
+- **Command handlers**: parse developer commands, resolve location/project, invoke application services, and render clear status/errors. `/loom-init --check` (or `initialize({ validateOnly: true })`) inspects/validates config without mutating the repository (FR-1.4).
+- **Tool handlers**: translate tool calls with caller context `{ sessionID, agent, toolCallID }` into `WorkflowToolService`; enforce role/session/path authorization. Approval/acceptance recording is never a tool.
+- **Session adapter**: implement `AgentRuntime` with `ctx.session.create` including `agent`, `model`, `permissions`, `title`, metadata, and explicit `location: { directory: worktreePath }`; `ctx.session.prompt`, `ctx.session.wait` (experimental public API, wrapped with timeout/abort and `ctx.session.interrupt` cleanup; event-based idle subscription via `ctx.event.subscribe` as fallback), `ctx.session.context`, `ctx.session.interrupt`, and `ctx.agent`/`ctx.skill` access.
+- **Integration adapter**: resolve active OpenCode GitHub integration credentials through `ctx.integration.connection.active/resolve`, handling all `Credential.Value` variants.
+- **Storage adapter**: runtime cache/locks over `ctx.storage`, mirrored to durable lock state outside cache.
+- **Lifecycle**: setup registers transforms/hooks, attaches any needed event subscription, and returns cleanup stopping background work and disposing resources.
 
 Commands registered (developer-facing):
 
-- `/loom-init`, `/loom-requirements`, `/loom-architecture`, `/loom-plan`, `/loom-task`, `/loom-review`, `/loom-release`, `/loom-change`, `/loom-bug`, `/loom-status`, `/loom-resume`
-- `/loom-approve` and `/loom-accept`: developer-only interactive decisions. They require explicit developer confirmation, reject calls from plugin-created/orchestrated sessions, sign records with the developer key, and are never registered as tools.
+- `/loom-init`, `/loom-requirements`, `/loom-architecture`, `/loom-plan`, `/loom-task`, `/loom-review`, `/loom-release`, `/loom-sync`, `/loom-change`, `/loom-bug`, `/loom-status`, `/loom-resume`
+- `/loom-approve` and `/loom-accept`: developer-only interactive decisions. They require explicit confirmation via OpenCode permission assertion or form, reject plugin-created/orchestrated/agent sessions, obtain a developer authorization proof, and sign records through `DeveloperDecisionService`; they are never registered as tools.
 
-Agent-callable tools registered under the `loom` namespace:
+Agent-callable tools under the `loom` namespace (all implemented through `WorkflowToolService` with role/session/path checks):
 
 - `loom_status`: read reconciled workflow state and next allowed action.
 - `loom_read_artifact`: read allowed `.loom/` artifacts.
-- `loom_write_artifact`: write allowed workflow content paths with path validation and role/session checks.
-- `loom_advance`: request a gate-checked transition; rejects skipped gates with a structured reason.
-- `loom_tdd_phase`: run configured end-to-end/unit tests in the active task worktree at `red` or `green` phase and record signed evidence; the plugin runs the commands, not the agent.
-- `loom_verify`: run the full configured verification suite for the active PR type and record signed evidence.
-- `loom_submit_review`: only accepted from the tracked reviewer session; submits structured findings/verdict to the plugin.
+- `loom_write_artifact`: write allowed workflow content paths per role-to-path policy.
+- `loom_advance`: request a gate-checked transition; rejects skipped gates with structured reason.
+- `loom_tdd_phase`: request `red`/`green` phase test execution in the active task worktree; plugin executes configured tests, validates state machine/ordering, and records signed evidence.
+- `loom_verify`: run full configured verification suite for active PR type and record signed evidence.
+- `loom_submit_review`: accepted only from the tracked reviewer session; submits structured findings/verdict to `ReviewSubmissionService`.
 
 Role agents and skills:
 
@@ -93,66 +107,74 @@ Role agents and skills:
 
 Use-case orchestration with no OpenCode or GitHub SDK imports. Depends on ports and the workflow core.
 
-- **`Loom` facade** (deep module): the single public interface used by the OpenCode adapter. Hides multi-step workflows behind intent-level methods:
-  - `initialize(input)`
-  - `startRequirements(input)`, `recordDeveloperApproval(input)`
-  - `startArchitecture(input)`
-  - `createPlan(input)`
-  - `startTask(input)`, `recordTddPhase(input)`, `runVerification(input)`, `openTaskPullRequest(input)`, `reviewPullRequest(input)`, `mergePullRequest(input)`
-  - `checkReleaseReadiness(input)`, `recordDeveloperAcceptance(input)`, `prepareRelease(input)`, `finishRelease(input)`
+- **`Loom` facade** (deep module): single public interface for developer-facing workflows:
+  - `initialize(input, { validateOnly })`
+  - `startRequirements(input)`, `startArchitecture(input)`, `createPlan(input)`
+  - `startRelease(input)`, `syncReleaseBranch(input)`, `checkReleaseReadiness(input)`, `prepareRelease(input)`, `finishRelease(input)`
+  - `startTask(input)`, `openTaskPullRequest(input)`, `reviewPullRequest(input)`, `mergePullRequest(input)`
   - `submitChange(input)`, `submitBug(input)`
   - `status()`, `resume()`
-- **`RoleOrchestrator`**: creates fresh sessions for roles, injects only minimal context (artifact revisions, diffs, docs, evidence summaries, instructions), tracks session IDs in evidence/cache, waits with timeout/interruption, captures structured results, and enforces reviewer least privilege (read-only permissions, no push/merge/approval, only `loom_submit_review` write path).
-- **`TaskManager`**: enforces one active task per project across release branches, creates/removes worktrees under a worktree root outside the project tree, manages `task/<id>-<slug>` branches, target release branch selection, base-sync merge updates (no rebase for TDD branches), TDD sequencing, implementation notes, PR creation, review-fix loops, and auto-merge.
-- **`ReleaseManager`**: checks release readiness, validates versions (including initial `v0.1.0`, next feature, hotfix, major), manages release notes, acceptance, release PR review/merge, merged-tree verification, annotated tag creation, and tag evidence.
-- **`Verifier`**: executes configured checks in the correct worktree/commit, applies timeouts and bounded output capture, redacts secrets, writes signed verification evidence bound to subject tree/release candidate tree, and exposes current/stale status.
-- **`Reconciler`**: reconstructs workflow state from Git, GitHub, and verified evidence; reconciles approvals, PR/review/check/merge/tag state; detects stale evidence; recovers stale locks and interrupted operations; ensures idempotent external actions.
+- **`DeveloperDecisionService`** (separate from `Loom`/tool API): the only path to developer approvals/acceptance. Methods `recordApproval(input, proof)` and `recordAcceptance(input, proof)` validate a `DeveloperAuthorizationProof` obtained only from the verified interactive command path: session ID not in orchestration-session registry, interactive developer session metadata/agent identity, no tool-call origin, fresh nonce/timestamp, and explicit confirmation result. Only this service can call `DeveloperSigner`; signing is unreachable from tools, agents, or unverified callers.
+- **`WorkflowToolService`**: typed application API backing all `loom_*` tools, with caller context and role-to-path policy:
+  - requirements/architecture/planning/change roles write only their owned `.loom/` artifact paths on their staged task branch;
+  - author writes code/tests in its worktree plus `.loom/tasks/<id>/implementation-notes.md`;
+  - reviewer can only call `submitReview`; no artifact/code writes;
+  - `tddPhase`/`verify` only valid for the active task author session/worktree; `advance` validates gates.
+- **`ReviewSubmissionService`**: maps `sessionID` to the active `ReviewRun` (PR, round, base commit, reviewed subject tree), validates structured findings/verdict, signs evidence with plugin key, posts/reconciles deterministic GitHub review/comment marker + body digest, persists the record, and resolves the waiting `RoleOrchestrator` run. Only the tracked reviewer session is accepted; duplicate submissions per session/round are rejected/idempotent.
+- **`RoleOrchestrator`**: creates fresh sessions per role in an explicit location/worktree, injects only minimal context (artifact revisions, diffs, docs, evidence summaries, instructions), tracks session IDs in evidence/cache, waits with timeout/interruption, captures structured results, and enforces reviewer least privilege.
+- **`TaskManager`**: enforces one active task per project across release branches and sync work via atomic lock/durable active-task derivation; creates/removes worktrees outside the project tree; owns branch commits/pushes; manages target release branch selection, base-sync merge updates (no rebase for TDD branches), TDD state machine, implementation notes, PR creation, review-fix loops, and auto-merge.
+- **`ReleaseManager`**: manages release branch creation (`release/v0.1.0`, next feature, hotfix, major), version validation evidence, readiness checks, release notes, acceptance, release PR review/merge, release branch base-sync PR flow, merged-tree verification, annotated tag creation, and tag evidence.
+- **`Verifier`**: executes configured argv-only checks in the correct worktree/commit with sanitized environment, timeouts, bounded output, redaction; writes signed verification evidence bound to subject tree/release candidate tree; reports current/stale status.
+- **`Reconciler`**: reconstructs state from Git, GitHub, and verified evidence; fetches remote refs before computing trees/gates; reconciles approvals, PR/review/check/merge/tag state; detects stale evidence; recovers stale locks/interrupted operations; ensures idempotent external actions.
 - **`ChangeRouter`**: classifies change/bug analysis against approved requirements/architecture, routes to approval or task workflow, and enforces review rules for analysis-only PRs.
+- **`WorkspaceManager`**: creates/cleans isolated worktrees for every PR-producing role (document artifacts and tasks), keeps canonical checkout clean, commits/pushes staged changes, and binds role sessions to worktree locations.
 
 ### 3. Workflow core (`src/core/`)
 
-Pure, deterministic domain logic with no I/O. This is the main unit-test target and the host-independent seam.
+Pure, deterministic domain logic with no I/O. Main unit-test target and host-independent seam.
 
-- **`config`**: `.loom/config.json` schema, defaults, validation (repo, branches, developer identity, verification checks with `requiredFor`, coverage floors >= 90% line/branch, worktree/key references).
+- **`config`**: `.loom/config.json` schema/defaults/validation (repo, branches, developer identity label, verification argv checks with `requiredFor`, coverage floors >= 90% line/branch, worktree root, non-secret local key reference labels); rejects any trust/key/trust-root fields.
 - **`artifacts`**: artifact IDs, revisions, path conventions, content SHA-256 hashing, `.loom/` path validation, evidence path detection, release notes path detection.
-- **`binding`**: subject tree and release candidate tree definitions; evidence currency rules; approval content binding; historical merged-task and TDD red attestation exemptions; release candidate acceptance binding.
-- **`gates`**: pure gate evaluators for requirements approval, architecture approval, planning review, task start/serial lock, PR creation, review verdict currency, merge eligibility, release readiness, acceptance, release PR, and sync PR.
+- **`binding`**: subject tree/release candidate tree definitions; evidence currency rules; approval content binding; historical merged-task and TDD red attestation exemptions; release candidate acceptance binding.
+- **`gates`**: pure gate evaluators for requirements/architecture approval, planning review, task start/serial lock, PR creation, review verdict currency, merge eligibility, release readiness, acceptance, release PR, and sync PR.
 - **`mergeMatrix`**: maps PR type to required developer decision, independent review, verification set, and merge rule; computes combined requirements for mixed PRs.
-- **`tdd`**: validates e2e + unit red/green evidence presence, test-commit ancestry/ordering, merge-based base updates preserving ancestry, and documentation-only rationale.
-- **`versions`**: semver `vMAJOR.MINOR.PATCH` validation, release type rules, initial `v0.1.0` bootstrap, branch naming (`release/vX.Y.Z`, `task/<id>-<slug>`, sync PR branch).
-- **`evidence`**: evidence record schemas, canonical serialization, signature payloads, tamper detection rules, review verdict reconciliation matching rules.
+- **`tdd`**: TDD state machine (`tests_required -> red_recorded -> implementation -> green_recorded -> verified -> pr_open`), e2e + unit red/green evidence validation, test-commit ancestry/ordering, merge-based base updates, docs-only rationale path.
+- **`versions`**: semver `vMAJOR.MINOR.PATCH` validation, release type rules, initial `v0.1.0` bootstrap, next-feature/hotfix/major branch naming (`release/vX.Y.Z`, `task/<id>-<slug>`, `task/<id>-sync-main`).
+- **`evidence`**: evidence record schemas, canonical serialization, domain-separated signature payloads, tamper detection rules, review verdict reconciliation matching rules, idempotency marker/body digest generation.
 - **`changes`**: change/bug impact classification and routing rules.
+- **`logging`**: structured redacted transition/event models and status categories.
 
-Deep-module rule: core exposes cohesive intent-level functions (for example `evaluateMergeEligibility(state, prType)`) rather than exposing internal helpers; adapters never reimplement core rules.
+Deep-module rule: core exposes cohesive intent-level functions (e.g. `evaluateMergeEligibility(state, prType)`) rather than exposing internals; adapters never reimplement core rules.
 
 ### 4. Ports (`src/ports/`)
 
 Interfaces implemented by adapters and fakes:
 
-- **`GitPort`**: branch/worktree operations, commit/file writes, log/ancestry/merge-base, subject tree hashing (exclude evidence paths and optional release notes), content hash, status, merge/tag creation, atomic worktree cleanup.
-- **`GitHubGateway`**: authenticated identity/permission validation; repository/branch reads; PR create/read/update; PR reviews/comments read/post; commit status/check-run reads; required checks/branch rules; mergeability/merge; PR merge state/merged commit SHA; tags read/create. All methods return normalized domain errors without secrets.
-- **`GitHubAuthResolver`**: deterministic credential precedence (`GITHUB_TOKEN` -> active OpenCode integration credential -> `gh` CLI), presence/validity/permission checks, fail-closed behavior for invalid configured credentials.
-- **`AgentRuntime`**: run a role in a fresh session with permissions/agent/model/title, prompt, wait, read result, interrupt, track session ID; no approval/acceptance capability.
-- **`ProcessRunner`**: execute verification commands as argv arrays (or trusted config commands) with cwd, timeout, abort signal, bounded output, env redaction; never interpolate untrusted data into shell strings.
-- **`WorkspaceStore`**: read/write/delete `.loom/` files atomically, list evidence, path containment validation, and Git commit staging helpers.
-- **`KeyProvider`**: verify developer public key; sign developer records only for developer-authorized interactive operations; sign/verify plugin evidence records; store keys outside repo and `ctx.storage`; fail closed with actionable errors. Test implementation uses generated key pairs.
-- **`Clock`/`IdGenerator`**: deterministic time and IDs for tests.
+- **`GitPort`**: local branch/worktree operations, commit/file writes, log/ancestry/merge-base, subject tree hashing (exclude evidence paths and optional release notes), content hash, status, merge/tag creation; remote `fetch(refspecs)`, non-force `push(ref, { force: false })`, remote-ref inspection (`lsRemote` branches/tags/PR refs), remote branch update helpers. Contract tests cover remote operations with fake Git repos/remotes.
+- **`GitHubGateway`**: authenticated identity/permission validation; repository/branch reads; PR create/read/update; PR reviews/comments read/post; commit status/check-run reads; required checks/branch rules; mergeability/merge; PR merge state/merged commit SHA; tags read/create. Normalized errors never include secrets.
+- **`GitHubAuthResolver`**: deterministic precedence (`GITHUB_TOKEN` -> active OpenCode integration credential -> `gh` CLI), presence/validity/permission checks, fail-closed for invalid configured credentials. `Credential.External` variants with no secret cannot authenticate REST and route to an appropriate authenticated CLI or fail closed.
+- **`AgentRuntime`**: run a role in a fresh session with explicit `location.directory` (worktree), agent/model/permissions/title, prompt, wait/interrupt, read result, track session ID; no approval/acceptance capability.
+- **`ProcessRunner`**: execute verification commands as validated argv arrays only (no shell-string mode) with cwd, timeout, abort signal, bounded output, sanitized environment allowlist, exit-code capture, and redaction; never interpolates untrusted data.
+- **`WorkspaceStore`**: atomic read/write/delete of `.loom/` files, evidence listing, symlink/realpath-resolved path containment validation, Git staging helpers.
+- **`KeyProvider`**: verify developer/plugin public keys against pinned local trust config; `DeveloperSigner` signs developer records only with `DeveloperAuthorizationProof`; sign/verify plugin evidence records; keys outside repo and `ctx.storage`; fail closed. Test implementation uses generated key pairs.
+- **`Clock`/`IdGenerator`**: deterministic time/IDs for tests.
+- **`Logger`**: structured redacted logs with transition/status fields.
 
 ### 5. Adapters (`src/adapters/`)
 
-- **`GitCliAdapter`**: wraps `git` via `execFile` (no shell). Computes subject tree/release candidate tree using a temporary index (`GIT_INDEX_FILE`) populated from `git ls-tree`/`git update-index` and `git write-tree`, excluding `.loom/evidence/**` and optional release notes. Handles worktree creation under the configured external worktree root and ancestry/merge-base checks.
-- **`GitHubRestGateway`** and **`GhCliGateway`**: REST via `fetch` for token/OpenCode integration credentials; `gh` CLI fallback. Both implement the same normalized gateway contract and are covered by shared contract tests plus fakes.
-- **`OpenCodeAgentRuntime`**: wraps OpenCode sessions; enforces fresh session per review/role run, read-only permissions for reviewer, session tracking, and structured result capture. Reviewer writes only through `loom_submit_review`.
-- **`ShellProcessRunner`**: `spawn`/`execFile` with argv arrays, timeout, output caps, secret redaction.
-- **`FsWorkspaceStore`**: atomic temp-write + rename, safe path join, evidence directory handling.
-- **`ProtectedKeyProvider`**: reads developer private key from OS keychain or protected file outside repo (configured local reference); reads plugin evidence key from OS keychain or protected file under `~/.config/opencode/loomcode/`; public keys configured in `.loom/config.json` or local config; never logs key material.
-- **`OpenCodeStorageCache`**: locks, active session mappings, transient progress in `ctx.storage`; never the only copy of decisions/evidence.
+- **`GitCliAdapter`**: wraps `git` via `execFile` (no shell). Computes subject tree/release candidate tree with a temporary index (`GIT_INDEX_FILE`) from `git ls-tree`/`git update-index` + `git write-tree`, excluding `.loom/evidence/**` and optional release notes. Handles external worktree root, ancestry/merge-base, fetch/push (non-force), remote refs, retry/reconcile partial push failures (success if remote already at expected SHA).
+- **`GitHubRestGateway`** and **`GhCliGateway`**: REST via `fetch` for token/OpenCode integration credentials; `gh` CLI fallback. Identity/permission validation per source: `GITHUB_TOKEN` -> `GET /user` + repo permissions/required checks; OpenCode integration credential -> REST validation; `Credential.External` -> CLI identity validation or fail closed; `gh` -> `gh auth status` + `gh api user` + repo permissions. Shared contract tests plus fakes.
+- **`OpenCodeAgentRuntime`**: wraps OpenCode sessions with explicit worktree `location`; enforces fresh session per role/review, read-only permissions for reviewer, session tracking, structured result capture; reviewer writes only via `loom_submit_review`.
+- **`ShellProcessRunner`**: `spawn`/`execFile` argv-only with timeout, output caps, sanitized env allowlist, secret redaction.
+- **`FsWorkspaceStore`**: atomic temp-write + rename, realpath containment checks, evidence directory handling.
+- **`ProtectedKeyProvider`**: loads local trust config/public keys/fingerprints only from local-only config or OS credential store; developer private key from OS keychain/credential store or protected file (`0600`); plugin evidence key from OS keychain/credential store or protected file under `~/.config/opencode/loomcode/` (`0600`, atomic creation); never logs key material; fail closed on missing/invalid/mismatch.
+- **`OpenCodeStorageCache`**: locks/session mappings/progress in `ctx.storage` mirrored with durable lock file; never the only copy of decisions/evidence/active-task state.
 
 ## Durable Data Layout
 
 ```text
 .loom/
-  config.json
+  config.json                         # non-secret project config only
   requirements/requirements.md
   architecture/architecture.md
   design/design.md
@@ -167,95 +189,115 @@ Interfaces implemented by adapters and fakes:
     reviews/<pr>-r<round>.json
     verification/<subject>-<run>.json
     tdd/<task>-<phase>-<kind>.json
+    tdd/<task>-gate.json
     acceptance/<version>.json
+    versions/<version>.json
     tags/<version>.json
     sessions/<run>.json
 ```
 
-Evidence JSON records are canonicalized and signed with the plugin evidence key (or developer key for approvals/acceptance), include bound subject tree/release candidate tree or artifact revision/hash, commit/base SHAs, session IDs, timestamps, and structured results. Git-tracked tag evidence may be added later only through a PR; the annotated tag payload is authoritative at release time.
+Evidence JSON records are canonicalized and signed with the plugin evidence key (or developer key for approvals/acceptance), include bound subject tree/release candidate tree or artifact revision/hash, commit/base SHAs, session IDs, timestamps, and structured results. Git-tracked tag evidence may be added later only through a PR; annotated tag payload is authoritative at release time.
 
 Runtime cache in `ctx.storage`:
 
-- `lock/task`: active task lock with run ID, task ID, PID/host, heartbeat, worktree path; stale-lock detection and recovery.
-- `sessions/<run-id>`: mapping of orchestration run to session IDs/status for resume.
+- `sessions/<run-id>`: orchestration run to session IDs/status for resume.
 - `cache/state`: optional derived snapshot, always invalidated/reconciled on resume.
 
-Worktrees live outside the project tree (default `~/.local/share/opencode/loomcode/worktrees/<project-id>/<task-id>`, configurable), so project status stays clean and branch/worktree cleanup is explicit.
+Durable task lock lives outside `ctx.storage` and outside the repository at `~/.local/share/opencode/loomcode/locks/<project-id>.lock` (mirrored in cache): JSON with owner run ID, task ID, PID/host, heartbeat, monotonic fencing token. Acquire uses atomic exclusive file creation (`O_CREAT|O_EXCL`); renewal updates heartbeat; release removes lock only if fencing token matches. Before acquiring, `TaskManager` derives durable active task state from `.loom/` task evidence, branches/worktrees, and open/merged PRs; if an active task exists, it refuses a second task and resumes/reconciles the existing run. Stale locks (expired heartbeat and verified owner inactive) are taken over with incremented fencing token; stale owners' mutations are rejected by fencing checks in evidence/PR operations. Concurrent starts, crash takeover, plugin reload, and cache deletion during an active task are tested.
+
+Worktrees live outside the project tree (default `~/.local/share/opencode/loomcode/worktrees/<project-id>/<task-id>`, configurable), with validated task IDs/slugs (`[a-z0-9][a-z0-9-]*`) and realpath containment checks. Every PR-producing role runs in its own worktree/branch; canonical checkout stays clean.
 
 ## Key Data Flows
 
 ### Requirements and architecture approval
 
-1. Command invokes role session (`loom-requirements` or `loom-architecture`), which drafts/updates the artifact with the skill guidance.
-2. Plugin writes artifact revision to a `task/*` branch and opens a PR into `release/vX.Y.Z` (using GitHub gateway; base/head recorded).
-3. Developer runs `/loom-approve`; adapter verifies interactive developer context, `KeyProvider` signs an approval record bound to artifact ID/revision/content SHA-256, evidence is committed as an evidence-only commit.
-4. Gate checks approval currency and PR mergeability; plugin merges developer-gated PR when conditions hold (or reconciles a developer manual merge). Architecture gate additionally requires merged requirements approval; planning/task gates require merged architecture approval.
+1. Command invokes role session (`loom-requirements` or `loom-architecture`) in an isolated worktree/branch created by `WorkspaceManager`; role drafts/updates the artifact with skill guidance via `loom_write_artifact`.
+2. Plugin commits/pushes artifact revision to `task/*` branch and opens PR into `release/vX.Y.Z` via GitHub gateway (base/head recorded).
+3. Developer runs `/loom-approve`; adapter obtains explicit interactive confirmation, constructs `DeveloperAuthorizationProof`, and calls `DeveloperDecisionService.recordApproval`. `DeveloperSigner` signs approval bound to artifact ID/revision/content SHA-256; evidence-only commit is pushed.
+4. Gate checks approval currency, configured approval-PR verification checks (refreshed after any base advance), and PR mergeability; plugin merges developer-gated PR when conditions hold (or reconciles a developer manual merge). Architecture gate additionally requires merged requirements approval; planning/task gates require merged architecture approval. Worktree is cleaned after merge.
 
-### Planning docs
+### Planning docs and change/bug analysis
 
-Planning role creates design/release plan/backlog on a task branch; plugin opens PR; independent reviewer session runs with minimal context; verdict is signed, posted to GitHub, and reconciled; plugin auto-merges when subject tree is reviewed/verified and GitHub permits.
+Planning/change role creates design/release plan/backlog or analysis in isolated worktree/branch; plugin opens PR; independent reviewer session runs with minimal context; verdict signed, posted to GitHub, reconciled; plugin auto-merges when subject tree is reviewed/verified and GitHub permits. Analysis-only PRs always require independent review.
 
 ### Task execution and merge
 
-1. `TaskManager` acquires serial lock (across all release branches), verifies target release branch and task PR predecessor merged, creates worktree/branch from target release branch.
-2. Author session runs in worktree. For behavior changes, plugin executes e2e and unit tests at red phase (recorded signed red attestations with pre-implementation tree/commit) before implementation; then author implements; green phase runs tests and records current green evidence bound to subject tree; implementation notes are written.
-3. Full verification runs; failures block PR creation with output summary.
-4. Task PR opens `task/*` -> `release/vX.Y.Z`; fresh reviewer session reviews diff/docs/evidence with read-only permissions and submits structured verdict via `loom_submit_review`.
-5. Any change outside `.loom/evidence/**` changes subject tree: invalidates review/verification and requires re-run/re-review. Base advance updates merge base into task branch (no rebase) to preserve TDD ancestry; green evidence and review refresh.
-6. Plugin auto-merges only when review approved, verification current, base head matches recorded base, and GitHub mergeable; then records merged state/tree, cleans worktree, releases lock.
+1. `TaskManager` acquires atomic task lock after deriving no active task across release branches/sync work; verifies target release branch and previous task PR merged; creates worktree/branch from target release branch.
+2. **TDD state machine**:
+   - `tests_required`: author session (in task worktree) writes both end-to-end and unit tests and requests `loom_tdd_phase("red")`; plugin commits test files (test commit) and records test paths.
+   - `red_recorded`: plugin executes both configured e2e and unit test commands at the test commit; asserts expected failures (non-zero exit with failing-test output); passing-at-red is rejected. Signed red attestations (domain `plugin-tdd-red/v1`) bind test commit SHA, pre-implementation subject tree, test paths, commands, failing output, session/run IDs.
+   - `implementation`: author implements changes and commits via plugin at phase boundary; commits descend from test commit.
+   - `green_recorded`: plugin runs both e2e and unit suites; requires passing exit; records current green evidence bound to current subject tree.
+   - `verified`: plugin runs full configured verification suite; writes signed final TDD gate record referencing preserved red attestation IDs/hashes and current green evidence. Passing-only, out-of-order, or missing-kind evidence fails the gate. Docs-only tasks may skip TDD only with a recorded rationale in task artifact and reviewer validation.
+   - Base-advance updates merge the updated base branch into the task branch (no rebase) so test-commit ancestry and red attestations remain valid; green evidence, full verification, and independent review refresh because subject tree changed.
+3. Task PR opens `task/*` -> `release/vX.Y.Z`; fresh reviewer session reviews diff/docs/evidence with read-only permissions and submits structured verdict via `loom_submit_review` -> `ReviewSubmissionService`.
+4. Any change outside `.loom/evidence/**` changes subject tree: invalidates review/verification; requires re-run/re-review.
+5. Plugin auto-merges only when review approved, verification current, base head matches recorded base, and GitHub mergeable; records merged state/tree per binding rules, cleans worktree, releases lock.
 
-### Release
+### Release lifecycle and base sync
 
-1. Release readiness requires all release tasks merged with valid merged-PR evidence and a fresh full verification run bound to the release candidate tree; unverifiable squash/rebase merge blocks readiness.
-2. Developer runs `/loom-accept` (interactive, signed acceptance bound to candidate tree/version/scenarios). Release notes are drafted, release PR opens `release/vX.Y.Z` -> `main`, independent review runs, plugin merges when acceptance + review + verification + GitHub rules permit.
-3. Plugin verifies merged state/tree per binding rules, creates annotated tag `vX.Y.Z` with evidence payload, records tag in durable evidence (Git-tracked tag record only via follow-up PR), and idempotently handles existing tags.
+- `ReleaseManager.startRelease({ version, type })` validates version: initial release must be `v0.1.0`; next feature `release/vX.(Y+1).0`; hotfix `release/vX.Y.(Z+1)`; major `release/vX+1.0.0`; validates increment against latest tag and writes signed version-validation evidence `.loom/evidence/versions/<version>.json`. Creates release branch from updated `main` (or records existing branch).
+- Release readiness requires all release tasks merged with valid merged-PR evidence (unverifiable squash/rebase merge blocks readiness) and a fresh full verification run bound to release candidate tree.
+- Developer runs `/loom-accept` (interactive, signed acceptance bound to candidate tree/version/scenarios). Release notes are drafted, release PR opens `release/vX.Y.Z` -> `main`, independent review runs, plugin merges when acceptance + review + verification + GitHub rules permit, verifies merged state/tree, creates annotated tag `vX.Y.Z` with evidence payload, records tag in durable evidence (Git-tracked tag record only via follow-up PR), idempotently handles existing tags.
+- **Release branch base sync**: when `main` advances after a hotfix/major release while a next-release branch exists, `ReleaseManager` detects divergence during status/resume and requires `syncReleaseBranch`: acquires the same task lock (sync is task-like for serialization), creates `task/<id>-sync-main` from release branch, merges `main` into a worktree (author role resolves conflicts if needed), runs full verification, opens sync PR `task/<id>-sync-main` -> `release/vX.Y.Z` with independent review, auto-merges when ready. The sync changes candidate tree, invalidating acceptance; next release PR requires new developer acceptance and a separate new independent review of the release PR. Already-merged task PRs are not re-reviewed.
 
 ### Resume and reconciliation
 
-`Reconciler` loads config, Git branches/worktrees/commits, GitHub PR/review/comment/check/merge/tag state, and signed evidence; verifies signatures and review reconciliation; drops stale evidence (except historical merged-task evidence and TDD red attestations); recovers stale locks; resumes or avoids completed external actions.
+`Reconciler` loads local trust/config, fetches remote branches/tags/PR heads via `GitPort`, reads GitHub PR/review/comment/check/merge/tag state, and verifies signed evidence. It drops stale evidence (except historical merged-task evidence and TDD red attestations validated by ancestry), verifies review verdicts against GitHub markers/records, recovers stale locks via fencing, resumes or avoids completed external actions (deterministic GitHub markers/body digests; tag idempotency), and reports resumed/reconciled/blocked items.
 
 ## Key Technical Tradeoffs
 
 | Decision | Choice | Rationale / Alternatives rejected |
 | --- | --- | --- |
-| Plugin API | Promise `@opencode/plugin` `Plugin.define` | Simpler than Effect API for I/O-heavy Git/GitHub orchestration; both are public V2 APIs. Effect API would add complexity without v0.1.0 benefit. |
-| State model | Git-derived state + signed evidence; `ctx.storage` cache only | Satisfies single source of truth and cache-deletion resume. Rejected mutable local DB as primary state. |
-| Evidence binding | Subject tree hash excluding `.loom/evidence/**`; release candidate tree excludes release notes | Solves evidence self-invalidation while detecting any real code/doc change. Rejected raw commit SHA binding. |
-| Signing | Ed25519 developer key + plugin evidence key outside repo; review verdicts reconciled with GitHub | Prevents evidence-only forgery and agent self-approval; rejected unsigned JSON. |
-| GitHub access | Gateway port with REST token adapter + `gh` fallback and auth resolver | Supports token/integration/gh precedence and test fakes; rejected direct `gh` calls scattered in use cases. |
-| Git worktrees | External worktree root; merge-based base updates for TDD branches | Keeps project clean, preserves red attestation ancestry; rejected rebase for TDD branches. |
-| Reviewer isolation | Plugin-created fresh session + `loom-reviewer` agent + read-only permissions + submit tool | Deterministic, tracked, resumable; rejected parent-session subagent scheduling. |
-| Testing/tooling | Node 26 built-in test runner + coverage thresholds, TypeScript, Prettier, ESLint | Zero heavy test framework dependency, native TS type stripping, coverage thresholds 90/90 supported locally; rejected Bun-only or external SaaS CI requirement. |
+| Plugin API | Promise `@opencode/plugin` `Plugin.define` | Simpler than Effect API for I/O-heavy Git/GitHub orchestration; both are public V2 APIs. Effect API adds complexity without v0.1.0 benefit. |
+| State model | Git-derived state + signed evidence; `ctx.storage` cache only; durable external lock | Satisfies single source of truth and cache-deletion resume. Rejected mutable local DB as primary state. |
+| Trust anchors | Local-only trust config/OS credential store; pinned fingerprints; domain-separated signatures | Prevents repository-config key substitution and evidence forgery. Rejected public keys/key refs in `.loom/config.json`. |
+| Evidence binding | Subject tree excluding `.loom/evidence/**`; release candidate tree excludes release notes | Solves evidence self-invalidation while detecting any real code/doc change. Rejected raw commit SHA binding. |
+| Agent isolation | Plugin-created sessions bound to worktrees with permissions/hooks; sanitized subprocess env | Keeps canonical checkout clean and limits secret exposure. Rejected running roles in canonical checkout or inheriting env. |
+| GitHub access | Gateway port with REST token adapter + `gh` fallback + auth resolver | Supports token/integration/gh precedence and test fakes; rejected scattered `gh` calls. |
+| Git worktrees | External worktree root; merge-based base updates for TDD branches | Preserves red attestation ancestry; rejected rebase for TDD branches. |
+| Reviewer isolation | Plugin-created fresh session + `loom-reviewer` agent + read-only permissions + submit service | Deterministic, tracked, resumable; rejected parent-session subagent scheduling. |
+| Testing/tooling | Node 26 built-in test runner + coverage thresholds, TypeScript, Prettier, ESLint | Zero heavy test framework dependency, native TS type stripping, local coverage thresholds 90/90; rejected Bun-only or external CI requirement. |
 | Workflow core | Pure TypeScript modules with ports/adapters | High testability and future host seam; rejected embedding rules in command handlers. |
+
+## Traceability for Cross-Cutting Requirements
+
+- **FR-1.4**: `/loom-init --check` / `initialize({ validateOnly: true })` validates config without writes.
+- **NFR-1**: package declares `@opencode/plugin` compatibility range, pins dev version `2.6.4`, and smoke-tests against installed OpenCode V2 version.
+- **NFR-6/7**: structured redacted transition logs; status categories completed/pending/blocked/stale/failed; errors include exact artifact revision, commit SHA, and PR; approval prompts show revision/consequences.
+- **NFR-9**: platform-specific Git/shell/keychain/key-storage behavior isolated behind adapters and tested on macOS and Linux; task IDs/slugs/branch names validated; realpath containment for workspace paths.
+- **Idempotency**: GitHub review/comment writes use deterministic markers (`<!-- loomcode:review:<pr>:<round>:<subjectTree> -->`) and body digests; reconciliation matches marker + commit SHA + body digest before writing. Tag annotation payload schema: `{ version, candidateTreeSha, releasePr, mergeCommit, verifiedAt, signerFingerprint, signature }`. Evidence-only pushes are non-force and mergeability is rechecked afterward.
 
 ## Testing and Verification Architecture
 
-Local verification commands declared in `.loom/config.json` (argv-based):
+Local verification commands declared in `.loom/config.json` as argv arrays (no shell-string mode; schema validated; branch config treated as untrusted until reviewed/merged):
 
 1. `format`: Prettier check.
 2. `lint`: ESLint.
 3. `typecheck`: `tsc --noEmit`.
-4. `unit`: Node test runner over core/application modules with fake ports and generated key pairs.
-5. `e2e`: Node test runner with real temporary Git repositories/worktrees, fake GitHub gateway, deterministic AI-session fixtures, and full workflow scenarios (requirements, architecture, planning, multi-task release, next release, major, hotfix, sync PR, changes/bugs, resume, tamper/authorization/TDD negative cases).
-6. `coverage`: enforced 90% line and 90% branch coverage for core workflow modules; all business rules/gates/error paths covered, residual uncovered code justified.
-7. `smoke`: OpenCode V2 plugin smoke test (load plugin in a temporary project/server, verify registration of commands/tools/agents/skills, unload cleanly) plus adapter contract tests.
+4. `unit`: Node test runner over core/application modules with fake ports, generated key pairs, and deterministic clocks/IDs.
+5. `e2e`: Node test runner with real temporary Git repositories/worktrees and remotes, fake GitHub gateway, deterministic AI-session fixtures; scenarios cover requirements, architecture, planning, multi-task release, next-feature/major/hotfix releases, version validation, release sync PR handoff, changes/bugs, resume/cache deletion, tamper/authorization/TDD negatives, worktree/location binding, concurrent lock/crash recovery, and key isolation.
+6. `coverage`: enforced >=90% line and >=90% branch coverage for core workflow modules; all business rules/gates/state transitions/error paths covered; residual uncovered defensive/unreachable/platform code justified in review.
+7. `smoke`: OpenCode V2 plugin smoke test (load plugin in temporary project/server, verify command/tool/agent/skill registration and cleanup) plus GitHub/Git adapter contract tests.
 
-Unit tests cover pure core and application services with in-memory fakes; e2e tests cover real Git behavior and integration across modules; fake GitHub gateway implements the full contract including reviews/comments/checks/merge state/credential validation.
+Unit tests cover pure core and application services with in-memory fakes; e2e tests cover real Git behavior and cross-module integration; fake GitHub gateway implements full contract including reviews/comments/checks/merge state/credential validation. Timeout/output-cap/exit-code/redaction semantics of `ProcessRunner` are unit-tested. Key isolation tests prove agent sessions, tools, shell, verification subprocesses, and logs cannot read/leak keys or forge records, and config/key substitution is rejected.
 
 ## Security Model
 
-- All secrets/tokens/keys stay outside `.loom/`, logs, PR bodies, and evidence payloads; output redaction is applied in process runner and gateway errors.
-- Developer decisions require interactive developer commands, reject plugin-created/orchestrated sessions, and are signed; approval/acceptance are not agent tools.
-- Reviewer sessions have read-only repository permissions and can only submit through `loom_submit_review`; PR content is treated as untrusted data.
-- Git/process execution uses argv arrays and path containment checks; no shell interpolation of task titles, branch names, model output, or config paths.
-- Plugin never force-merges or bypasses GitHub rules; merge and tag operations are idempotent and reconciled.
+- All secrets/tokens/keys/trust anchors stay outside `.loom/`, project files, logs, PR bodies, and evidence payloads; redaction is applied in process runner, gateway errors, and logs.
+- Developer decisions require interactive developer commands, reject plugin-created/orchestrated/agent sessions, use explicit confirmation, and are signed through `DeveloperDecisionService`/`DeveloperSigner`; approval/acceptance are not agent tools.
+- Reviewer sessions have read-only repository permissions and can only submit through `loom_submit_review`; PR content is untrusted.
+- Git/process execution uses argv arrays and path containment checks (realpath); no shell interpolation of task titles, branch names, model output, or config paths. Verification subprocesses use sanitized environment allowlists.
+- Plugin never force-merges or bypasses GitHub rules; merge/tag operations are idempotent and reconciled.
 
 ## Documentation Plan
 
 - `README.md`: concise overview, install/usage, links to source-of-truth docs.
 - `docs/development.md`: local setup, verification commands, testing strategy, contribution workflow.
+- `docs/setup.md`: local-only key/trust setup, provisioning/rotation/backup, OpenCode integration/GitHub auth precedence, worktree root.
+- `docs/workflow.md`: command/artifact map and status/resume behavior (links to `.loom/` artifacts without duplicating them).
+- `docs/troubleshooting.md`: resume, stale locks, failed verification/review/merge recovery.
 - `AGENTS.md`: fresh-context entry point pointing to idea, requirements, architecture, design/backlog, and conventions.
-- `.loom/` artifacts remain the workflow source of truth; docs avoid duplicating them.
 
 ## Out of Scope for v0.1.0
 
