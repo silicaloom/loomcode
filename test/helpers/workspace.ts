@@ -61,6 +61,16 @@ export interface GitPortLike {
     name: string,
     options?: { startPoint?: string; checkout?: boolean },
   ): Promise<void>;
+  branchDelete(
+    repoDir: string,
+    name: string,
+    options?: { force?: boolean; missingOk?: boolean },
+  ): Promise<boolean>;
+  remoteBranchDelete(
+    repoDir: string,
+    branch: string,
+    options?: { remote?: string; missingOk?: boolean },
+  ): Promise<boolean>;
   checkout(repoDir: string, ref: string, options?: { detach?: boolean }): Promise<void>;
   merge(
     repoDir: string,

@@ -437,6 +437,106 @@ exec git "$@"`,
   );
 });
 
+test("branchDelete and remoteBranchDelete remove local and remote branches safely and idempotently", async (t) => {
+  const modules = await loadWorkspaceModules();
+  const { repoDir, adapter } = await setUpRepo(t, modules.gitCli.GitCliAdapter);
+  const initialSha = await createInitialCommit(adapter, repoDir);
+  await adapter.push(repoDir, "main");
+
+  await adapter.branch(repoDir, "merged-branch", { startPoint: "main" });
+  assert.equal(await adapter.branchDelete(repoDir, "merged-branch"), true);
+  await assert.rejects(
+    () => adapter.revParse(repoDir, "refs/heads/merged-branch"),
+    (error: unknown) => assertGitError(error),
+  );
+  assert.equal(await adapter.branchDelete(repoDir, "merged-branch", { missingOk: true }), false);
+  await assert.rejects(
+    () => adapter.branchDelete(repoDir, "merged-branch"),
+    (error: unknown) => assertGitError(error),
+  );
+
+  await adapter.branch(repoDir, "unmerged-branch", { startPoint: "main" });
+  await adapter.checkout(repoDir, "unmerged-branch");
+  await writeRepoFile(repoDir, "unmerged.txt", "work\n");
+  await adapter.add(repoDir, ["unmerged.txt"]);
+  const unmergedCommit = await adapter.commit(repoDir, "unmerged work");
+  await adapter.checkout(repoDir, "main");
+  assert.notEqual(unmergedCommit, initialSha);
+  await assert.rejects(
+    () => adapter.branchDelete(repoDir, "unmerged-branch"),
+    (error: unknown) => assertGitError(error),
+  );
+  assert.equal(await adapter.branchDelete(repoDir, "unmerged-branch", { force: true }), true);
+  await assert.rejects(
+    () => adapter.revParse(repoDir, "refs/heads/unmerged-branch"),
+    (error: unknown) => assertGitError(error),
+  );
+
+  await adapter.branch(repoDir, "remote-temp", { startPoint: "main" });
+  await adapter.push(repoDir, "remote-temp");
+  assert.equal(
+    (await adapter.lsRemote(repoDir, "refs/heads/remote-temp", { headsOnly: true })).length,
+    1,
+  );
+  assert.equal(await adapter.remoteBranchDelete(repoDir, "remote-temp"), true);
+  assert.deepEqual(
+    await adapter.lsRemote(repoDir, "refs/heads/remote-temp", { headsOnly: true }),
+    [],
+  );
+  assert.equal(await adapter.revParse(repoDir, "refs/heads/remote-temp"), initialSha);
+  assert.equal(
+    await adapter.remoteBranchDelete(repoDir, "remote-temp", { missingOk: true }),
+    false,
+  );
+  await assert.rejects(
+    () => adapter.remoteBranchDelete(repoDir, "remote-temp"),
+    (error: unknown) => assertGitError(error),
+  );
+  await adapter.branch(repoDir, "remote-refspec", { startPoint: "main" });
+  await adapter.push(repoDir, "remote-refspec");
+  assert.equal(
+    await adapter.remoteBranchDelete(repoDir, "refs/heads/remote-refspec", { missingOk: true }),
+    true,
+  );
+  assert.deepEqual(
+    await adapter.lsRemote(repoDir, "refs/heads/remote-refspec", { headsOnly: true }),
+    [],
+  );
+
+  await assert.rejects(
+    () => adapter.branchDelete(repoDir, "-bad"),
+    (error: unknown) => assertGitError(error, /branch|option/i),
+  );
+  await assert.rejects(
+    () => adapter.branchDelete(repoDir, "bad name"),
+    (error: unknown) => assertGitError(error, /branch|name|option/i),
+  );
+  await assert.rejects(
+    () => adapter.branchDelete(repoDir, "refs/heads/main"),
+    (error: unknown) => assertGitError(error, /branch|name/i),
+  );
+  await assert.rejects(
+    () => adapter.branchDelete(repoDir, "main"),
+    (error: unknown) => assertGitError(error),
+  );
+  await assert.rejects(
+    () => adapter.remoteBranchDelete(repoDir, "-bad"),
+    (error: unknown) => assertGitError(error, /branch|remote|option/i),
+  );
+  await assert.rejects(
+    () => adapter.remoteBranchDelete(repoDir, "bad name"),
+    (error: unknown) => assertGitError(error, /branch|name|option/i),
+  );
+  await assert.rejects(
+    () => adapter.remoteBranchDelete(repoDir, "refs/tags/v0.1.0"),
+    (error: unknown) => assertGitError(error, /branch|ref|option/i),
+  );
+  await assert.rejects(
+    () => adapter.remoteBranchDelete(repoDir, "main", { remote: "-origin" }),
+    (error: unknown) => assertGitError(error, /remote|option/i),
+  );
+});
+
 test("worktree add, list, and remove support branches, detached checkouts, and validation", async (t) => {
   const modules = await loadWorkspaceModules();
   const { baseDir, repoDir, adapter } = await setUpRepo(t, modules.gitCli.GitCliAdapter, {

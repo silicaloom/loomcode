@@ -169,6 +169,23 @@ test("real worktrees, remote push/fetch, base-advance merge, and cleanup preserv
     (await adapter.lsRemote(repoDir, "refs/heads/task/task-003-git-workspace"))[0]?.sha,
     mergeCommit,
   );
+
+  assert.equal(await adapter.remoteBranchDelete(repoDir, "task/task-003-git-workspace"), true);
+  assert.equal(
+    await adapter.branchDelete(repoDir, "task/task-003-git-workspace", { force: true }),
+    true,
+  );
+  assert.deepEqual(
+    await adapter.lsRemote(repoDir, "refs/heads/task/task-003-git-workspace", { headsOnly: true }),
+    [],
+  );
+  await assert.rejects(
+    () => adapter.revParse(repoDir, "refs/heads/task/task-003-git-workspace"),
+    (error: unknown) => assertGitError(error),
+  );
+  assert.equal(await adapter.revParse(repoDir, "HEAD"), baseBeforeCleanup);
+  assert.equal(await adapter.status(repoDir), "");
+  assert.equal(await readFile(join(repoDir, "README.md"), "utf8"), "canonical baseline\n");
 });
 
 test("reviewer worktrees are detached and read-only, and cleanup refuses unsafe or dirty targets", async (t) => {
