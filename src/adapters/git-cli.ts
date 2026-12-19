@@ -348,10 +348,13 @@ export class GitCliAdapter implements GitPort {
 
   async status(repoDir: string, options?: { porcelain?: boolean }): Promise<string> {
     const porcelain = options?.porcelain ?? true;
-    const result = await this.#exec(porcelain ? ["status", "--porcelain"] : ["status"], {
-      cwd: repoDir,
-      operation: "status",
-    });
+    const result = await this.#exec(
+      porcelain ? ["status", "--porcelain", "--untracked-files=all"] : ["status"],
+      {
+        cwd: repoDir,
+        operation: "status",
+      },
+    );
     return result.stdout.trimEnd();
   }
 
