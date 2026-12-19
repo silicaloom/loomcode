@@ -1,6 +1,7 @@
 # Independent Review: PR #5, Round 1
 
 - Pull request: #5 (`task/task-002-evidence-keys` -> `release/v0.1.0`)
+- Base commit: `02566a0a26f8a175997823770f729983c88c8724` (subject tree `d12cb581b147068e6a2e2f9c4179a9f5363f8b2e`)
 - Reviewed head: `7ea5c08a20d1d49f5f0f689c626387d2e6fcec13`
 - Reviewed subject tree: `2116a9aebaa014e17f7394b73ea6763fd43fed9c` (excluding `.loom/evidence/**`)
 - Reviewer session: `ses_d724c781cffeBXUgEssa1hfH3u` (fresh context)
