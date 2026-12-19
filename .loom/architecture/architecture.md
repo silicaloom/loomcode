@@ -1,7 +1,7 @@
 # LoomCode Architecture
 
 - Document ID: `architecture`
-- Revision: `4`
+- Revision: `5`
 - Status: `pending-developer-approval`
 - Target release: `v0.1.0`
 - Requirements: `.loom/requirements/requirements.md` revision 5
@@ -13,7 +13,7 @@ This document defines the system boundaries, module responsibilities, interfaces
 
 1. **Deterministic workflow gates**: approvals, TDD ordering, verification currency, independent review, serial tasks, merge eligibility, acceptance, and release tags are enforced in code, not only in prompts.
 2. **Git and GitHub as the durable source of truth**: workflow content lives under `.loom/`, evidence under `.loom/evidence/`, and runtime caches in OpenCode `ctx.storage` are always rebuildable. Trust anchors and keys live only in local, non-repository configuration/credential storage.
-3. **OpenCode V2 public interfaces only**: the plugin uses `@opencode/plugin` (`Plugin.define`, commands, tools, agents, skills, sessions, permissions, hooks, storage, integration) and keeps workflow logic independent of OpenCode. The package declares compatibility with `@opencode/plugin` `>=2.6.4 <3` (pinned dev dependency `2.6.4`) and smoke-tests against the installed OpenCode V2 version.
+3. **OpenCode V2 public interfaces only**: the plugin uses `@opencode/plugin` (`Plugin.define`, commands, tools, agents, skills, sessions, permissions, hooks, storage, integration) and keeps workflow logic independent of OpenCode. The package declares compatibility with `@opencode/plugin` `>=2.6.4 <3` (pinned dev dependency `2.6.4`) and smoke-tests against the installed OpenCode V2 version. The plugin requires no background shared service: it works both when loaded by the default shared OpenCode service and when run with `opencode --standalone` (private server); smoke tests use `--standalone` so they do not depend on or mutate the developer's shared service state.
 4. **Fresh-context AI roles**: requirements, architecture, planning, change analysis, implementation, and review run in plugin-created sessions with role-specific agents, isolated worktrees/locations, and minimal context.
 5. **Deep modules, low coupling**: small public interfaces hide substantial behavior (Git tree hashing, evidence signing/binding, GitHub reconciliation, session orchestration); avoid pass-through wrappers and speculative abstractions.
 6. **No overengineering for `v0.1.0`**: one project per plugin instance, serial tasks, GitHub only, OpenCode V2 only; extension seams exist only where requirements demand future hosts or testability.
@@ -286,7 +286,7 @@ Planning/change role creates design/release plan/backlog or analysis in isolated
 | 7. Resume/cache deletion, stale rejection, no duplicate PR/review/merge/tag | `e2e/resume.test.ts`, `e2e/lock.test.ts` |
 | 8. Reviewer fresh/minimal/read-only context, blocking findings loop, analysis-only PR review | `e2e/review.test.ts`, `e2e/changes.test.ts`, `unit/merge-matrix.test.ts` |
 | 9. GitHub auth precedence, identity/permission validation, invalid/External fail-closed, secret redaction, merge/check reconciliation | `e2e/github-gateway.test.ts`, `unit/github-auth.test.ts` |
-| 10. OpenCode V2 plugin load/register/unload smoke | `smoke/opencode-plugin.test.ts` |
+| 10. OpenCode V2 plugin load/register/unload smoke (including `opencode --standalone`) | `smoke/opencode-plugin.test.ts` |
 | 11. Local verification format/lint/typecheck/unit/e2e/coverage 90-90/smoke | `.loom/config.json` checks; `unit/coverage-policy.test.ts` validates config thresholds |
 | 12. Fresh-context documentation discoverability | `e2e/docs-discoverability.test.ts` checking `AGENTS.md` links and commands |
 
@@ -300,7 +300,7 @@ Local verification commands declared in `.loom/config.json` as argv arrays (no s
 4. `unit`: Node test runner over core/application modules with fake ports, generated key pairs, and deterministic clocks/IDs.
 5. `e2e`: Node test runner with real temporary Git repositories/worktrees and remotes, fake GitHub gateway, deterministic AI-session fixtures; scenarios cover requirements, architecture, planning, multi-task release, next-feature/major/hotfix releases, version validation, release sync PR handoff, changes/bugs, resume/cache deletion, tamper/authorization/TDD negatives, worktree/location binding, concurrent lock/crash recovery, and key isolation.
 6. `coverage`: enforced >=90% line and >=90% branch coverage for core workflow modules; all business rules/gates/state transitions/error paths covered; residual uncovered defensive/unreachable/platform code justified in review.
-7. `smoke`: OpenCode V2 plugin smoke test (load plugin in temporary project/server, verify command/tool/agent/skill registration and cleanup) plus GitHub/Git adapter contract tests.
+7. `smoke`: OpenCode V2 plugin smoke test using `opencode --standalone` in a temporary project (no dependency on the shared background service; verify command/tool/agent/skill registration and cleanup) plus GitHub/Git adapter contract tests.
 
 Unit tests cover pure core and application services with in-memory fakes; e2e tests cover real Git behavior and cross-module integration; fake GitHub gateway implements full contract including reviews/comments/checks/merge state/credential validation. Timeout/output-cap/exit-code/redaction semantics of `ProcessRunner` are unit-tested. Key isolation tests prove agent sessions, tools, shell, verification subprocesses, keychain/credential-store IPC/CLI, and symlink-escape attempts cannot read/leak keys or forge records, and config/key substitution is rejected. Lock tests cover crash while holding guard, renewal/release racing takeover, concurrent stale takeover with one winner, and stale-owner delayed mutations.
 
