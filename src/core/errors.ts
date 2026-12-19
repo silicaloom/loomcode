@@ -31,3 +31,36 @@ export class ConfigError extends LoomError {
     });
   }
 }
+
+export class EvidenceError extends LoomError {
+  constructor(
+    message: string,
+    path: string,
+    nextAction = "Inspect the evidence record, correct the reported field, and re-sign or regenerate it with valid plugin or developer keys.",
+  ) {
+    super(message, {
+      code: "EVIDENCE_INVALID",
+      path,
+      nextAction,
+    });
+  }
+}
+
+export class KeyError extends LoomError {
+  constructor(
+    message: string,
+    options: {
+      code: string;
+      path: string;
+      nextAction: string;
+      context?: Record<string, unknown>;
+    },
+  ) {
+    super(message, {
+      code: options.code,
+      path: options.path,
+      nextAction: options.nextAction,
+      context: options.context,
+    });
+  }
+}
