@@ -46,6 +46,43 @@ export class EvidenceError extends LoomError {
   }
 }
 
+export class GitError extends LoomError {
+  constructor(
+    message: string,
+    options: {
+      path: string;
+      nextAction: string;
+      context?: Record<string, unknown>;
+    },
+  ) {
+    super(message, {
+      code: "GIT_FAILED",
+      path: options.path,
+      nextAction: options.nextAction,
+      context: options.context,
+    });
+  }
+}
+
+export class WorkspaceError extends LoomError {
+  constructor(
+    message: string,
+    options: {
+      code: string;
+      path: string;
+      nextAction: string;
+      context?: Record<string, unknown>;
+    },
+  ) {
+    super(message, {
+      code: options.code,
+      path: options.path,
+      nextAction: options.nextAction,
+      context: options.context,
+    });
+  }
+}
+
 export class KeyError extends LoomError {
   constructor(
     message: string,
