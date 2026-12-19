@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmod, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -353,6 +353,14 @@ test("SandboxedProcessRunner builds Linux bwrap invocations, sanitizes env, and 
   const customCredentialTool = join(baseDir, "fake-credential-tool");
   await writeFile(customCredentialTool, "#!/bin/sh\necho leaked\n", "utf8");
   await chmod(customCredentialTool, 0o755);
+  const credentialScript = join(baseDir, "real-credential-tool");
+  await writeFile(credentialScript, "#!/bin/sh\necho leaked\n", "utf8");
+  await chmod(credentialScript, 0o755);
+  const linkedCredentialTool = join(baseDir, "linked-credential-tool");
+  await symlink(credentialScript, linkedCredentialTool);
+  const trustFile = join(baseDir, "trust.json");
+  await writeFile(trustFile, "TRUST_CONFIG_SECRET\n", "utf8");
+  const missingProtected = join(baseDir, "missing-protected");
 
   const fakeBwrap = join(baseDir, "fake-bwrap");
   await writeFile(
@@ -363,9 +371,9 @@ test("SandboxedProcessRunner builds Linux bwrap invocations, sanitizes env, and 
   await chmod(fakeBwrap, 0o755);
   const runner = new sandboxProcess.SandboxedProcessRunner({
     platform: "linux",
-    protectedPaths: [protectedDir],
+    protectedPaths: [protectedDir, trustFile, missingProtected],
     bwrapBinary: fakeBwrap,
-    credentialTools: [customCredentialTool],
+    credentialTools: [customCredentialTool, linkedCredentialTool],
     baseEnv: {
       PATH: process.env.PATH,
       HOME: "/real/home",
@@ -402,6 +410,52 @@ test("SandboxedProcessRunner builds Linux bwrap invocations, sanitizes env, and 
         observed.argv[index + 2] === customCredentialTool,
     ),
     true,
+  );
+  assert.equal(
+    observed.argv.some(
+      (arg, index) =>
+        arg === "--ro-bind" &&
+        observed.argv[index + 1] === "/dev/null" &&
+        observed.argv[index + 2] === trustFile,
+    ),
+    true,
+  );
+  assert.equal(
+    observed.argv.some((arg, index) => arg === "--tmpfs" && observed.argv[index + 1] === trustFile),
+    false,
+    "regular-file protected paths must not use tmpfs",
+  );
+  assert.equal(
+    observed.argv.some(
+      (arg, index) => arg === "--tmpfs" && observed.argv[index + 1] === missingProtected,
+    ),
+    false,
+    "nonexistent protected paths must be skipped",
+  );
+  assert.equal(
+    observed.argv.some(
+      (arg, index) =>
+        arg === "--ro-bind" &&
+        observed.argv[index + 1] === "/dev/null" &&
+        observed.argv[index + 2] === credentialScript,
+    ),
+    true,
+    "symlink credential tools are shadowed at their resolved target",
+  );
+  assert.equal(
+    observed.argv.some(
+      (arg, index) =>
+        arg === "--ro-bind" &&
+        observed.argv[index + 1] === "/dev/null" &&
+        observed.argv[index + 2] === linkedCredentialTool,
+    ),
+    false,
+    "symlink credential tool paths must not be used as mount destinations",
+  );
+  assert.equal(
+    observed.argv.some((arg) => arg.includes("Library/Keychains")),
+    false,
+    "Linux default protected paths must exclude macOS-only keychains",
   );
   assert.equal(observed.env.GITHUB_TOKEN, undefined);
   assert.notEqual(observed.env.HOME, "/real/home");
@@ -488,6 +542,32 @@ test("SandboxedProcessRunner builds Linux bwrap invocations, sanitizes env, and 
     () => initFailure.run({ argv: ["/bin/echo", "hi"], cwd: baseDir, timeoutMs: 1000 }),
     (error: unknown) => assertSandboxError(error, "SANDBOX_UNAVAILABLE", /sandbox/i),
   );
+
+  for (const [name, message] of [
+    [
+      "mkdir-fail-bwrap",
+      "bwrap: Can't mkdir parents for /Library/Keychains: Read-only file system",
+    ],
+    ["file-dest-bwrap", "bwrap: Destination is not a directory /tmp/trust.json"],
+    ["symlink-dest-bwrap", "bwrap: Can't mount on symlink destination /usr/bin/gpg"],
+  ] as const) {
+    const setupFailureBwrap = join(baseDir, name);
+    await writeFile(
+      setupFailureBwrap,
+      `#!/bin/sh\necho ${JSON.stringify(message)} >&2\nexit 1\n`,
+      "utf8",
+    );
+    await chmod(setupFailureBwrap, 0o755);
+    const setupFailureRunner = new sandboxProcess.SandboxedProcessRunner({
+      platform: "linux",
+      protectedPaths: [protectedDir],
+      bwrapBinary: setupFailureBwrap,
+    });
+    await assert.rejects(
+      () => setupFailureRunner.run({ argv: ["/bin/echo", "hi"], cwd: baseDir, timeoutMs: 1000 }),
+      (error: unknown) => assertSandboxError(error, "SANDBOX_UNAVAILABLE", /sandbox/i),
+    );
+  }
 
   const execvpBwrap = join(baseDir, "execvp-bwrap");
   await writeFile(

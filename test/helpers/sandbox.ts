@@ -52,6 +52,8 @@ export interface SandboxCoreModule {
     cwd: string;
     sandboxHome: string;
     protectedPaths: string[];
+    protectedFiles?: string[];
+    baseTmpfsPaths?: string[];
     argv: string[];
     uid?: number;
     credentialTools?: string[];

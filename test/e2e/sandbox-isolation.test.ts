@@ -26,6 +26,14 @@ test("real sandbox denies protected file reads/writes, trust paths, and symlink 
     protectedPaths: [protectedDir, trustPath],
   });
 
+  const positiveControl = await runner.run({
+    argv: ["/bin/echo", "sandbox-alive"],
+    cwd: baseDir,
+    timeoutMs: 5000,
+  });
+  assert.equal(positiveControl.exitCode, 0, positiveControl.stderr);
+  assert.match(positiveControl.stdout, /sandbox-alive/);
+
   const directRead = await runner.run({
     argv: ["/bin/cat", secretFile],
     cwd: baseDir,
@@ -77,6 +85,14 @@ test("real sandbox denies network access while default worktree root remains acc
   const runner = new sandboxProcess.SandboxedProcessRunner({
     protectedPaths: [protectedDir],
   });
+
+  const alive = await runner.run({
+    argv: [process.execPath, "-e", "console.log('SANDBOX_ALIVE')"],
+    cwd: baseDir,
+    timeoutMs: 5000,
+  });
+  assert.equal(alive.exitCode, 0, alive.stderr);
+  assert.match(alive.stdout, /SANDBOX_ALIVE/);
 
   const server = createServer((_request, response) => {
     response.writeHead(200);
@@ -142,6 +158,14 @@ test("real sandbox denies platform credential CLI execution and credential IPC",
     protectedPaths: [protectedDir],
   });
 
+  const macPositiveControl = await runner.run({
+    argv: ["/bin/echo", "sandbox-alive"],
+    cwd: baseDir,
+    timeoutMs: 5000,
+  });
+  assert.equal(macPositiveControl.exitCode, 0, macPositiveControl.stderr);
+  assert.match(macPositiveControl.stdout, /sandbox-alive/);
+
   if (process.platform === "darwin") {
     const cli = await runner.run({
       argv: ["/usr/bin/security", "list-keychains"],
@@ -174,14 +198,23 @@ test("real sandbox denies platform credential CLI execution and credential IPC",
   }
 
   if (process.platform === "linux") {
+    const realCredentialTool = join(baseDir, "real-secret-tool");
+    await writeFile(realCredentialTool, "#!/bin/sh\necho CREDENTIAL_TOOL_LEAKED\n", "utf8");
+    await chmod(realCredentialTool, 0o755);
     const fakeCredentialTool = join(baseDir, "fake-secret-tool");
-    await writeFile(fakeCredentialTool, "#!/bin/sh\necho CREDENTIAL_TOOL_LEAKED\n", "utf8");
-    await chmod(fakeCredentialTool, 0o755);
+    await symlink(realCredentialTool, fakeCredentialTool);
     const linuxRunner = new sandboxProcess.SandboxedProcessRunner({
       platform: "linux",
       protectedPaths: [protectedDir],
       credentialTools: [fakeCredentialTool],
     });
+    const linuxPositiveControl = await linuxRunner.run({
+      argv: ["/bin/echo", "sandbox-alive"],
+      cwd: baseDir,
+      timeoutMs: 5000,
+    });
+    assert.equal(linuxPositiveControl.exitCode, 0, linuxPositiveControl.stderr);
+    assert.match(linuxPositiveControl.stdout, /sandbox-alive/);
     const cli = await linuxRunner.run({
       argv: [fakeCredentialTool, "--version"],
       cwd: baseDir,
@@ -193,10 +226,11 @@ test("real sandbox denies platform credential CLI execution and credential IPC",
 
     const uid = typeof process.getuid === "function" ? process.getuid() : 0;
     const dbusScript = [
-      'import { existsSync } from "node:fs";',
+      'import { existsSync, readdirSync } from "node:fs";',
       `const paths = ["/run/dbus/system_bus_socket", "/run/user/${uid}/bus"];`,
       "const visible = paths.filter((path) => existsSync(path));",
-      "console.log(JSON.stringify({ visible }));",
+      "const list = (path) => { try { return readdirSync(path); } catch { return null; } };",
+      `console.log(JSON.stringify({ visible, dbusDir: list("/run/dbus"), userDir: list("/run/user/${uid}") }));`,
     ].join("\n");
     const dbus = await linuxRunner.run({
       argv: [process.execPath, "--input-type=module", "-e", dbusScript],
@@ -204,7 +238,13 @@ test("real sandbox denies platform credential CLI execution and credential IPC",
       timeoutMs: 5000,
     });
     assert.equal(dbus.exitCode, 0, dbus.stderr);
-    const parsed = JSON.parse(dbus.stdout.trim()) as { visible: string[] };
+    const parsed = JSON.parse(dbus.stdout.trim()) as {
+      visible: string[];
+      dbusDir: string[] | null;
+      userDir: string[] | null;
+    };
     assert.deepEqual(parsed.visible, []);
+    assert.equal(parsed.dbusDir === null || parsed.dbusDir.length === 0, true);
+    assert.equal(parsed.userDir === null || parsed.userDir.length === 0, true);
   }
 });

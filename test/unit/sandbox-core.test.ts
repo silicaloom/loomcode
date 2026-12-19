@@ -27,6 +27,15 @@ function pairIndex(args: string[], first: string, second: string): number {
   return -1;
 }
 
+function tripleIndex(args: string[], first: string, second: string, third: string): number {
+  for (let index = 0; index < args.length - 2; index += 1) {
+    if (args[index] === first && args[index + 1] === second && args[index + 2] === third) {
+      return index;
+    }
+  }
+  return -1;
+}
+
 test("redactSecrets redacts built-in token, authorization, and secret assignment patterns", async () => {
   const { coreSandbox } = await loadSandboxModules();
   const secrets = [
@@ -249,9 +258,15 @@ test("buildLinuxSandboxArgs orders mounts to hide secrets while re-exposing work
       "/home/user/.local/share/opencode/loomcode/locks",
       "/opt/loom-secrets",
     ],
+    protectedFiles: ["/opt/loom-secret-file", "/home/user/.netrc", "/home/user/project/trust.json"],
     argv: ["node", "--version"],
     uid: 1000,
-    credentialTools: ["/usr/bin/secret-tool", "/usr/bin/gpg"],
+    credentialTools: [
+      "/usr/bin/secret-tool",
+      "/usr/bin/gpg",
+      "/home/user/.local/bin/hidden-credential-tool",
+      "/opt/loom-secrets/hidden-by-protected-dir",
+    ],
   });
 
   assert.equal(hasPair(args, "--ro-bind", "/"), true);
@@ -267,6 +282,25 @@ test("buildLinuxSandboxArgs orders mounts to hide secrets while re-exposing work
     hasPair(args, "--tmpfs", "/home/user/.config/opencode/loomcode"),
     false,
     "paths under /home are hidden by tmpfs /home",
+  );
+  assert.ok(tripleIndex(args, "--ro-bind", "/dev/null", "/opt/loom-secret-file") >= 0);
+  assert.equal(
+    tripleIndex(args, "--ro-bind", "/dev/null", "/home/user/.netrc"),
+    -1,
+    "files under /home are hidden by tmpfs /home",
+  );
+  const deferredTrustFile = tripleIndex(
+    args,
+    "--ro-bind",
+    "/dev/null",
+    "/home/user/project/trust.json",
+  );
+  const cwdBindIndexForTrust = pairIndex(args, "--bind", "/home/user/project");
+  assert.ok(deferredTrustFile > cwdBindIndexForTrust);
+  assert.equal(
+    hasPair(args, "--tmpfs", "/home/user/project/trust.json"),
+    false,
+    "protected files are hidden with /dev/null binds, not tmpfs",
   );
   assert.equal(hasPair(args, "--dir", "/home/user"), true);
   assert.equal(hasPair(args, "--dir", "/home/user/project"), true);
@@ -295,6 +329,16 @@ test("buildLinuxSandboxArgs orders mounts to hide secrets while re-exposing work
         args[index + 1] === "/dev/null" &&
         args[index + 2] === "/usr/bin/gpg",
     ),
+  );
+  assert.equal(
+    tripleIndex(args, "--ro-bind", "/dev/null", "/home/user/.local/bin/hidden-credential-tool"),
+    -1,
+    "credential tools under hidden /home are already unavailable",
+  );
+  assert.equal(
+    tripleIndex(args, "--ro-bind", "/dev/null", "/opt/loom-secrets/hidden-by-protected-dir"),
+    -1,
+    "credential tools inside protected paths are already unavailable",
   );
   const separator = args.indexOf("--");
   assert.ok(separator > 0);
@@ -330,6 +374,42 @@ test("buildLinuxSandboxArgs orders mounts to hide secrets while re-exposing work
       }),
     (error: unknown) => assertSandboxError(error, "SANDBOX_INVALID"),
   );
+
+  assert.throws(
+    () =>
+      coreSandbox.buildLinuxSandboxArgs({
+        cwd: "/home/user/project",
+        sandboxHome: "/tmp/home",
+        protectedPaths: ["/opt/secret"],
+        protectedFiles: "bad" as unknown as string[],
+        argv: ["echo"],
+      }),
+    (error: unknown) => assertSandboxError(error, "SANDBOX_INVALID"),
+  );
+  assert.throws(
+    () =>
+      coreSandbox.buildLinuxSandboxArgs({
+        cwd: "/home/user/project",
+        sandboxHome: "/tmp/home",
+        protectedPaths: ["/opt/secret"],
+        baseTmpfsPaths: "bad" as unknown as string[],
+        argv: ["echo"],
+      }),
+    (error: unknown) => assertSandboxError(error, "SANDBOX_INVALID"),
+  );
+
+  const filteredBaseArgs = coreSandbox.buildLinuxSandboxArgs({
+    cwd: "/home/user/project",
+    sandboxHome: "/tmp/loomcode-home",
+    protectedPaths: ["/opt/loom-secrets"],
+    baseTmpfsPaths: ["/tmp", "/home"],
+    argv: ["node", "--version"],
+    uid: 1000,
+  });
+  assert.equal(hasPair(filteredBaseArgs, "--tmpfs", "/tmp"), true);
+  assert.equal(hasPair(filteredBaseArgs, "--tmpfs", "/home"), true);
+  assert.equal(hasPair(filteredBaseArgs, "--tmpfs", "/run/user/1000"), false);
+  assert.equal(hasPair(filteredBaseArgs, "--tmpfs", "/run/dbus"), false);
 });
 
 test("verification core validates check inputs, builds bound payloads, and computes safe evidence paths", async () => {
