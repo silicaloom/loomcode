@@ -212,8 +212,14 @@ export class GitCliAdapter implements GitPort {
       });
       return true;
     } catch (error) {
-      if (!(await remoteExists())) {
-        return Boolean(options?.missingOk);
+      let stillExists: boolean;
+      try {
+        stillExists = await remoteExists();
+      } catch {
+        throw error;
+      }
+      if (!stillExists) {
+        return true;
       }
       throw error;
     }
@@ -223,7 +229,7 @@ export class GitCliAdapter implements GitPort {
     const result = await this.#exec(["rev-parse", "--verify", "--quiet", ref], {
       cwd: repoDir,
       operation: "revParse",
-      allowExitCodes: [1, 128],
+      allowExitCodes: [1],
     });
     return result.exitCode === 0;
   }
@@ -510,6 +516,9 @@ export class GitCliAdapter implements GitPort {
     const remote = options?.remote ?? "origin";
     this.#validateRef(remote, "fetch", "remote");
     for (const refspec of options?.refspecs ?? []) {
+      if (refspec.startsWith("+") || refspec.split(":").some((part) => part.startsWith("+"))) {
+        throw invalidInput("fetch", "Force fetch refspecs are forbidden");
+      }
       this.#validateRef(refspec, "fetch", "refspec");
     }
     const args = ["fetch"];
@@ -533,6 +542,9 @@ export class GitCliAdapter implements GitPort {
       );
     }
     this.#validateRef(ref, "push", "push ref");
+    if (ref.startsWith("+")) {
+      throw invalidInput("push", "Force push refspecs starting with '+' are forbidden");
+    }
     const remote = options?.remote ?? "origin";
     this.#validateRef(remote, "push", "remote");
     const maxAttempts = options?.maxAttempts ?? 3;
@@ -540,10 +552,20 @@ export class GitCliAdapter implements GitPort {
       throw invalidInput("push", `maxAttempts must be an integer between 1 and ${MAX_ATTEMPTS}`);
     }
     const colon = ref.indexOf(":");
+    if (colon >= 0 && ref.indexOf(":", colon + 1) >= 0) {
+      throw invalidInput("push", "push ref must contain a single ':' separator");
+    }
     const localRef = colon >= 0 ? ref.slice(0, colon) : ref;
     const remoteSpec = colon >= 0 ? ref.slice(colon + 1) : ref;
-    if (localRef.length === 0 || remoteSpec.length === 0 || remoteSpec.startsWith("-")) {
-      throw invalidInput("push", "push ref must specify valid local and remote refs");
+    if (
+      localRef.length === 0 ||
+      remoteSpec.length === 0 ||
+      localRef.startsWith("-") ||
+      localRef.startsWith("+") ||
+      remoteSpec.startsWith("-") ||
+      remoteSpec.startsWith("+")
+    ) {
+      throw invalidInput("push", "push ref must specify valid non-force local and remote refs");
     }
     this.#validateRef(localRef, "push", "local ref");
     const remoteFullRef = remoteSpec.startsWith("refs/") ? remoteSpec : `refs/heads/${remoteSpec}`;

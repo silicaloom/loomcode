@@ -118,6 +118,11 @@ function isMissing(error: unknown): boolean {
   return (error as NodeJS.ErrnoException | null)?.code === "ENOENT";
 }
 
+function isPathInsideOrEqual(parent: string, candidate: string): boolean {
+  const rel = relative(parent, candidate);
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
 export class FsWorkspaceStore implements WorkspaceStore {
   readonly root: string;
   readonly #configuredRoot: string;
@@ -375,9 +380,7 @@ export class FsWorkspaceStore implements WorkspaceStore {
       );
     }
     const normalized = segments.join("/");
-    const allowed = this.#allowedPrefixes.some(
-      (prefix) => normalized === prefix.slice(0, -1) || normalized.startsWith(prefix),
-    );
+    const allowed = this.#allowedPrefixes.some((prefix) => normalized.startsWith(prefix));
     if (!allowed) {
       throw workspaceError(
         "WORKSPACE_INVALID",
@@ -531,11 +534,7 @@ export class WorkspaceWorktrees implements WorktreeWorkspace {
 
     const realRepoRoot = await this.#realDirectory(options.repoRoot, "repoRoot");
     const resolvedWorktreeRoot = await this.#resolvePotentialPath(options.worktreeRoot);
-    const potentialRootRelative = relative(realRepoRoot, resolvedWorktreeRoot);
-    if (
-      potentialRootRelative === "" ||
-      (!potentialRootRelative.startsWith("..") && !isAbsolute(potentialRootRelative))
-    ) {
+    if (isPathInsideOrEqual(realRepoRoot, resolvedWorktreeRoot)) {
       throw workspaceError(
         "WORKSPACE_ESCAPE",
         "worktreeRoot must be outside the canonical repository",
@@ -586,11 +585,7 @@ export class WorkspaceWorktrees implements WorktreeWorkspace {
       );
     }
     const realWorktreeRoot = await this.#realDirectory(options.worktreeRoot, "worktreeRoot");
-    const rootRelativeToRepo = relative(realRepoRoot, realWorktreeRoot);
-    if (
-      rootRelativeToRepo === "" ||
-      (!rootRelativeToRepo.startsWith("..") && !isAbsolute(rootRelativeToRepo))
-    ) {
+    if (isPathInsideOrEqual(realRepoRoot, realWorktreeRoot)) {
       throw workspaceError(
         "WORKSPACE_ESCAPE",
         "worktreeRoot must be outside the canonical repository",
@@ -760,11 +755,7 @@ export class WorkspaceWorktrees implements WorktreeWorkspace {
     const realWorktreeRoot = await realpath(options.worktreeRoot);
     const realTarget = await realpath(options.worktreePath);
     const targetRelativeToRoot = relative(realWorktreeRoot, realTarget);
-    if (
-      targetRelativeToRoot === "" ||
-      targetRelativeToRoot.startsWith("..") ||
-      isAbsolute(targetRelativeToRoot)
-    ) {
+    if (targetRelativeToRoot === "" || !isPathInsideOrEqual(realWorktreeRoot, realTarget)) {
       throw workspaceError(
         "WORKSPACE_ESCAPE",
         "Refusing to clean up a path outside the configured worktree root",
@@ -781,21 +772,35 @@ export class WorkspaceWorktrees implements WorktreeWorkspace {
         "Clean up only linked worktrees, never the canonical checkout.",
       );
     }
-    const repoRelativeToTarget = relative(realTarget, realRepoRoot);
-    const targetRelativeToRepo = relative(realRepoRoot, realTarget);
     if (
-      (repoRelativeToTarget !== "" &&
-        !repoRelativeToTarget.startsWith("..") &&
-        !isAbsolute(repoRelativeToTarget)) ||
-      (targetRelativeToRepo !== "" &&
-        !targetRelativeToRepo.startsWith("..") &&
-        !isAbsolute(targetRelativeToRepo))
+      isPathInsideOrEqual(realRepoRoot, realTarget) ||
+      isPathInsideOrEqual(realTarget, realRepoRoot)
     ) {
       throw workspaceError(
         "WORKSPACE_ESCAPE",
         "Refusing to clean up a path that overlaps the canonical repository",
         "workspace.worktreePath",
         "Clean up only linked worktrees outside the canonical checkout.",
+      );
+    }
+    const listed = await this.#git.worktreeList(options.repoRoot);
+    let registered = false;
+    for (const entry of listed) {
+      try {
+        if ((await realpath(entry.path)) === realTarget) {
+          registered = true;
+          break;
+        }
+      } catch {
+        // Ignore stale worktree metadata entries that no longer exist on disk.
+      }
+    }
+    if (!registered) {
+      throw workspaceError(
+        "WORKSPACE_INVALID",
+        `Refusing to clean up an unregistered worktree path: ${realTarget}`,
+        "workspace.worktreePath",
+        "Pass the path of a linked worktree registered with the repository.",
       );
     }
     await this.#setTreeWritable(realTarget, true);
@@ -865,14 +870,15 @@ export class WorkspaceWorktrees implements WorktreeWorkspace {
         if (info.isSymbolicLink()) {
           return;
         }
+        const mode = info.mode & 0o777;
         if (info.isDirectory()) {
           const entries = await readdir(path);
           for (const entry of entries) {
             await apply(join(path, entry));
           }
-          await chmod(path, writable ? 0o755 : 0o555);
+          await chmod(path, writable ? mode | 0o200 : mode & ~0o222);
         } else {
-          await chmod(path, writable ? 0o644 : 0o444);
+          await chmod(path, writable ? mode | 0o200 : mode & ~0o222);
         }
       };
       await apply(target);
