@@ -2,10 +2,10 @@
 
 - Task: `task-001` (US-01 project baseline and verification entrypoint)
 - Branch: `task/task-001-project-baseline`
-- Release base: `release/v0.1.0` at `174998a586e92cb5d35859126e726a30b7ae23c0`
+- Release base: `release/v0.1.0` at `174998a586e92cb5d35859126e726a30b7ae23c0` (subject tree `a0ed98ebbe42d2f15f33edd0107ee16accbb47b5`)
 - Bootstrap mode: unsigned manual evidence per design revision 9 §14
-- Test commit: `58b1e91074ae20f79386d6b4e95fe28f5d73a9eb` (tree `f5be9fa777166210ebd7925951789d8334d20b57`)
-- Implementation commits: `27ca0936253991e7965c64a5e295ee03089a4abf`, final review fixup `b7683e66df59e666ea5da26c0140895762328679` (subject tree `8198d5723f09042940c4e3450a63a375b77bc8a8`)
+- Test commit: `58b1e91074ae20f79386d6b4e95fe28f5d73a9eb` (Git tree SHA `f5be9fa777166210ebd7925951789d8334d20b57`; subject tree excluding `.loom/evidence/**` `6f5586b036bb6f3ddfc6b96b4bebe21667f2f527`)
+- Implementation commits: `27ca0936253991e7965c64a5e295ee03089a4abf` (full tree `55f411cd6c70ac38c8717863bf56c5e00fbe4439`, subject tree `66b11b725b239368078ff34c4c02db997d3fc47f`), final review fixup `b7683e66df59e666ea5da26c0140895762328679` (full tree `8198d5723f09042940c4e3450a63a375b77bc8a8`, subject tree `d12cb581b147068e6a2e2f9c4179a9f5363f8b2e`)
 
 ## Tests written first
 
@@ -48,4 +48,4 @@ Command: `npm run verify`
 
 ## Evidence-only commits
 
-The bootstrap evidence commits change only `.loom/evidence/**`, so the subject tree remains `8198d5723f09042940c4e3450a63a375b77bc8a8`. Independent review verdict is recorded in `.loom/evidence/reviews/pr-<n>-r1.md` after the pull request opens.
+The bootstrap evidence commits change only `.loom/evidence/**`, so the subject tree remains `d12cb581b147068e6a2e2f9c4179a9f5363f8b2e` (recomputed from head excluding `.loom/evidence/**`). Independent review verdicts are recorded in `.loom/evidence/reviews/pr-4-r1.md` through `pr-4-r3.md`.

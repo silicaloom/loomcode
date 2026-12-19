@@ -3,9 +3,10 @@
 - Task: `task-001` (US-01 project baseline and verification entrypoint)
 - Branch: `task/task-001-project-baseline`
 - Release base: `release/v0.1.0` at `174998a586e92cb5d35859126e726a30b7ae23c0`
-- Verified commit: `b7683e66df59e666ea5da26c0140895762328679`
-- Subject tree: `8198d5723f09042940c4e3450a63a375b77bc8a8`
-- Test commit: `58b1e91074ae20f79386d6b4e95fe28f5d73a9eb`
+- Verified commit: `b7683e66df59e666ea5da26c0140895762328679` (full tree `8198d5723f09042940c4e3450a63a375b77bc8a8`)
+- Subject tree: `d12cb581b147068e6a2e2f9c4179a9f5363f8b2e` (excluding `.loom/evidence/**`)
+- Test commit: `58b1e91074ae20f79386d6b4e95fe28f5d73a9eb` (subject tree `6f5586b036bb6f3ddfc6b96b4bebe21667f2f527`)
+- Release base subject tree: `a0ed98ebbe42d2f15f33edd0107ee16accbb47b5`
 - Environment: Node v26.12.0, npm 11.20.0, macOS
 - Mode: bootstrap manual verification per design revision 9 §14
 
@@ -14,7 +15,7 @@
 Command: `npm run verify` (run from task worktree)
 
 - Exit code: `0`
-- Log captured locally at `/private/tmp/opencode/task-001-verify.log`
+- Log captured locally at `/private/tmp/opencode/task-001-verify-r2.log` (post-fixup run on `b7683e6`; `/private/tmp/opencode/task-001-verify.log` is the equivalent pre-fixup run on `27ca093`)
 
 | Check | Command | Exit code | Result summary |
 | --- | --- | --- | --- |
