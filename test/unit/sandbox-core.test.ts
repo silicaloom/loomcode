@@ -410,6 +410,41 @@ test("buildLinuxSandboxArgs orders mounts to hide secrets while re-exposing work
   assert.equal(hasPair(filteredBaseArgs, "--tmpfs", "/home"), true);
   assert.equal(hasPair(filteredBaseArgs, "--tmpfs", "/run/user/1000"), false);
   assert.equal(hasPair(filteredBaseArgs, "--tmpfs", "/run/dbus"), false);
+
+  const fileOnlyArgs = coreSandbox.buildLinuxSandboxArgs({
+    cwd: "/opt/project",
+    sandboxHome: "/var/tmp/loom-home",
+    protectedPaths: [],
+    protectedFiles: ["/opt/loom-secret-file"],
+    argv: ["echo", "ok"],
+  });
+  assert.ok(tripleIndex(fileOnlyArgs, "--ro-bind", "/dev/null", "/opt/loom-secret-file") >= 0);
+  assert.equal(
+    fileOnlyArgs.some(
+      (arg, index) => arg === "--tmpfs" && fileOnlyArgs[index + 1] === "/opt/loom-secret-file",
+    ),
+    false,
+  );
+
+  const runUserArgs = coreSandbox.buildLinuxSandboxArgs({
+    cwd: "/run/user/1000/project",
+    sandboxHome: "/tmp/loom-home",
+    protectedPaths: ["/opt/secret"],
+    baseTmpfsPaths: ["/tmp", "/run/user/1000"],
+    argv: ["echo", "ok"],
+  });
+  const runUserDirIndex = pairIndex(runUserArgs, "--dir", "/run/user/1000/project");
+  const runUserBindIndex = pairIndex(runUserArgs, "--bind", "/run/user/1000/project");
+  assert.ok(runUserDirIndex >= 0 && runUserBindIndex > runUserDirIndex);
+
+  const nestedBaseArgs = coreSandbox.buildLinuxSandboxArgs({
+    cwd: "/tmp/loom/project",
+    sandboxHome: "/tmp/loom-home",
+    protectedPaths: ["/opt/secret"],
+    baseTmpfsPaths: ["/tmp", "/tmp/loom"],
+    argv: ["echo", "ok"],
+  });
+  assert.equal(hasPair(nestedBaseArgs, "--dir", "/tmp/loom/project"), true);
 });
 
 test("verification core validates check inputs, builds bound payloads, and computes safe evidence paths", async () => {

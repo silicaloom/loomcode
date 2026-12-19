@@ -462,6 +462,54 @@ test("SandboxedProcessRunner builds Linux bwrap invocations, sanitizes env, and 
   assert.notEqual(observed.env.TMPDIR, "/real/tmp");
   assert.equal(observed.env.LANG, "C");
 
+  const cleanHome = join(baseDir, "clean-home");
+  await mkdir(cleanHome, { recursive: true });
+  const previousHome = process.env.HOME;
+  process.env.HOME = cleanHome;
+  try {
+    for (const [name, protectedPaths] of [
+      ["file-only", [trustFile]],
+      ["missing-only", [missingProtected]],
+      ["no-extra-paths", []],
+    ] as const) {
+      const cleanRunner = new sandboxProcess.SandboxedProcessRunner({
+        platform: "linux",
+        protectedPaths: [...protectedPaths],
+        bwrapBinary: fakeBwrap,
+      });
+      const cleanResult = await cleanRunner.run({
+        argv: ["/bin/echo", "hello"],
+        cwd: baseDir,
+        timeoutMs: 5000,
+      });
+      assert.equal(cleanResult.exitCode, 0, `${name}: ${cleanResult.stderr}`);
+      const cleanObserved = JSON.parse(cleanResult.stdout) as { argv: string[] };
+      assert.equal(
+        cleanObserved.argv.some(
+          (arg, index) => arg === "--tmpfs" && cleanObserved.argv[index + 1] === missingProtected,
+        ),
+        false,
+      );
+      if (name === "file-only") {
+        assert.equal(
+          cleanObserved.argv.some(
+            (arg, index) =>
+              arg === "--ro-bind" &&
+              cleanObserved.argv[index + 1] === "/dev/null" &&
+              cleanObserved.argv[index + 2] === trustFile,
+          ),
+          true,
+        );
+      }
+    }
+  } finally {
+    if (previousHome === undefined) {
+      delete process.env.HOME;
+    } else {
+      process.env.HOME = previousHome;
+    }
+  }
+
   const execBwrap = join(baseDir, "exec-bwrap.cjs");
   await writeFile(
     execBwrap,
