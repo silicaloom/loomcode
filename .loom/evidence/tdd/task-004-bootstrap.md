@@ -4,8 +4,10 @@
 - Branch: `task/task-004-sandbox-verify`
 - Release base: `release/v0.1.0` at `6adb11d3bd3a42ae4caef58361f4a98c31cd0d88` (subject tree excluding `.loom/evidence/**` `f1c13716a53898301b4a0f21b8430e4642a1b8ec`)
 - Bootstrap mode: unsigned manual evidence per design revision 10 §14
-- Final test-only commit: `df3dc21` (full commit `df3dc21225563d146b5b89fdb0916efca890799f`, tree `a0a12f212013234bf54f5e367a96319e2cb63e93`, subject tree excluding `.loom/evidence/**` `d1ba3a8a298335e17ce2e540db514d0b59365d6c`)
-- Implementation commit: `d44358d` (full commit `d44358d60f3b440b35a52d696ada95dc2c05244a`, tree `3ce939e24a41bd0285552821d400b408cc4ba98e`, subject tree excluding `.loom/evidence/**` `c37618469a1b19bb54b1426e89efee198c258321`)
+- Initial test-only commit: `df3dc21` (full commit `df3dc21225563d146b5b89fdb0916efca890799f`, tree `a0a12f212013234bf54f5e367a96319e2cb63e93`, subject tree excluding `.loom/evidence/**` `d1ba3a8a298335e17ce2e540db514d0b59365d6c`)
+- Initial implementation commit: `d44358d` (full commit `d44358d60f3b440b35a52d696ada95dc2c05244a`, tree `3ce939e24a41bd0285552821d400b408cc4ba98e`, subject tree excluding `.loom/evidence/**` `c37618469a1b19bb54b1426e89efee198c258321`)
+- Review round 1 fix test-only commit: `1691def` (full commit `1691deffa1dc73f74bfe9a1655b6f3b64f019979`, tree `30b4035bf0e91949e7afef4004083108b3227321`, subject tree excluding `.loom/evidence/**` `6b47d24720c05cc62e2f361ed8e6b1fdc9df38b6`)
+- Review round 1 fix implementation commit: `41e4226` (full commit `41e42266344029a03fbb07467545ba04d71b788c`, tree `65e5ca899ac05e364f53ae2c878d344d77d1aab3`, subject tree excluding `.loom/evidence/**` `147008c853f38c5549a5fa7baaddb0a52f353905`)
 
 ## Tests written first
 
@@ -55,6 +57,44 @@ Green verification log captured locally:
 
 - `/private/tmp/opencode/task-004-verify-final.log`
 
+## Review round 1 fix cycle
+
+Independent review round 1 (`CHANGES_REQUESTED`, recorded in `.loom/evidence/reviews/pr-8-r1.md`) required fixes for Linux timeout/abort descendant termination under `bwrap --new-session`, Linux child environment/signal/init-failure semantics, platform-aware Linux credential isolation tests, and broader secret redaction forms. Test-only commit `1691def` adds only test changes under configured test paths (`test/unit/`, `test/e2e/`, `test/helpers/`) covering those findings plus output-marker dedup/bounds and payload exit-code normalization.
+
+Red run executed from clean test-only commit `1691def` with task-004 implementation changes stashed/absent:
+
+Commands:
+
+- `npm run unit` (`node --test test/unit`)
+  - Exit code: `1`
+  - Result: `tests 92`, `pass 88`, `fail 4`
+- `npm run e2e` (`node --test test/e2e`)
+  - Exit code: `1`
+  - Result: `tests 33`, `pass 32`, `fail 1`
+
+Failure nature: genuine contract failures for the review findings — unredacted colon/quoted/JSON secrets, failed payload returning `exitCode: 0`, Linux bwrap invocation missing inner env allowlist wrapper and credential-tool extension, Linux new-session descendant surviving timeout kill, and duplicate `[aborted]` summary marker in signed evidence.
+
+Round 1 red logs captured locally:
+
+- `/private/tmp/opencode/task-004-review1-red-unit.log`
+- `/private/tmp/opencode/task-004-review1-red-e2e.log`
+
+Green verification after implementation commit `41e4226`:
+
+Command: `npm run verify`
+
+- Exit code: `0`
+- Unit: `tests 92`, `pass 92`, `fail 0`
+- E2E: `tests 33`, `pass 33`, `fail 0`
+- Coverage run: `tests 125`, `pass 125`, `fail 0`
+- Coverage: all included core/app files 100% lines / 99.87% branches / 100% functions (`src/app/verification-producer.ts` 100/100/100, `src/core/sandbox.ts` 100/99.39/100, `src/core/verification.ts` 100/100/100, plus existing core files 100/100/100)
+- Smoke: `tests 1`, `pass 1`, `fail 0`
+- Changelog check: `CHANGELOG.md is up to date` (exit 0)
+
+Round 1 green verification log captured locally:
+
+- `/private/tmp/opencode/task-004-review1-verify.log`
+
 ## Evidence-only commits
 
-Bootstrap and review evidence commits change only `.loom/evidence/**`, preserving final implementation subject tree `c37618469a1b19bb54b1426e89efee198c258321`. Independent review history is recorded under `.loom/evidence/reviews/` with concrete PR and round numbers once the task PR is opened; round 1 record is `.loom/evidence/reviews/pr-8-r1.md`.
+Bootstrap and review evidence commits change only `.loom/evidence/**`, preserving final implementation subject tree `147008c853f38c5549a5fa7baaddb0a52f353905` (excluding `.loom/evidence/**`). Independent review history is recorded under `.loom/evidence/reviews/` with concrete PR and round numbers; round 1 record is `.loom/evidence/reviews/pr-8-r1.md` and subsequent rounds are recorded as they complete.
