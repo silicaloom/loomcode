@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdir, open, readFile, rename, stat, unlink } from "node:fs/promises";
+import { mkdir, open, readFile, rename, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -14,7 +14,6 @@ import type { NonceStorePort } from "../ports/nonce-store.ts";
 const NONCE_PATTERN = /^[0-9a-f]{32,}$/;
 const LOCK_RETRY_MS = 5;
 const LOCK_TIMEOUT_MS = 10_000;
-const LOCK_STALE_MS = 30_000;
 
 export interface NonceRecord {
   proofId: string;
@@ -38,6 +37,7 @@ export interface FileNonceStoreOptions {
   filePath: string;
   now?: () => Date;
   withGuard?: <T>(fn: () => Promise<T>) => Promise<T>;
+  lockTimeoutMs?: number;
 }
 
 function nonceFail(path: string, message: string): never {
@@ -80,6 +80,7 @@ export class FileNonceStore implements NonceStore {
   readonly #filePath: string;
   readonly #now: () => Date;
   readonly #withGuard?: <T>(fn: () => Promise<T>) => Promise<T>;
+  readonly #lockTimeoutMs: number;
   #queue: Promise<void> = Promise.resolve();
 
   constructor(options: FileNonceStoreOptions) {
@@ -99,6 +100,11 @@ export class FileNonceStore implements NonceStore {
     this.#filePath = options.filePath;
     this.#now = options.now ?? (() => new Date());
     this.#withGuard = options.withGuard;
+    const lockTimeoutMs = options.lockTimeoutMs ?? LOCK_TIMEOUT_MS;
+    if (!Number.isInteger(lockTimeoutMs) || lockTimeoutMs <= 0) {
+      nonceFail("nonceStore.lockTimeoutMs", "lockTimeoutMs must be a positive integer");
+    }
+    this.#lockTimeoutMs = lockTimeoutMs;
   }
 
   async consume(nonce: string, record: Omit<NonceRecord, "usedAt">): Promise<boolean> {
@@ -138,13 +144,15 @@ export class FileNonceStore implements NonceStore {
   async #withFileLock<T>(fn: () => Promise<T>): Promise<T> {
     const lockPath = `${this.#filePath}.lock`;
     await mkdir(dirname(lockPath), { recursive: true, mode: 0o700 });
-    const deadline = Date.now() + LOCK_TIMEOUT_MS;
+    const token = `${process.pid}:${randomBytes(16).toString("hex")}`;
+    const lockContents = `${token}\n`;
+    const deadline = Date.now() + this.#lockTimeoutMs;
     let acquired = false;
     while (!acquired) {
       try {
         const handle = await open(lockPath, "wx", 0o600);
         try {
-          await handle.writeFile(`${process.pid}\n`, "utf8");
+          await handle.writeFile(lockContents, "utf8");
           await handle.sync();
         } finally {
           await handle.close();
@@ -154,11 +162,11 @@ export class FileNonceStore implements NonceStore {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
           nonceFail("nonceStore.lock", "unable to acquire nonce store lock");
         }
-        if (await this.#clearStaleLock(lockPath)) {
-          continue;
-        }
         if (Date.now() >= deadline) {
-          nonceFail("nonceStore.lock", "timed out waiting for nonce store lock");
+          nonceFail(
+            "nonceStore.lock",
+            "timed out waiting for nonce store lock; refusing to steal a held or stale lock",
+          );
         }
         await delay(LOCK_RETRY_MS);
       }
@@ -166,30 +174,18 @@ export class FileNonceStore implements NonceStore {
     try {
       return await fn();
     } finally {
-      await unlink(lockPath).catch(() => undefined);
+      await this.#releaseLock(lockPath, lockContents);
     }
   }
 
-  async #clearStaleLock(lockPath: string): Promise<boolean> {
+  async #releaseLock(lockPath: string, expectedContents: string): Promise<void> {
     try {
-      const [text, info] = await Promise.all([readFile(lockPath, "utf8"), stat(lockPath)]);
-      const age = Date.now() - info.mtimeMs;
-      if (age > LOCK_STALE_MS) {
-        await unlink(lockPath).catch(() => undefined);
-        return true;
+      const current = await readFile(lockPath, "utf8");
+      if (current === expectedContents) {
+        await unlink(lockPath);
       }
-      const pid = Number.parseInt(text.trim(), 10);
-      if (Number.isInteger(pid) && pid > 0) {
-        try {
-          process.kill(pid, 0);
-        } catch {
-          await unlink(lockPath).catch(() => undefined);
-          return true;
-        }
-      }
-      return false;
     } catch {
-      return false;
+      // Lock was already removed or replaced; never delete a lock owned by another holder.
     }
   }
 
