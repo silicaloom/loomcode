@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
-import { mkdir, open, readFile, rename, unlink } from "node:fs/promises";
+import { mkdir, open, readFile, rename, stat, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { EvidenceError } from "../core/errors.ts";
 import {
@@ -8,8 +9,12 @@ import {
   type ProofValidationContext,
   type ProofValidationResult,
 } from "../core/evidence.ts";
+import type { NonceStorePort } from "../ports/nonce-store.ts";
 
 const NONCE_PATTERN = /^[0-9a-f]{32,}$/;
+const LOCK_RETRY_MS = 5;
+const LOCK_TIMEOUT_MS = 10_000;
+const LOCK_STALE_MS = 30_000;
 
 export interface NonceRecord {
   proofId: string;
@@ -23,7 +28,7 @@ interface NonceFile {
   nonces: Record<string, NonceRecord>;
 }
 
-export interface NonceStore {
+export interface NonceStore extends NonceStorePort {
   consume(nonce: string, record: Omit<NonceRecord, "usedAt">): Promise<boolean>;
   has(nonce: string): Promise<boolean>;
   list(): Promise<Record<string, NonceRecord>>;
@@ -126,8 +131,66 @@ export class FileNonceStore implements NonceStore {
       if (this.#withGuard) {
         return this.#withGuard(run);
       }
-      return run();
+      return this.#withFileLock(run);
     });
+  }
+
+  async #withFileLock<T>(fn: () => Promise<T>): Promise<T> {
+    const lockPath = `${this.#filePath}.lock`;
+    await mkdir(dirname(lockPath), { recursive: true, mode: 0o700 });
+    const deadline = Date.now() + LOCK_TIMEOUT_MS;
+    let acquired = false;
+    while (!acquired) {
+      try {
+        const handle = await open(lockPath, "wx", 0o600);
+        try {
+          await handle.writeFile(`${process.pid}\n`, "utf8");
+          await handle.sync();
+        } finally {
+          await handle.close();
+        }
+        acquired = true;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+          nonceFail("nonceStore.lock", "unable to acquire nonce store lock");
+        }
+        if (await this.#clearStaleLock(lockPath)) {
+          continue;
+        }
+        if (Date.now() >= deadline) {
+          nonceFail("nonceStore.lock", "timed out waiting for nonce store lock");
+        }
+        await delay(LOCK_RETRY_MS);
+      }
+    }
+    try {
+      return await fn();
+    } finally {
+      await unlink(lockPath).catch(() => undefined);
+    }
+  }
+
+  async #clearStaleLock(lockPath: string): Promise<boolean> {
+    try {
+      const [text, info] = await Promise.all([readFile(lockPath, "utf8"), stat(lockPath)]);
+      const age = Date.now() - info.mtimeMs;
+      if (age > LOCK_STALE_MS) {
+        await unlink(lockPath).catch(() => undefined);
+        return true;
+      }
+      const pid = Number.parseInt(text.trim(), 10);
+      if (Number.isInteger(pid) && pid > 0) {
+        try {
+          process.kill(pid, 0);
+        } catch {
+          await unlink(lockPath).catch(() => undefined);
+          return true;
+        }
+      }
+      return false;
+    } catch {
+      return false;
+    }
   }
 
   async has(nonce: string): Promise<boolean> {

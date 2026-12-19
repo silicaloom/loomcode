@@ -6,7 +6,7 @@ import {
   verify,
   type KeyObject,
 } from "node:crypto";
-import { mkdir, open, readFile, rename } from "node:fs/promises";
+import { mkdir, open, readFile, rename, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import { EvidenceError, KeyError } from "../core/errors.ts";
@@ -24,16 +24,19 @@ import {
 } from "../core/evidence.ts";
 import type { CredentialStorePort } from "../ports/credential-store.ts";
 import type { KeyProvider, TrustConfig, TrustKeyRecord } from "../ports/keys.ts";
+import type { NonceStorePort } from "../ports/nonce-store.ts";
 import { publicKeyFingerprint } from "./credential-store.ts";
 
 const SIGNING_DOMAIN_SET = new Set(SIGNING_DOMAINS);
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 const ISO_TIMESTAMP_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
 const STORAGE_PROVIDERS = new Set(["keychain", "credential-store", "in-process-broker"]);
+const BASE64_PATTERN = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
 export interface ProtectedKeyProviderOptions {
   trustConfigPath: string;
   credentialStore: CredentialStorePort;
+  nonceStore?: NonceStorePort;
   now?: () => Date;
   orchestrationSessionIds?: () => string[] | Promise<string[]>;
   adapterSessionMetadata?: (
@@ -166,7 +169,15 @@ export function validateTrustConfig(raw: unknown): TrustConfig {
       trustFail(`${path}.algorithm`, "must be ed25519");
     }
     const publicKeyPem = expectTrustString(record.publicKeyPem, `${path}.publicKeyPem`);
-    const computedFingerprint = publicKeyFingerprint(publicKeyPem);
+    let computedFingerprint: string;
+    try {
+      computedFingerprint = publicKeyFingerprint(publicKeyPem);
+    } catch (error) {
+      if (error instanceof KeyError) {
+        trustFail(`${path}.publicKeyPem`, error.message);
+      }
+      throw error;
+    }
     if (computedFingerprint !== fingerprint) {
       trustFail(
         path,
@@ -176,6 +187,9 @@ export function validateTrustConfig(raw: unknown): TrustConfig {
     expectTrustTimestamp(record.createdAt, `${path}.createdAt`);
     if (record.rotatedFrom !== undefined) {
       const rotatedFrom = expectTrustSha256(record.rotatedFrom, `${path}.rotatedFrom`);
+      if (rotatedFrom === fingerprint) {
+        trustFail(`${path}.rotatedFrom`, "must not reference the same key fingerprint");
+      }
       if (!Object.prototype.hasOwnProperty.call(keys, rotatedFrom)) {
         trustFail(`${path}.rotatedFrom`, "must reference an existing key fingerprint");
       }
@@ -236,6 +250,17 @@ export function validateTrustConfig(raw: unknown): TrustConfig {
   expectTrustExactKeys(keyStorage, "trust.keyStorage", ["developer", "plugin"]);
   expectStorageReference(keyStorage.developer, "trust.keyStorage.developer");
   expectStorageReference(keyStorage.plugin, "trust.keyStorage.plugin");
+  const developerStorage = keyStorage.developer as { provider: string; reference: string };
+  const pluginStorage = keyStorage.plugin as { provider: string; reference: string };
+  if (
+    developerStorage.provider === pluginStorage.provider &&
+    developerStorage.reference === pluginStorage.reference
+  ) {
+    trustFail(
+      "trust.keyStorage",
+      "developer and plugin keys must not share the same credential storage reference",
+    );
+  }
   expectTrustString(trust.worktreeRoot, "trust.worktreeRoot");
 
   return trust as unknown as TrustConfig;
@@ -290,6 +315,7 @@ export async function writeTrustConfig(path: string, config: TrustConfig): Promi
     await handle.sync();
   } catch (error) {
     await handle.close();
+    await unlink(temporaryPath).catch(() => undefined);
     throw error;
   }
   await handle.close();
@@ -349,15 +375,50 @@ function expectBaseOptions(options: ProtectedKeyProviderOptions): void {
       nextAction: "Provide an adapter callback returning verified interactive session metadata.",
     });
   }
+  if (
+    options.nonceStore !== undefined &&
+    (typeof options.nonceStore !== "object" ||
+      options.nonceStore === null ||
+      typeof options.nonceStore.consume !== "function")
+  ) {
+    throw new KeyError("nonceStore must implement NonceStorePort", {
+      code: "KEY_INVALID",
+      path: "options.nonceStore",
+      nextAction: "Provide the durable single-use nonce store for developer proof consumption.",
+    });
+  }
 }
 
 function privateKeyPublicFingerprint(privateKeyPem: string): string {
+  if (
+    typeof privateKeyPem !== "string" ||
+    !privateKeyPem.includes("-----BEGIN PRIVATE KEY-----") ||
+    privateKeyPem.includes("PUBLIC KEY")
+  ) {
+    throw new KeyError("Stored private key is invalid", {
+      code: "KEY_INVALID",
+      path: "credential-store.privateKey",
+      nextAction:
+        "Re-provision the key pair in the OS credential store or in-process signing broker.",
+    });
+  }
   let publicKeyPem: string;
   try {
     const privateKey = createPrivateKey(privateKeyPem);
+    if (privateKey.asymmetricKeyType !== "ed25519") {
+      throw new KeyError("Stored private key must be Ed25519", {
+        code: "KEY_INVALID",
+        path: "credential-store.privateKey",
+        nextAction:
+          "Re-provision the key pair with an Ed25519 key in the OS credential store or in-process signing broker.",
+      });
+    }
     const publicKey = createPublicKey(privateKey);
     publicKeyPem = publicKey.export({ type: "spki", format: "pem" }).toString();
-  } catch {
+  } catch (error) {
+    if (error instanceof KeyError) {
+      throw error;
+    }
     throw new KeyError("Stored private key is invalid", {
       code: "KEY_INVALID",
       path: "credential-store.privateKey",
@@ -371,6 +432,7 @@ function privateKeyPublicFingerprint(privateKeyPem: string): string {
 export class ProtectedKeyProvider implements KeyProvider {
   readonly #trustConfigPath: string;
   readonly #credentialStore: CredentialStorePort;
+  readonly #nonceStore?: NonceStorePort;
   readonly #now: () => Date;
   readonly #orchestrationSessionIds?: () => string[] | Promise<string[]>;
   readonly #adapterSessionMetadata?: (
@@ -386,6 +448,7 @@ export class ProtectedKeyProvider implements KeyProvider {
   ) {
     this.#trustConfigPath = options.trustConfigPath;
     this.#credentialStore = options.credentialStore;
+    this.#nonceStore = options.nonceStore;
     this.#now = options.now ?? (() => new Date());
     this.#orchestrationSessionIds = options.orchestrationSessionIds;
     this.#adapterSessionMetadata = options.adapterSessionMetadata;
@@ -689,6 +752,9 @@ export class ProtectedKeyProvider implements KeyProvider {
     if (
       !SIGNING_DOMAIN_SET.has(domain) ||
       typeof signature !== "string" ||
+      signature.length === 0 ||
+      signature.length % 4 !== 0 ||
+      !BASE64_PATTERN.test(signature) ||
       typeof fingerprint !== "string"
     ) {
       return false;
@@ -720,6 +786,9 @@ export class ProtectedKeyProvider implements KeyProvider {
     if (
       (domain !== DOMAINS.developerApproval && domain !== DOMAINS.developerAcceptance) ||
       typeof signature !== "string" ||
+      signature.length === 0 ||
+      signature.length % 4 !== 0 ||
+      !BASE64_PATTERN.test(signature) ||
       typeof fingerprint !== "string"
     ) {
       return false;
@@ -807,6 +876,17 @@ export class ProtectedKeyProvider implements KeyProvider {
           path: "options.orchestrationSessionIds",
           nextAction:
             "Open ProtectedKeyProvider with an orchestrationSessionIds callback backed by the durable session registry.",
+        },
+      );
+    }
+    if (!this.#nonceStore) {
+      throw new KeyError(
+        "nonceStore is required to enforce single-use developer proofs before signing evidence",
+        {
+          code: "KEY_INVALID",
+          path: "options.nonceStore",
+          nextAction:
+            "Open ProtectedKeyProvider with a durable NonceStorePort so each developer proof nonce is consumed once.",
         },
       );
     }
@@ -942,6 +1022,19 @@ export class ProtectedKeyProvider implements KeyProvider {
       }
     }
 
+    const consumed = await this.#nonceStore.consume(validated.proof.nonce, {
+      proofId: validated.proof.proofId,
+      purpose: validated.proof.purpose,
+      expiresAt: validated.proof.expiresAt,
+    });
+    if (!consumed) {
+      throw new EvidenceError(
+        "$.proof.nonce: developer authorization proof nonce has already been used (replay rejected)",
+        "$.proof.nonce",
+        "Request a fresh interactive developer confirmation to create a new proof and nonce.",
+      );
+    }
+
     const signer = { kind: "developer" as const, fingerprint };
     const preimage = signaturePreimage(domain, signer, payload);
     const signature = sign(null, Buffer.from(preimage, "utf8"), privateKey).toString("base64");
@@ -999,6 +1092,9 @@ export class ProtectedKeyProvider implements KeyProvider {
     await writeTrustConfig(this.#trustConfigPath, nextTrust);
     this.#trust = nextTrust;
     await this.#reloadPrivateKey("developer", pair.fingerprint);
+    if (oldFingerprint !== pair.fingerprint) {
+      this.#privateKeys.delete(oldFingerprint);
+    }
     return structuredClone(this.#trust);
   }
 
@@ -1027,6 +1123,9 @@ export class ProtectedKeyProvider implements KeyProvider {
     await writeTrustConfig(this.#trustConfigPath, nextTrust);
     this.#trust = nextTrust;
     await this.#reloadPrivateKey("developer", pair.fingerprint);
+    if (oldFingerprint !== pair.fingerprint) {
+      this.#privateKeys.delete(oldFingerprint);
+    }
     return structuredClone(this.#trust);
   }
 
@@ -1051,6 +1150,9 @@ export class ProtectedKeyProvider implements KeyProvider {
     await writeTrustConfig(this.#trustConfigPath, nextTrust);
     this.#trust = nextTrust;
     await this.#reloadPrivateKey("plugin", pair.fingerprint);
+    if (oldFingerprint !== pair.fingerprint) {
+      this.#privateKeys.delete(oldFingerprint);
+    }
     return structuredClone(this.#trust);
   }
 
@@ -1114,6 +1216,7 @@ export class ProtectedKeyProvider implements KeyProvider {
     }
     await writeTrustConfig(this.#trustConfigPath, nextTrust);
     this.#trust = nextTrust;
+    this.#privateKeys.delete(fingerprint);
     return structuredClone(this.#trust);
   }
 
