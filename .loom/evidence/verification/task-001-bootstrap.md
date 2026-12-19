@@ -41,4 +41,4 @@ No uncovered business rules, gates, transitions, or error paths remain in the fi
 
 - `.loom/config.json` declares the full required checks and `requiredFor` matrix with argv-only commands, 90/90 coverage floors, configured unit/e2e/shared test paths, and TAP red-failure parsers for unit/e2e.
 - Smoke check is staged to the baseline test for task-001; task-009 switches it to the full `opencode --standalone` plugin smoke.
-- Independent review verdict is recorded in `.loom/evidence/reviews/pr-<n>-r1.md`.
+- Independent review records: `.loom/evidence/reviews/pr-4-r1.md` (round 1 approved subject tree), `.loom/evidence/reviews/pr-4-r2.md` and `.loom/evidence/reviews/pr-4-r3.md` (evidence record corrections resolved in evidence-only commits preserving subject tree `d12cb581b147068e6a2e2f9c4179a9f5363f8b2e`), with subsequent round records added as evidence-only commits.

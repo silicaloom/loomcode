@@ -48,4 +48,4 @@ Command: `npm run verify`
 
 ## Evidence-only commits
 
-The bootstrap evidence commits change only `.loom/evidence/**`, so the subject tree remains `d12cb581b147068e6a2e2f9c4179a9f5363f8b2e` (recomputed from head excluding `.loom/evidence/**`). Independent review verdicts are recorded in `.loom/evidence/reviews/pr-4-r1.md` through `pr-4-r3.md`.
+Bootstrap evidence commits change only `.loom/evidence/**`: evidence commit `7c78cb4` preserved subject tree `66b11b725b239368078ff34c4c02db997d3fc47f`, while `b2a4ba3` and subsequent evidence commits preserve subject tree `d12cb581b147068e6a2e2f9c4179a9f5363f8b2e` (recomputed from head excluding `.loom/evidence/**`). Independent review history is recorded in `.loom/evidence/reviews/pr-4-r1.md` through `.loom/evidence/reviews/pr-4-r3.md`; round 3 requested evidence-reference corrections resolved in this evidence-only commit.
