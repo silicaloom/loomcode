@@ -97,6 +97,7 @@ test("FsWorkspaceStore rejects traversal, absolute paths, disallowed prefixes, a
     ".loom\\escape.txt",
     ".loom//double.txt",
     ".loom/trailing/",
+    ".loom",
     "README.md",
     "other/file.txt",
     ":.loom/config.json",

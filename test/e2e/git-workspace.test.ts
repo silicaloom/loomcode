@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, readFile, realpath, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, realpath, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -193,10 +193,14 @@ test("reviewer worktrees are detached and read-only, and cleanup refuses unsafe 
   const { baseDir, repoDir, adapter } = await setUpRepo(t, modules.gitCli.GitCliAdapter, {
     withRemote: false,
   });
-  const initialSha = await createInitialCommit(adapter, repoDir, {
+  await createInitialCommit(adapter, repoDir, {
     "README.md": "canonical baseline\n",
     ".loom/evidence/reviews/pr-6-r1.md": "review\n",
   });
+  await writeRepoFile(repoDir, "run.sh", "#!/bin/sh\nexit 0\n");
+  await chmod(join(repoDir, "run.sh"), 0o755);
+  await adapter.add(repoDir, ["run.sh"]);
+  const initialSha = await adapter.commit(repoDir, "chore: add executable script");
   await adapter.branch(repoDir, "release/v0.1.0", { startPoint: "main" });
   await adapter.checkout(repoDir, "release/v0.1.0");
   const worktreeRoot = join(baseDir, "worktrees");
@@ -233,6 +237,10 @@ test("reviewer worktrees are detached and read-only, and cleanup refuses unsafe 
   assert.equal(await adapter.status(repoDir), canonicalStatus);
   assert.equal(await readFile(join(repoDir, "README.md"), "utf8"), "canonical baseline\n");
   assert.equal((await stat(join(reviewer.path, "README.md"))).mode & 0o222, 0);
+  const reviewerScript = await stat(join(reviewer.path, "run.sh"));
+  assert.equal(reviewerScript.mode & 0o111, 0o111);
+  assert.equal(reviewerScript.mode & 0o222, 0);
+  assert.equal(await adapter.status(reviewer.path), "");
   await assert.rejects(() => writeFile(join(reviewer.path, "README.md"), "changed\n"), {
     code: "EACCES",
   });
@@ -285,6 +293,40 @@ test("reviewer worktrees are detached and read-only, and cleanup refuses unsafe 
   );
   assert.equal(await adapter.revParse(repoDir, "HEAD"), canonicalHead);
   assert.equal(await readFile(join(repoDir, "README.md"), "utf8"), "canonical baseline\n");
+
+  const unregistered = join(realWorktreeRoot, "not-registered");
+  await mkdir(unregistered, { recursive: true });
+  const secretFile = join(unregistered, "secret.txt");
+  await writeFile(secretFile, "secret\n", "utf8");
+  await chmod(secretFile, 0o600);
+  await assert.rejects(
+    () =>
+      worktrees.cleanup({
+        repoRoot: repoDir,
+        worktreeRoot,
+        worktreePath: unregistered,
+      }),
+    (error: unknown) => assertWorkspaceError(error, "WORKSPACE_INVALID"),
+  );
+  assert.equal((await stat(secretFile)).mode & 0o777, 0o600);
+
+  const cleanAuthor = await worktrees.prepare({
+    repoRoot: repoDir,
+    worktreeRoot,
+    taskId: "task-005",
+    slug: "exec-clean",
+    role: "author",
+    releaseBranch: "release/v0.1.0",
+  });
+  assert.equal((await stat(join(cleanAuthor.path, "run.sh"))).mode & 0o111, 0o111);
+  assert.equal(await adapter.status(cleanAuthor.path), "");
+  await worktrees.cleanup({
+    repoRoot: repoDir,
+    worktreeRoot,
+    worktreePath: cleanAuthor.path,
+  });
+  await assert.rejects(() => stat(cleanAuthor.path), { code: "ENOENT" });
+  assert.equal(await adapter.status(repoDir), "");
 
   const dirty = await worktrees.prepare({
     repoRoot: repoDir,

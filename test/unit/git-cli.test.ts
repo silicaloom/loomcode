@@ -437,9 +437,45 @@ exec git "$@"`,
   );
 });
 
-test("branchDelete and remoteBranchDelete remove local and remote branches safely and idempotently", async (t) => {
+test("push rejects leading plus force refspecs and preserves remote history", async (t) => {
   const modules = await loadWorkspaceModules();
   const { repoDir, adapter } = await setUpRepo(t, modules.gitCli.GitCliAdapter);
+  const initialSha = await createInitialCommit(adapter, repoDir);
+  await adapter.push(repoDir, "main");
+  await writeRepoFile(repoDir, "second.txt", "second\n");
+  await adapter.add(repoDir, ["second.txt"]);
+  const secondSha = await adapter.commit(repoDir, "second commit");
+  await adapter.push(repoDir, "main");
+  await adapter.run(["reset", "--hard", initialSha], { cwd: repoDir });
+  await adapter.branch(repoDir, "+main", { startPoint: initialSha });
+  assert.equal(await adapter.revParse(repoDir, "main"), initialSha);
+
+  for (const refspec of ["+main:main", "main:+main", "refs/heads/main:+refs/heads/main"]) {
+    await assert.rejects(
+      () => adapter.push(repoDir, refspec, { maxAttempts: 1 }),
+      (error: unknown) => assertGitError(error, /force|refspec|ref|push|option/i),
+      refspec,
+    );
+  }
+  await assert.rejects(
+    () => adapter.push(repoDir, "main", { maxAttempts: 1 }),
+    (error: unknown) => assertGitError(error),
+  );
+  assert.deepEqual(await adapter.lsRemote(repoDir, "refs/heads/main", { headsOnly: true }), [
+    { sha: secondSha, ref: "refs/heads/main" },
+  ]);
+  await assert.rejects(
+    () =>
+      adapter.fetch(repoDir, {
+        refspecs: ["+refs/heads/main:refs/heads/forced-local"],
+      }),
+    (error: unknown) => assertGitError(error, /force|refspec|ref|fetch|option/i),
+  );
+});
+
+test("branchDelete and remoteBranchDelete remove local and remote branches safely and idempotently", async (t) => {
+  const modules = await loadWorkspaceModules();
+  const { baseDir, repoDir, adapter } = await setUpRepo(t, modules.gitCli.GitCliAdapter);
   const initialSha = await createInitialCommit(adapter, repoDir);
   await adapter.push(repoDir, "main");
 
@@ -534,6 +570,77 @@ test("branchDelete and remoteBranchDelete remove local and remote branches safel
   await assert.rejects(
     () => adapter.remoteBranchDelete(repoDir, "main", { remote: "-origin" }),
     (error: unknown) => assertGitError(error, /remote|option/i),
+  );
+  const notRepoDir = join(baseDir, "not-a-repo");
+  await mkdir(notRepoDir, { recursive: true });
+  await assert.rejects(
+    () => adapter.branchDelete(notRepoDir, "missing-branch", { missingOk: true }),
+    (error: unknown) => assertGitError(error),
+  );
+});
+
+test("remoteBranchDelete reconciles verified partial deletion and surfaces failures", async (t) => {
+  const modules = await loadWorkspaceModules();
+  const { baseDir, repoDir, adapter } = await setUpRepo(t, modules.gitCli.GitCliAdapter);
+  await createInitialCommit(adapter, repoDir);
+  await adapter.push(repoDir, "main");
+
+  await adapter.branch(repoDir, "partial-delete", { startPoint: "main" });
+  await adapter.push(repoDir, "partial-delete");
+  await adapter.branch(repoDir, "partial-delete-missing-ok", { startPoint: "main" });
+  await adapter.push(repoDir, "partial-delete-missing-ok");
+  const partialShim = await makeShim(
+    baseDir,
+    "git-partial-delete",
+    `if [ "$1" = "push" ] && [ "$3" = "--delete" ]; then
+  git "$@" >/dev/null 2>&1
+  echo "simulated partial delete failure" >&2
+  exit 1
+fi
+exec git "$@"`,
+  );
+  const partialAdapter = new modules.gitCli.GitCliAdapter({
+    gitBinary: partialShim.shimPath,
+    pushRetryDelayMs: 1,
+  });
+  assert.equal(await partialAdapter.remoteBranchDelete(repoDir, "partial-delete"), true);
+  assert.deepEqual(
+    await adapter.lsRemote(repoDir, "refs/heads/partial-delete", { headsOnly: true }),
+    [],
+  );
+  assert.equal(
+    await partialAdapter.remoteBranchDelete(repoDir, "partial-delete-missing-ok", {
+      missingOk: true,
+    }),
+    true,
+  );
+  assert.deepEqual(
+    await adapter.lsRemote(repoDir, "refs/heads/partial-delete-missing-ok", { headsOnly: true }),
+    [],
+  );
+
+  await adapter.branch(repoDir, "remote-delete-fail", { startPoint: "main" });
+  await adapter.push(repoDir, "remote-delete-fail");
+  const failShim = await makeShim(
+    baseDir,
+    "git-remote-delete-fail",
+    `if [ "$1" = "push" ]; then
+  echo "simulated delete failure" >&2
+  exit 1
+fi
+exec git "$@"`,
+  );
+  const failAdapter = new modules.gitCli.GitCliAdapter({
+    gitBinary: failShim.shimPath,
+    pushRetryDelayMs: 1,
+  });
+  await assert.rejects(
+    () => failAdapter.remoteBranchDelete(repoDir, "remote-delete-fail"),
+    (error: unknown) => assertGitError(error, /delete failure/i),
+  );
+  assert.equal(
+    (await adapter.lsRemote(repoDir, "refs/heads/remote-delete-fail", { headsOnly: true })).length,
+    1,
   );
 });
 

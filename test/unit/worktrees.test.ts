@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -29,7 +29,28 @@ function makeFakeGit(options: { createWorktree?: boolean } = {}): {
       if (options.createWorktree ?? true) {
         await mkdir(worktreePath, { recursive: true });
         await writeFile(join(worktreePath, "README.md"), "hello\n", "utf8");
+        await writeFile(join(worktreePath, "run.sh"), "#!/bin/sh\nexit 0\n", "utf8");
+        await chmod(join(worktreePath, "run.sh"), 0o755);
       }
+    },
+    async worktreeList(): Promise<
+      Array<{
+        path: string;
+        head: string;
+        detached: boolean;
+        bare: boolean;
+        locked: boolean;
+        prunable: boolean;
+      }>
+    > {
+      return addCalls.map((call) => ({
+        path: String(call.worktreePath),
+        head: "a".repeat(40),
+        detached: Boolean((call.options as Record<string, unknown> | undefined)?.detach),
+        bare: false,
+        locked: false,
+        prunable: false,
+      }));
     },
     async worktreeRemove(
       repoDir: string,
@@ -133,6 +154,9 @@ test("WorkspaceWorktrees prepares read-only detached reviewer worktrees and clea
   ]);
   const fileInfo = await stat(join(prepared.path, "README.md"));
   assert.equal(fileInfo.mode & 0o222, 0);
+  const scriptInfo = await stat(join(prepared.path, "run.sh"));
+  assert.equal(scriptInfo.mode & 0o111, 0o111);
+  assert.equal(scriptInfo.mode & 0o222, 0);
   const dirInfo = await stat(prepared.path);
   assert.equal(dirInfo.mode & 0o222, 0);
   await assert.rejects(() => writeFile(join(prepared.path, "README.md"), "changed\n"), {
@@ -271,6 +295,10 @@ test("WorkspaceWorktrees rejects symlink escapes, canonical checkout overlap, an
     (error: unknown) => assertWorkspaceError(error, "WORKSPACE_ESCAPE"),
   );
   await assert.rejects(
+    () => worktrees.prepare({ ...base, worktreeRoot: join(repoDir, "..worktrees") }),
+    (error: unknown) => assertWorkspaceError(error, "WORKSPACE_ESCAPE"),
+  );
+  await assert.rejects(
     () => worktrees.prepare({ ...base, worktreeRoot: repoDir }),
     (error: unknown) => assertWorkspaceError(error, "WORKSPACE_ESCAPE"),
   );
@@ -394,5 +422,29 @@ test("WorkspaceWorktrees cleanup validates containment, symlinks, missing paths,
       }),
     (error: unknown) => assertWorkspaceError(error, "WORKSPACE_ESCAPE"),
   );
+  assert.equal(removeCalls.length, 0);
+});
+
+test("WorkspaceWorktrees cleanup rejects unregistered directories without changing permissions", async (t) => {
+  const modules = await loadWorkspaceModules();
+  const { repoDir, worktreeRoot } = await setupDirectories(t);
+  const { git, removeCalls } = makeFakeGit();
+  const worktrees = new modules.fsWorkspace.WorkspaceWorktrees(git);
+  const target = join(await realpath(worktreeRoot), "not-registered");
+  await mkdir(target, { recursive: true });
+  const secretFile = join(target, "secret.txt");
+  await writeFile(secretFile, "secret\n", "utf8");
+  await chmod(secretFile, 0o600);
+
+  await assert.rejects(
+    () =>
+      worktrees.cleanup({
+        repoRoot: repoDir,
+        worktreeRoot,
+        worktreePath: target,
+      }),
+    (error: unknown) => assertWorkspaceError(error, "WORKSPACE_INVALID"),
+  );
+  assert.equal((await stat(secretFile)).mode & 0o777, 0o600);
   assert.equal(removeCalls.length, 0);
 });
