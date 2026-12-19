@@ -102,6 +102,31 @@ export class KeyError extends LoomError {
   }
 }
 
+export class GitHubError extends LoomError {
+  readonly status?: number;
+
+  constructor(
+    message: string,
+    options: {
+      code?: string;
+      path: string;
+      nextAction?: string;
+      status?: number;
+      context?: Record<string, unknown>;
+    },
+  ) {
+    super(message, {
+      code: options.code ?? "GITHUB_ERROR",
+      path: options.path,
+      nextAction:
+        options.nextAction ??
+        "Inspect the GitHub authentication, permissions, and repository state, then retry the operation.",
+      context: options.context,
+    });
+    this.status = options.status;
+  }
+}
+
 export class SandboxError extends LoomError {
   constructor(
     message: string,
