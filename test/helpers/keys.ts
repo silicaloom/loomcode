@@ -106,6 +106,7 @@ export interface EvidenceModule {
   validateAcceptancePayload(value: unknown): Record<string, unknown>;
   validateTagPayload(value: unknown): Record<string, unknown>;
   validateTagAnnotation(value: unknown): Record<string, unknown>;
+  validateVerificationPayload(value: unknown): Record<string, unknown>;
 }
 
 export interface GeneratedKeyPair {
