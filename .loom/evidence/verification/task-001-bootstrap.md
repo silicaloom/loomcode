@@ -3,8 +3,8 @@
 - Task: `task-001` (US-01 project baseline and verification entrypoint)
 - Branch: `task/task-001-project-baseline`
 - Release base: `release/v0.1.0` at `174998a586e92cb5d35859126e726a30b7ae23c0`
-- Verified commit: `27ca0936253991e7965c64a5e295ee03089a4abf`
-- Subject tree: `55f411cd6c70ac38c8717863bf56c5e00fbe4439`
+- Verified commit: `b7683e66df59e666ea5da26c0140895762328679`
+- Subject tree: `8198d5723f09042940c4e3450a63a375b77bc8a8`
 - Test commit: `58b1e91074ae20f79386d6b4e95fe28f5d73a9eb`
 - Environment: Node v26.12.0, npm 11.20.0, macOS
 - Mode: bootstrap manual verification per design revision 9 §14
@@ -23,7 +23,7 @@ Command: `npm run verify` (run from task worktree)
 | typecheck | `npx tsc --noEmit` | 0 | No TypeScript errors |
 | unit | `node --test test/unit` | 0 | 21 tests passed, 0 failed |
 | e2e | `node --test test/e2e` | 0 | 18 tests passed, 0 failed |
-| coverage | node test runner with `--experimental-test-coverage` and 90/90 floors over `src/core/**` and `src/app/**` | 0 | 39 tests passed, 0 failed; 100% lines, 100% branches, 100% functions |
+| coverage | `node --test --experimental-test-coverage --test-coverage-lines=90 --test-coverage-branches=90 --test-coverage-include=src/core/** --test-coverage-include=src/app/** test/unit test/e2e` | 0 | 39 tests passed, 0 failed; 100% lines, 100% branches, 100% functions |
 | smoke | `node --test test/smoke/baseline.test.ts` | 0 | 1 test passed, 0 failed |
 | changelog | `node scripts/changelog.mjs --check` | 0 | `CHANGELOG.md is up to date` |
 

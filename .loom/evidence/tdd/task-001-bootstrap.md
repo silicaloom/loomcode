@@ -5,7 +5,7 @@
 - Release base: `release/v0.1.0` at `174998a586e92cb5d35859126e726a30b7ae23c0`
 - Bootstrap mode: unsigned manual evidence per design revision 9 §14
 - Test commit: `58b1e91074ae20f79386d6b4e95fe28f5d73a9eb` (tree `f5be9fa777166210ebd7925951789d8334d20b57`)
-- Implementation commit: `27ca0936253991e7965c64a5e295ee03089a4abf` (subject tree `55f411cd6c70ac38c8717863bf56c5e00fbe4439`)
+- Implementation commits: `27ca0936253991e7965c64a5e295ee03089a4abf`, final review fixup `b7683e66df59e666ea5da26c0140895762328679` (subject tree `8198d5723f09042940c4e3450a63a375b77bc8a8`)
 
 ## Tests written first
 
@@ -34,7 +34,7 @@ Red log captured locally at `/private/tmp/opencode/task-001-red.log` during boot
 
 ## Green phase
 
-After implementation commit `27ca093` (including test assertion corrections found while running the suite):
+After implementation commits `27ca093` and `b7683e6` (including test assertion corrections found while running the suite):
 
 Command: `npm run verify`
 
@@ -48,4 +48,4 @@ Command: `npm run verify`
 
 ## Evidence-only commits
 
-The bootstrap evidence commit changes only `.loom/evidence/**`, so the subject tree remains `55f411cd6c70ac38c8717863bf56c5e00fbe4439`. Independent review verdict is recorded in `.loom/evidence/reviews/pr-<n>-r1.md` after the pull request opens.
+The bootstrap evidence commits change only `.loom/evidence/**`, so the subject tree remains `8198d5723f09042940c4e3450a63a375b77bc8a8`. Independent review verdict is recorded in `.loom/evidence/reviews/pr-<n>-r1.md` after the pull request opens.
