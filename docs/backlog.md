@@ -37,9 +37,10 @@ on `main`; the plugin denies it, and allows ordinary commands.
 
 - The repository exposes itself as a plugin and a marketplace; loading it with
   `claude --plugin-dir .` makes the plugin active.
-- The repository root contains `README.md` (what LoomCode is, install, command
-  overview), `CLAUDE.md` (repository layout, conventions, verification
-  commands) and an MIT `LICENSE`.
+- The repository contains `README.md` (what LoomCode is, install, command
+  overview) and an MIT `LICENSE` at the root, `.claude/CLAUDE.md` (repository
+  layout, conventions, verification commands), and `.claude-plugin/icon.png`
+  (512x512) so strict directory validation passes.
 - `PreToolUse` on `Bash` inspects the command; direct push, merge, tag,
   force-push or deletion targeting `main` is denied with a reason.
 - Any hook error, malformed input or timeout denies the tool call (fail
@@ -263,6 +264,10 @@ bound to the reviewed commit SHA.
   `SubagentStop` hook records a verdict only for an open round whose packet
   still matches that digest; a verdict for a mismatched SHA or without an open
   round does not count.
+- Each recorded review round's structured verdict and findings (round number,
+  reviewed commit SHA, verdict, and all `blocking` and `non-blocking` findings)
+  is posted as a comment on the story PR via `GitHubPort`, failing closed on
+  GitHub errors.
 
 ## Story 12 — Review rounds, exact-SHA merge, cleanup and per-story stop
 

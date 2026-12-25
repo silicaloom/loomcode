@@ -1,0 +1,10 @@
+{
+  "name": "loomcode",
+  "version": "0.1.0",
+  "description": "Lean, Agile, gate-enforced AI software development workflow for solo developers.",
+  "author": {
+    "name": "SilicaLoom"
+  },
+  "repository": "https://github.com/silicaloom/loomcode",
+  "license": "MIT"
+}

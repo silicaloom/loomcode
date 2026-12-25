@@ -1,0 +1,7 @@
+node_modules/
+package-lock.json
+.loomcode/
+docs/requirements.md
+docs/architecture.md
+docs/backlog.md
+docs/idea.md

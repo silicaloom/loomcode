@@ -116,7 +116,7 @@ listed are chosen by the story that first needs them.
 | `core/secret-scan` | Core | Pattern matching on added diff lines with safe reporting. |
 | `core/version` | Core | `vX.Y.Z` parsing, comparison and release-branch naming. |
 | `ports/git` | Ports | Branch, worktree, commit, merge, tag, push, ref queries. |
-| `ports/github` | Ports | PR open/update, merge confirmation, release, branch deletion. |
+| `ports/github` | Ports | PR open/update, review comment posting, merge confirmation, release, branch deletion. |
 | `ports/fs` | Ports | Read/write/exists/remove files; worktree paths. |
 | `ports/process` | Ports | Run configured check commands and external CLIs; capture exit code and output. |
 | `ports/clock` | Ports | Timestamps for evidence and records. |
@@ -132,7 +132,7 @@ listed are chosen by the story that first needs them.
 | `app/push` | App | Run pre-push secret scan and push via `GitPort`. |
 | `app/pr` | App | Idempotent story PR open/update with inlined evidence summaries, and `docs/*` PR open/update via `loomcode pr --docs`. |
 | `app/token` | App | Issue and consume single-use developer tokens. |
-| `app/review` | App | Build the fixed review packet, open a review round bound to the packet SHA; record and validate a reviewer verdict. |
+| `app/review` | App | Build the fixed review packet, open a review round bound to the packet SHA; record, validate, and post a reviewer verdict to the story PR. |
 | `app/merge` | App | Exact-SHA merge (explicit merge commit with `LoomCode-Story` trailer), cleanup, release-branch sync, per-story stop. |
 | `app/release` | App | Changelog, merge to `main`, tag, delete release branch, idempotent retry. |
 | `app/guard` | App | Guard a tool-call event: load policy/config, call `core/guard`, return the allow/deny decision. |
@@ -332,8 +332,12 @@ loomcode.approvals.json     tracked approval record: content hashes of the
   packet still matches the persisted digest; a reviewer invoked directly by
   the agent (no open round) or a packet edited after the round opened does not
   produce a verdict. The verdict is bound to `agent_id`, `agent_type` and the
-  round's packet SHA; `app/merge` verifies verdict SHA == verification SHA ==
-  PR head SHA. This is accidental-guidance protection, not an adversarial
+  round's packet SHA; after recording a valid verdict in
+  `.loomcode/evidence/<story-id>/`, `app/review` posts the round's structured
+  verdict and findings (`blocking` and `non-blocking`) as a comment on the
+  story PR via `GitHubPort` (failing closed on GitHub errors); `app/merge`
+  verifies verdict SHA == verification SHA == PR head SHA. This is
+  accidental-guidance protection, not an adversarial
   boundary: round state and digest checks are enough, so no nonce or
   anti-forgery protocol is introduced.
 - **Secret scan:** default on; scans added diff lines with pattern matching;
@@ -346,7 +350,8 @@ loomcode.approvals.json     tracked approval record: content hashes of the
 - Story flow: `release/vX.Y.Z` base branch → worktree at
   `<parent>/.loomcode-worktrees/<repo-name>/<story-id>/` on
   `task/<story-id>-<slug>` → `src/cli.ts push` (secret scan) →
-  `src/cli.ts pr` (PR with inlined evidence summary) → exact-SHA merge
+  `src/cli.ts pr` (PR with inlined evidence summary) → independent review
+  (verdict recorded locally and posted as a PR comment) → exact-SHA merge
   (`--merge --match-head-commit <sha>`, merge commit carries
   `LoomCode-Story: <id>`) → sync release branch → delete worktree and task
   branch → stop for developer.
@@ -376,8 +381,10 @@ loomcode.approvals.json     tracked approval record: content hashes of the
 
 - The repository is both plugin and marketplace; installing from
   `silicaloom/loomcode` makes `loomcode` available.
-- The repository root ships `README.md`, `CLAUDE.md` (agent instructions for
-  working in LoomCode) and an MIT `LICENSE` (R1.5).
+- The repository ships `README.md` and an MIT `LICENSE` at the root,
+  `.claude/CLAUDE.md` (agent instructions for working in LoomCode, placed
+  under `.claude/` to keep `claude plugin validate --strict` clean), and a
+  512x512 `.claude-plugin/icon.png` for directory profile validation (R1.5).
 - Plugin version in `.claude-plugin/plugin.json` follows the released
   `vX.Y.Z` tag; the manifest `version` pins installed users until it changes.
   LoomCode's own `loomcode.config.json` lists `.claude-plugin/plugin.json` in
