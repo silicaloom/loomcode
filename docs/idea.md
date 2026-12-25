@@ -48,7 +48,7 @@ The developer starts with an idea in any language. Following the spirit of [gril
 
 ### 4.2 Thin Architecture & Single Approval
 
-After requirements are drafted, the AI proposes a **Thin Architecture** fixing only hard-to-reverse global constraints: runtime/stack, system boundaries, dependency direction, state location, packaging/distribution, and security rules. There is **no Big Up-Front Detailed Design document**.
+After requirements are drafted, the AI proposes a **Thin Architecture** fixing only hard-to-reverse global constraints: runtime/stack, basic layered design and the breadth-level module skeleton (layer responsibilities, allowed dependency direction, top-level module names and boundaries — not their internals), system boundaries, state location, packaging/distribution, and security rules. There is **no Big Up-Front Detailed Design document**; module internals are designed just in time per story.
 
 The developer reviews the planning docs and check configuration together and locks them with a single `/loomcode:approve` command. Approval binds their content hashes; any later edit invalidates approval and blocks new tasks until re-approved, eliminating multi-round per-document PR ceremony.
 

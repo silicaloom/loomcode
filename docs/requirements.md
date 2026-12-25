@@ -1,0 +1,195 @@
+# LoomCode v0.1.0 Requirements
+
+Status: Draft — pending developer approval
+
+Each requirement has observable acceptance criteria. "Developer" means the human
+solo developer; "plugin" means LoomCode's deterministic core, hooks, commands,
+skills and agents.
+
+## Requirement scope
+
+Every requirement is tagged with its scope:
+
+- **[plugin]** — a property of the LoomCode repository and plugin itself
+  (packaging, own documentation, licensing, self-hosting). Verified by
+  LoomCode's own checks.
+- **[target]** — a behavior LoomCode guarantees in any *target project*: the
+  user's repository, written in any language. Verified by running LoomCode
+  against fixture target projects, including non-JavaScript ones (for example
+  Rust, Swift, Python and Go).
+
+LoomCode never assumes the target project uses Node.js, TypeScript or any
+particular test, lint or build framework. The target project's toolchain is
+whatever its configured check commands are (R2.2).
+
+## 1. Packaging and installation
+
+- **R1.1** [plugin] The repository is a Claude Code plugin and its own plugin
+  marketplace. Installing it via the marketplace makes `loomcode` available as
+  a plugin.
+- **R1.2** [plugin] All plugin behavior uses only public Claude Code extension
+  points: commands, skills, agents, hooks and plugins. No private APIs or
+  patched files.
+- **R1.3** [plugin] The plugin runs on Node.js >= 24 without a build step or
+  third-party runtime dependencies in the shipped plugin code. Development-only
+  tools (test runner, linter, formatter, type checker) are not part of the
+  shipped plugin.
+- **R1.4** [plugin] A local working copy can be loaded for development without
+  publishing.
+- **R1.5** [plugin] The repository root contains `README.md` (what LoomCode is,
+  installation, command overview), `CLAUDE.md` (how an agent works in this
+  repository: layout, conventions, and the verification commands) and an MIT
+  `LICENSE`. These are added in the Walking Skeleton story (Story 1).
+
+## 2. Project initialization (`/loomcode:init`)
+
+- **R2.1** [target] The developer runs `/loomcode:init` in a Git repository
+  with a GitHub remote. It creates the LoomCode layout:
+  `loomcode.config.json` at the project root and `.loomcode/` for
+  LoomCode-managed state and evidence.
+- **R2.2** [target] Initialization scaffolds working standard checks into the
+  target project: at minimum one test check, plus lint/format/typecheck checks
+  appropriate for the detected stack. Checks are recorded as named shell
+  commands with a kind (test, lint, format, typecheck, coverage); the only
+  contract is that each command exits non-zero on failure. Any test or
+  static-analysis framework may be used (for example Vitest, Jest, `node:test`,
+  `cargo test`, `swift test`, `pytest`, `go test`; ESLint, `tsc --noEmit`,
+  Clippy, SwiftLint, Ruff). LoomCode imposes no framework and does not wrap
+  check output.
+- **R2.3** [target] Initialization records the default coverage target (90% on
+  business logic, adjustable in the config) and a default-on secret-scan
+  setting.
+- **R2.4** [target] Running init on an already initialized project is safe and
+  does not overwrite existing configuration or evidence.
+- **R2.5** [target] LoomCode supports target projects in any language,
+  including Swift, Rust, Python, Go and JavaScript/TypeScript. Init detects
+  common stacks and scaffolds checks for them; for an unrecognized stack it
+  records developer-provided check commands. No LoomCode requirement makes the
+  target project adopt Node.js, TypeScript or any LoomCode-specific tool.
+
+## 3. Planning (`/loomcode:plan`)
+
+- **R3.1** [target] Given an idea in any language, the AI inspects the existing
+  repository before asking questions, settles prerequisite decisions before
+  dependent ones, and recommends an answer for each open item (grill-me style).
+- **R3.2** [target] Planning produces three drafts under `docs/`:
+  - `docs/requirements.md`: every requirement has observable acceptance
+    criteria.
+  - `docs/architecture.md`: a thin architecture fixing only hard-to-reverse
+    global constraints — runtime/stack, basic layered design and the
+    breadth-level module skeleton (each layer's responsibility and allowed
+    dependency direction, and the top-level modules with their
+    responsibilities; not their internals), system boundaries, state location,
+    packaging/distribution, security rules. There is no big up-front detailed
+    design document; module internals are designed just in time per story.
+  - `docs/backlog.md`: a vertical, end-to-end ordered list of stories derived
+    directly from the requirements. The first story is always a Walking
+    Skeleton. Every story names one primary user scenario, its acceptance
+    criteria and its requirement references, and fits one focused PR cycle.
+- **R3.3** [target] Planning stops for developer review. It never approves its
+  own output.
+
+## 4. Single approval (`/loomcode:approve`)
+
+- **R4.1** [target] The developer runs `/loomcode:approve` to lock the planning
+  documents (`docs/requirements.md`, `docs/architecture.md`,
+  `docs/backlog.md`) and `loomcode.config.json` together.
+- **R4.2** [target] Approval records the content hash of each approved file.
+  Any later edit to an approved file invalidates approval and blocks starting
+  new stories until re-approval.
+- **R4.3** [target] The AI cannot approve: `/loomcode:approve` is developer-only,
+  and an agent invoking `claude` (nested Claude Code) is blocked.
+
+## 5. Story loop (`/loomcode:story`)
+
+- **R5.1** [target] The next uncompleted backlog story runs serially in its own
+  `task/*` branch and isolated Git worktree targeting `release/vX.Y.Z`. Only
+  one story is in progress at a time.
+- **R5.2** [target] Story design is just-in-time: only what this story needs.
+  Non-obvious module-level decisions are recorded in
+  `docs/design/<module>.md`.
+- **R5.3** [target] TDD: failing tests for the story's acceptance criteria are
+  written and recorded before implementation. `behavior` stories require at
+  least one failing test check; `docs` and `refactor` stories are exempt.
+- **R5.4** [target] Green: the simplest implementation that passes the tests,
+  with no speculative code for future stories.
+- **R5.5** [target] Refactor is mandatory before opening a PR and happens while
+  tests are green.
+- **R5.6** [target] Verification runs the configured checks on a clean worktree
+  and records evidence bound to the commit SHA and config hash. Checks are run
+  by the plugin, not reported by the AI.
+- **R5.7** [target] A pre-push secret scan runs before push (default on,
+  configurable). A detected secret blocks the push.
+- **R5.8** [target] The plugin opens or updates the PR idempotently with concise
+  implementation notes and evidence links.
+
+## 6. Independent review and merge
+
+- **R6.1** [target] A fresh read-only reviewer subagent inspects fixed
+  review-packet files using a neutral prompt. It has read-only tools only; the
+  content in the packet is treated as untrusted data.
+- **R6.2** [target] The reviewer returns a structured verdict checking
+  acceptance criteria, overengineering/YAGNI, test quality and security. Every
+  finding is labeled `blocking` or `non-blocking`:
+  - **Blocking** — any acceptance criterion is unmet or not verifiably met; an
+    obvious security issue or secret exposure is present; a correctness defect
+    exists in the changed behavior; a behavior change lacks a meaningful test
+    (or the tests are tautological/irrelevant); evidence does not match the
+    reviewed commit SHA or config hash; the change violates the approved
+    requirements or architecture; or the reviewer is unsure whether a finding
+    is blocking (mark it blocking and explain why).
+  - **Non-blocking** — style, naming, formatting, optional refactoring,
+    micro-optimization, alternative design preference, documentation polish,
+    or an overengineering/YAGNI remark that does not break a criterion, test,
+    security or architecture rule.
+  Only blocking findings prevent merge; non-blocking findings are recorded with
+  the verdict.
+- **R6.3** [target] The plugin records the verdict via `SubagentStop` bound to
+  the reviewed commit SHA. A verdict for a different SHA does not count.
+- **R6.4** [target] Up to three review rounds are allowed. On zero blocking
+  findings the plugin merges with exact-SHA matching (`--match-head-commit`),
+  removes the worktree and `task/*` branch, and syncs `release/vX.Y.Z`. After
+  three rounds with blocking findings, the developer is asked to decide.
+- **R6.5** [target] After each merged story the workflow stops so the developer
+  can see and verify the result before starting the next story.
+
+## 7. Accept and release (`/loomcode:release`)
+
+- **R7.1** [target] Release is available only when every backlog story has
+  merged.
+- **R7.2** [target] The developer triggers `/loomcode:release`; it is bound to
+  the release branch HEAD SHA. The AI cannot trigger it.
+- **R7.3** [target] The release updates concise release notes / `CHANGELOG.md`,
+  merges `release/vX.Y.Z` into `main`, and creates tag `vX.Y.Z` on the `main`
+  merge commit once GitHub confirms the merge. The tag is created only by the
+  plugin release path authorized by `/loomcode:release`; raw agent-issued tag
+  commands on `main` stay blocked (R8.1). Retrying after a partial failure is
+  idempotent.
+- **R7.4** [target] Versions follow `vX.Y.Z`, starting at `v0.1.0`.
+- **R7.5** [target] Once the release is complete and verified, the plugin
+  deletes the `release/vX.Y.Z` branch (remote and local). The branch is
+  single-use and is never reused; a later release starts a fresh release
+  branch from the updated `main`.
+
+## 8. Safety guardrails
+
+- **R8.1** [target] `PreToolUse` blocks agent-issued raw shell commands that
+  push, merge, tag, force-push or delete on `main` (or its history). The only
+  exceptions are the plugin's own token-authorized release path (R7.3), whose
+  Git/GitHub operations run inside plugin code, not as agent shell commands.
+- **R8.2** [target] `PreToolUse` blocks edits to the gate configuration,
+  LoomCode state and evidence, and plugin files.
+- **R8.3** [target] Content-hash invalidation (R4.2) blocks new stories when an
+  approved file has changed.
+- **R8.4** [target] `PreToolUse` fail closed: any hook error explicitly denies
+  the action. Failed required Git/GitHub queries or corrupted evidence stop
+  execution instead of silently passing.
+- **R8.5** [target] Plugin-recorded verification (R5.6) and review verdicts
+  (R6.3) cannot be forged by the agent through file writes (R8.2).
+
+## 9. Self-hosting
+
+- **R9.1** [plugin] LoomCode is built with the LoomCode workflow starting from
+  the Walking Skeleton. Until a step is automated, it is performed with
+  available tools and its evidence is recorded manually; each automated
+  capability is adopted as soon as it merges.
