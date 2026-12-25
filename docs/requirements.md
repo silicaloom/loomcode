@@ -30,10 +30,11 @@ whatever its configured check commands are (R2.2).
 - **R1.2** [plugin] All plugin behavior uses only public Claude Code extension
   points: commands, skills, agents, hooks and plugins. No private APIs or
   patched files.
-- **R1.3** [plugin] The plugin runs on Node.js >= 24 without a build step or
-  third-party runtime dependencies in the shipped plugin code. Development-only
-  tools (test runner, linter, formatter, type checker) are not part of the
-  shipped plugin.
+- **R1.3** [plugin] The plugin runs on Node.js >= 24 without a build step and
+  with zero third-party runtime dependencies by default in the shipped plugin
+  code (any exception requires an explicit architecture-level update in
+  `docs/architecture.md` and re-approval). Development-only tools (test runner,
+  linter, formatter, type checker) are not part of the shipped plugin.
 - **R1.4** [plugin] A local working copy can be loaded for development without
   publishing.
 - **R1.5** [plugin] The repository root contains `README.md` (what LoomCode is,
@@ -46,7 +47,10 @@ whatever its configured check commands are (R2.2).
 - **R2.1** [target] The developer runs `/loomcode:init` in a Git repository
   with a GitHub remote. It creates the LoomCode layout:
   `loomcode.config.json` at the project root and `.loomcode/` for
-  LoomCode-managed state and evidence.
+  LoomCode-managed state and evidence. It also configures `.gitignore`
+  idempotently for LoomCode's local state (`.loomcode/`) and task worktrees
+  (`.loomcode-worktrees/`), while `loomcode.config.json` remains tracked in
+  Git.
 - **R2.2** [target] Initialization scaffolds working standard checks into the
   target project: at minimum one test check, plus lint/format/typecheck checks
   appropriate for the detected stack. Checks are recorded as named shell
@@ -57,8 +61,11 @@ whatever its configured check commands are (R2.2).
   Clippy, SwiftLint, Ruff). LoomCode imposes no framework and does not wrap
   check output.
 - **R2.3** [target] Initialization records the default coverage target (90% on
-  business logic, adjustable in the config) and a default-on secret-scan
-  setting.
+  business logic, adjustable in the config), a default-on secret-scan setting,
+  and an optional `versionFiles` list for release version bumping (default
+  empty). The coverage target is applied via scaffolded or configured coverage
+  check commands and surfaced to skills and reviewers; LoomCode never parses
+  framework-specific coverage output (R2.2).
 - **R2.4** [target] Running init on an already initialized project is safe and
   does not overwrite existing configuration or evidence.
 - **R2.5** [target] LoomCode supports target projects in any language,
@@ -110,7 +117,9 @@ whatever its configured check commands are (R2.2).
   `docs/design/<module>.md`.
 - **R5.3** [target] TDD: failing tests for the story's acceptance criteria are
   written and recorded before implementation. `behavior` stories require at
-  least one failing test check; `docs` and `refactor` stories are exempt.
+  least one failing test check; `refactor` stories and planned `docs` backlog
+  stories (for milestone documentation deliverables, as distinct from ad-hoc
+  Markdown-only edits in R5.9) are exempt.
 - **R5.4** [target] Green: the simplest implementation that passes the tests,
   with no speculative code for future stories.
 - **R5.5** [target] Refactor is mandatory before opening a PR and happens while
@@ -121,20 +130,24 @@ whatever its configured check commands are (R2.2).
 - **R5.7** [target] A pre-push secret scan runs before push (default on,
   configurable). A detected secret blocks the push.
 - **R5.8** [target] The plugin opens or updates the PR idempotently with concise
-  implementation notes and evidence links.
+  implementation notes and inlined verification evidence summaries (commit SHA,
+  config hash, and check results).
 - **R5.9** [target] Documentation-only changes (a diff limited to Markdown docs:
-  `docs/**`, `README.md`, `CLAUDE.md`) are not backlog stories: they need no
-  release branch of their own, story worktree, TDD loop, evidence or review
+  `docs/**/*.md`, `README.md`, `CLAUDE.md`) are not backlog stories: they need
+  no release branch of their own, story worktree, TDD loop, evidence or review
   round. They use a `docs/*` branch PR that the developer merges:
   - when no `release/vX.Y.Z` branch is active, the PR targets `main`;
   - while a `release/vX.Y.Z` branch is active, the PR targets that release
     branch and reaches `main` with the release merge, keeping the release one
     coherent history;
-  - the agent may prepare the branch and open the PR but cannot merge it;
+  - the agent may prepare the branch, push through the secret-scanned push
+    command, and open the PR, while `PreToolUse` blocks agent-issued PR merges
+    (R8.1);
   - if the diff touches an approval-locked planning doc (R4.1), approval is
     invalidated (R4.2) and new stories stay blocked until re-approval;
-  - Markdown that is plugin behavior (`commands/`, `skills/`, `agents/`) is
-    not a documentation-only change.
+  - executable or prompt Markdown (for example `commands/`, `skills/`,
+    `agents/` in a Claude Code plugin repository) is not a documentation-only
+    change.
 
 ## 6. Independent review and merge
 
@@ -170,13 +183,17 @@ whatever its configured check commands are (R2.2).
 
 - **R7.1** [target] Release is available only when every backlog story has
   merged.
-- **R7.2** [target] The developer triggers `/loomcode:release`; it is bound to
-  the release branch HEAD SHA. The AI cannot trigger it.
-- **R7.3** [target] The release updates concise release notes / `CHANGELOG.md`,
-  merges `release/vX.Y.Z` into `main`, and creates tag `vX.Y.Z` on the `main`
-  merge commit once GitHub confirms the merge. The tag is created only by the
-  plugin release path authorized by `/loomcode:release`; raw agent-issued tag
-  commands on `main` stay blocked (R8.1). Retrying after a partial failure is
+- **R7.2** [target] The developer triggers `/loomcode:release`; it binds a
+  single-use developer token to the `release/vX.Y.Z` HEAD SHA (or to the
+  already-merged / in-progress release state on an idempotent retry). The AI
+  cannot trigger it.
+- **R7.3** [target] `app/release` deterministically updates `CHANGELOG.md` /
+  release notes and any project-configured `versionFiles` (without further
+  agent edits after developer confirmation), merges `release/vX.Y.Z` into
+  `main` via a GitHub PR (`gh`), and creates tag `vX.Y.Z` on the `main` merge
+  commit once GitHub confirms the merge. The tag is created only by the plugin
+  release path authorized by `/loomcode:release`; raw agent-issued tag commands
+  on `main` stay blocked (R8.1). Retrying after a partial failure is
   idempotent.
 - **R7.4** [target] Versions follow `vX.Y.Z`, starting at `v0.1.0`.
 - **R7.5** [target] Once the release is complete and verified, the plugin
@@ -186,12 +203,24 @@ whatever its configured check commands are (R2.2).
 
 ## 8. Safety guardrails
 
-- **R8.1** [target] `PreToolUse` blocks agent-issued raw shell commands that
-  push, merge, tag, force-push or delete on `main` (or its history). The only
-  exceptions are the plugin's own token-authorized release path (R7.3), whose
-  Git/GitHub operations run inside plugin code, not as agent shell commands.
-- **R8.2** [target] `PreToolUse` blocks edits to the gate configuration,
-  LoomCode state and evidence, and plugin files.
+- **R8.1** [target] `PreToolUse` blocks agent-issued raw shell commands that:
+  1. push, merge, tag, force-push or delete on `main` (or its history);
+  2. run `gh pr merge` or directly push, merge, force-push or delete targeting
+     `release/*` (so story merges must go through the plugin merge command
+     after verified checks and clean review, and agents cannot merge `docs/*`
+     PRs);
+  3. run raw `git push` once pre-push secret scanning is active (routing pushes
+     through the plugin push command so the scan cannot be bypassed).
+  The only exceptions are the plugin's own CLI commands (`src/cli.ts`), whose
+  Git/GitHub operations run inside plugin code under their own preconditions
+  (and release tokens for R7.3).
+- **R8.2** [target] `PreToolUse` blocks edits to protected paths:
+  `loomcode.config.json` (in the repo root and in any worktree),
+  `.loomcode/**` (in the repo root and in any worktree), and the live loaded
+  plugin root (`${CLAUDE_PLUGIN_ROOT}`). Story edits inside
+  `.loomcode-worktrees/<story-id>/` (outside its own `loomcode.config.json` and
+  `.loomcode/**`) are permitted, allowing self-hosting under
+  `claude --plugin-dir .`.
 - **R8.3** [target] Content-hash invalidation (R4.2) blocks new stories when an
   approved file has changed.
 - **R8.4** [target] `PreToolUse` fail closed: any hook error explicitly denies

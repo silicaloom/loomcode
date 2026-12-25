@@ -62,12 +62,14 @@ layers do not mention Claude Code hook names, JSON schemas or file locations.
 ```
 Claude Code hooks (v0.1.0)        CLI (agent-invoked commands)
   src/hooks/claude-code/            src/cli.ts
-              \                         /
-               +--------> App <--------+
-                           /   \
-                       Ports   Core
-                          |
-                      Adapters
+      |         \                   /         |
+      |          +------> App <----+          |
+      |                  /   \                |
+      |                 v     v               |
+      |              Ports   Core             |
+      |                 ^     ^               |
+      |                  \   /                |
+      +----------------> Adapters <-----------+
               (git, gh, fs, clock, process)
 ```
 
@@ -75,15 +77,17 @@ Claude Code hooks (v0.1.0)        CLI (agent-invoked commands)
 
 | Layer | Path | Responsibility | May depend on |
 | --- | --- | --- | --- |
-| Core | `src/core/` | Pure domain rules: hashes, config model, gate decisions, command guards, state derivation, evidence schemas, secret-scan matching, SHA matching. No I/O, no `node:fs`/`node:child_process`/`process` reads. | core only |
+| Core | `src/core/` | Pure domain rules: hashes, config model, gate decisions, command guards, state derivation, evidence schemas, secret-scan matching, SHA matching. No I/O, no `node:fs`/`node:child_process`/`process` reads (pure non-I/O built-ins such as `node:crypto` are allowed). | core only |
 | Ports | `src/ports/` | Narrow interfaces for the external effects app use cases call: Git, GitHub, filesystem, clock, process. | core types only |
 | Adapters | `src/adapters/` | Concrete implementations of the ports: `git-cli`, `gh-cli`, `fs-node`, `process-node`, `clock-system`. | ports, core |
-| App | `src/app/` | Use cases orchestrating ports and core: init, approve, story lifecycle, verify, review, merge, release, and the operations hooks invoke (guard a tool call, record a verdict, issue a developer token). Inputs and outputs are plain data (for example `{ tool, target }` → `{ allow }` or `{ deny, reason }`), never Claude Code hook JSON or event names. | app, ports, core |
+| App | `src/app/` | Use cases orchestrating ports and core: init, approve, story lifecycle, verify, push, pr, review, merge, release, and the operations hooks invoke (guard a tool call, record a verdict, issue a developer token). Inputs and outputs are plain data (for example `{ tool, target }` → `{ allow }` or `{ deny, reason }`), never Claude Code hook JSON or event names. | app, ports, core |
 | Entrypoints | `src/cli.ts`, `src/hooks/claude-code/` | `src/cli.ts` is the single CLI for agent-invoked commands. `src/hooks/claude-code/` holds the Claude Code hook handlers: parse Claude's stdin, map Claude tool names to the core's tool-call model, call app, format Claude's hook JSON and exit codes. | app, adapters, ports, core |
 
 Rules:
 
-- `src/core/` imports nothing outside `src/core/` and uses no Node I/O.
+- `src/core/` imports nothing outside `src/core/` and uses no Node I/O (pure
+  non-I/O Node built-ins such as `node:crypto` for SHA-256 are allowed;
+  `node:fs`, `node:child_process`, and `process` reads are forbidden).
 - `src/ports/` imports only types from `src/core/`.
 - Nothing imports `src/adapters/`, `src/app/` or entrypoints from core/ports.
 - Only `src/cli.ts` and `src/hooks/claude-code/` touch process stdio, argv, env
@@ -125,6 +129,8 @@ listed are chosen by the story that first needs them.
 | `app/approve` | App | Verify developer token, record approval hashes. |
 | `app/story` | App | Start a story: gates, worktree, branch, state. |
 | `app/verify` | App | Run checks on a clean worktree and record SHA-bound evidence. |
+| `app/push` | App | Run pre-push secret scan and push via `GitPort`. |
+| `app/pr` | App | Idempotent story PR open/update with inlined evidence summaries, and `docs/*` PR open/update via `loomcode pr --docs`. |
 | `app/token` | App | Issue and consume single-use developer tokens. |
 | `app/review` | App | Build the fixed review packet; record and validate a reviewer verdict. |
 | `app/merge` | App | Exact-SHA merge, cleanup, release-branch sync, per-story stop. |
@@ -189,37 +195,59 @@ separate canonical event vocabulary is needed until a second host exists.
 
 ## 5. State location and layout
 
-All target-project state lives in two places, both protected by hooks:
+All target-project state lives in two places, both protected by hooks, while
+isolated task worktrees sit in a sibling directory at the project root so
+`.loomcode/**` remains unconditionally protected with no carve-out:
 
 ```
 loomcode.config.json        gate configuration: checks, coverage target,
-                            secret-scan switch, initial release version
+                            secret-scan switch, optional versionFiles
+                            (default []), initial release version
 .loomcode/
   state.json                release branch, active story, review round
   approvals.json            content hashes of approved planning files
   evidence/<story-id>/      tdd, verification, review records
-  worktrees/<story-id>/     isolated task worktrees
   tokens/                   short-lived developer-command tokens
+.loomcode-worktrees/
+  <story-id>/               isolated task worktrees
 ```
 
+- **Tracked vs. gitignored:**
+  - *Tracked in Git:* `loomcode.config.json`, `docs/requirements.md`,
+    `docs/architecture.md`, `docs/backlog.md`, `docs/design/<module>.md`.
+  - *Gitignored (local, added by `/loomcode:init`):* `.loomcode/` and
+    `.loomcode-worktrees/`.
+- `loomcode.config.json` includes optional `versionFiles` (default `[]`; set
+  to `[".claude-plugin/plugin.json"]` in LoomCode's own config) for
+  deterministic release version bumping.
+- Story completion state is derived from `.loomcode/` and Git refs/history
+  (never by editing the approval-locked `docs/backlog.md`).
 - Planning documents live in `docs/requirements.md`, `docs/architecture.md`,
   `docs/backlog.md`; per-module design in `docs/design/<module>.md`.
 - Evidence records are JSON files with a schema version, the bound commit SHA,
   config hash and timestamps. Writes go through the app layer; the agent cannot
   hand-write them (protected by `PreToolUse` and developer tokens).
-- The plugin's own installed files and `loomcode.config.json`, `.loomcode/**`
-  are protected paths.
+- **Protected paths (self-hosting safe):** `${CLAUDE_PLUGIN_ROOT}` (resolved
+  via realpath, excluding `.loomcode-worktrees/<story-id>/`),
+  `loomcode.config.json` (root and inside worktrees), and `.loomcode/**` (root
+  and inside worktrees). Story edits inside `.loomcode-worktrees/<story-id>/`
+  outside its own `loomcode.config.json` and `.loomcode/**` remain allowed.
 
 ## 6. Developer authority and gates
 
 - `/loomcode:approve` and `/loomcode:release` are developer-only: their
   command markdown sets `disable-model-invocation: true`, and the gate CLI
   requires a single-use token issued by the `UserPromptExpansion` hook when
-  `expansion_type` is `slash_command` and `command_name` is the developer's
-  `/loomcode:approve` or `/loomcode:release`. An agent-initiated shell
-  invocation has no token and is refused. (`UserPromptExpansion` is used
-  instead of parsing `UserPromptSubmit.prompt`, because the raw prompt text can
-  carry IDE-injected prefixes.)
+  `expansion_type` is `slash_command` and `command_name` is
+  `loomcode:approve` or `loomcode:release` (no leading `/`; `prompt` carries
+  the slash). An agent-initiated shell invocation has no token and is refused.
+  (`UserPromptExpansion` is used instead of parsing `UserPromptSubmit.prompt`,
+  because the raw prompt text can carry IDE-injected prefixes.)
+- `UserPromptExpansion` snapshots the relevant binding into the single-use
+  token itself — the SHA-256 content hashes of the planning docs and config
+  for `approve`, or the current `release/vX.Y.Z` HEAD SHA / release state for
+  `release` — so no file or branch can be altered between slash-command
+  expansion and CLI execution.
 - Nested agent invocation is blocked by `PreToolUse` (for example `claude`).
 - Approval binds SHA-256 content hashes of the planning docs and config in
   `.loomcode/approvals.json`; the story-start gate recomputes and compares.
@@ -245,16 +273,25 @@ loomcode.config.json        gate configuration: checks, coverage target,
   `SubagentStop` matcher targets `^loomcode:reviewer$` (the colon makes the
   matcher a regex, so it is anchored).
 - **Guardrail coverage:** `PreToolUse` guards `main` (direct push, merge, tag,
-  force-push, deletion) and protected files across file-writing tools and
-  shell commands. Command analysis is conservative: ambiguous shell input that
+  force-push, deletion), `release/*` (direct push, merge, force-push,
+  deletion), raw `gh pr merge`, raw `git push` (routed through
+  `src/cli.ts push` once secret scanning is active), nested `claude`
+  invocations, and protected files across file-writing tools and shell
+  commands. Clean invocations of
+  `node ${CLAUDE_PLUGIN_ROOT}/src/cli.ts <subcommand>` (without shell chaining,
+  redirection, or subshells) are allowed so plugin commands can run authorized
+  operations. Command analysis is conservative: ambiguous shell input that
   could target a protected operation is denied.
 - **Reviewer isolation:** `agents/reviewer.md` is limited to read-only tools
   (`tools: Read, Grep, Glob`); the review packet is fixed files; the prompt is
-  neutral; packet content is marked untrusted data. The structured verdict is
-  the reviewer's final assistant message: the `SubagentStop` hook reads
-  `last_assistant_message` (the subagent transcript JSONL schema is not a
-  public contract), validates the schema, and records it bound to `agent_id`,
-  `agent_type` and the reviewed commit SHA.
+  neutral; packet content is marked untrusted data. Because Claude Code's
+  `SubagentStop` payload does not include a Git SHA, `app/review` persists the
+  reviewed commit SHA alongside the fixed review packet before invoking
+  `loomcode:reviewer`. The structured verdict is the reviewer's final assistant
+  message: the `SubagentStop` hook reads `last_assistant_message` (the subagent
+  transcript JSONL schema is not a public contract), validates the schema, and
+  records it bound to `agent_id`, `agent_type` and that recorded packet SHA;
+  `app/merge` verifies verdict SHA == verification SHA == PR head SHA.
 - **Secret scan:** default on; scans added diff lines with pattern matching;
   findings report file/line and never echo full secret values.
 
@@ -262,20 +299,26 @@ loomcode.config.json        gate configuration: checks, coverage target,
 
 - GitHub operations go through the `gh` CLI; Git operations through the `git`
   CLI. Both are behind ports, so tests use fakes.
-- Story flow: `release/vX.Y.Z` base branch → `task/<story-id>-<slug>` worktree →
-  PR → exact-SHA merge (`--match-head-commit`) → sync release branch → delete
-  worktree and task branch → stop for developer.
+- Story flow: `release/vX.Y.Z` base branch → `.loomcode-worktrees/<story-id>/`
+  worktree on `task/<story-id>-<slug>` → `src/cli.ts push` (secret scan) →
+  `src/cli.ts pr` (PR with inlined evidence summary) → exact-SHA merge
+  (`--match-head-commit`) → sync release branch → delete worktree and task
+  branch → stop for developer.
 - Documentation-only changes do not use the story loop (R5.9): a `docs/*` branch
-  PR targets `main` when no release branch is active, otherwise the active
-  `release/vX.Y.Z`, and the developer merges it. No worktree, evidence or review
-  round; a diff touching an approved planning doc still invalidates approval.
-- Release flow: all stories merged → developer `/loomcode:release` → update
-  `CHANGELOG.md` / release notes → merge `release/vX.Y.Z` into `main` → tag
-  `vX.Y.Z` on the `main` merge commit after GitHub confirms the merge → delete
-  `release/vX.Y.Z` (remote and local) once the release is verified; the branch
-  is single-use and the next release starts a fresh one from `main`. Every
-  step is idempotent on retry (a retry after a completed release sees the tag
-  and deleted branch and does nothing).
+  PR opened via `src/cli.ts pr --docs` targets `main` when no release branch
+  is active, otherwise the active `release/vX.Y.Z`, and the developer merges it.
+  `PreToolUse` blocks agent PR merges on both `main` and `release/vX.Y.Z`. No
+  worktree, evidence or review round; a diff touching an approved planning doc
+  still invalidates approval.
+- Release flow: all stories merged → developer `/loomcode:release` →
+  deterministic `CHANGELOG.md` + configured `versionFiles` update inside
+  `app/release` → commit & push `release/vX.Y.Z` → open & merge GitHub PR
+  (`gh`) into `main` → confirm merge commit SHA from GitHub → tag `vX.Y.Z` on
+  `main` → delete `release/vX.Y.Z` (remote and local) once the release is
+  verified; the branch is single-use and the next release starts a fresh one
+  from `main`. Every step is idempotent on retry (a retry mid-release or after
+  completion detects already-applied steps, including an already-deleted
+  branch, cleanly).
 - The tag is created by the token-authorized plugin release path, not by an
   agent shell command; `main`-targeting tag commands issued by the agent stay
   blocked by the tool-call guard.
@@ -287,8 +330,10 @@ loomcode.config.json        gate configuration: checks, coverage target,
 - The repository root ships `README.md`, `CLAUDE.md` (agent instructions for
   working in LoomCode) and an MIT `LICENSE` (R1.5).
 - Plugin version in `.claude-plugin/plugin.json` follows the released
-  `vX.Y.Z` tag; the manifest `version` pins installed users until it changes,
-  so `/loomcode:release` updates it in the release change.
+  `vX.Y.Z` tag; the manifest `version` pins installed users until it changes.
+  LoomCode's own `loomcode.config.json` lists `.claude-plugin/plugin.json` in
+  `versionFiles`, so `/loomcode:release` bumps it without hardcoding Claude
+  plugin specifics into target-project release code.
 - Manifests are checked with `claude plugin validate --strict --profile directory`
   as part of `npm run verify`.
 - Because source runs directly on Node >= 24 with no dependencies, the shipped
