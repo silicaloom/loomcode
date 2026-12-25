@@ -30,6 +30,8 @@ Load a working copy directly without publishing:
 claude --plugin-dir .
 ```
 
+When self-hosting LoomCode (developing LoomCode with its own hooks active), point `--plugin-dir` at a separate stable checkout outside the development working copy so `${CLAUDE_PLUGIN_ROOT}` stays protected and live hooks remain stable during edits.
+
 ## Command Overview (v0.1.0 Roadmap)
 
 | Command             | Purpose                                                                                              |
@@ -37,7 +39,7 @@ claude --plugin-dir .
 | `/loomcode:init`    | Initialize `loomcode.config.json`, `.loomcode/`, and stack-appropriate check commands                |
 | `/loomcode:plan`    | Draft requirements, thin architecture, and a vertical backlog starting with a Walking Skeleton       |
 | `/loomcode:approve` | Developer-only content-hash approval of planning docs and config                                     |
-| `/loomcode:story`   | Run the next backlog story in an isolated worktree with TDD, verification, review, and exact merge   |
+| `/loomcode:story`   | Run the next backlog story on a `task/*` branch with TDD, verification, review, and exact merge      |
 | `/loomcode:release` | Developer-only release automation: changelog, version bump, merge to `main`, tag, and branch cleanup |
 
 > **Status:** Story 1 (Walking Skeleton) provides the loadable plugin/marketplace manifests, repository docs, license, dev toolchain, layer boundary checks, and the fail-closed `PreToolUse` guard protecting `main`. Remaining commands are delivered in subsequent stories listed in `docs/backlog.md`.

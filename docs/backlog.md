@@ -16,7 +16,7 @@ LoomCode itself, target = any project LoomCode is used on).
 | 4 | Protected files, non-`main` mutating commands and nested-Claude guardrails | behavior | `[target]` | R4.3, R8.1, R8.2, R8.5 |
 | 5 | `/loomcode:plan`: clarified requirements, thin architecture, backlog | behavior | `[target]` | R3.1–R3.3 |
 | 6 | `/loomcode:approve`: content-hash approval and invalidation | behavior | `[target]` | R4.1, R4.2, R8.3 |
-| 7 | `/loomcode:story`: isolated worktree, `task/*` branch, serial state | behavior | `[target]` | R5.1 |
+| 7 | `/loomcode:story`: `task/*` branch, clean-tree gate, serial state | behavior | `[target]` | R5.1 |
 | 8 | Story TDD loop: red test evidence and verification bound to SHA | behavior | `[target]` | R5.2–R5.6, R8.4, R8.5 |
 | 9 | Pre-push secret scan | behavior | `[target]` | R5.7, R8.1 |
 | 10 | Idempotent PR open/update with implementation notes, evidence and docs-only PRs | behavior | `[target]` | R5.8, R5.9 |
@@ -76,9 +76,7 @@ the created layout.
   `versionFiles: []`, release version start `v0.1.0`.
 - Creates `.loomcode/` local runtime state/evidence structure.
 - Idempotently ensures `.loomcode/` is listed in `.gitignore` while leaving
-  `loomcode.config.json` tracked. Task worktrees live outside the repository
-  (`<parent>/.loomcode-worktrees/<repo-name>/<id>/`), so init records the
-  worktree parent once and adds no `.gitignore` entry for it.
+  `loomcode.config.json` tracked.
 - Re-running is safe and never overwrites existing config or evidence.
 - Fails clearly when the directory is not a Git repository or has no GitHub
   remote.
@@ -117,10 +115,10 @@ the action is denied.
 
 - `PreToolUse` denies edits to protected paths across file-writing tools and
   shell commands: live plugin root (`${CLAUDE_PLUGIN_ROOT}` via realpath),
-  `loomcode.config.json` (root and inside worktrees), `loomcode.approvals.json`,
-  and `.loomcode/**` (root and inside worktrees). Story worktrees live outside
-  the repository (`<parent>/.loomcode-worktrees/<repo-name>/<story-id>/`), so
-  story edits inside them are allowed without a carve-out.
+  `loomcode.config.json`, `loomcode.approvals.json`, and `.loomcode/**`.
+  When self-hosting LoomCode, the live plugin is loaded from a separate stable
+  checkout or installed copy outside the development working copy, so
+  `${CLAUDE_PLUGIN_ROOT}` stays protected without a carve-out.
 - `PreToolUse` denies raw `gh pr merge` and direct push, merge, force-push or
   deletion commands targeting `release/*`.
 - Clean invocations of `node ${CLAUDE_PLUGIN_ROOT}/src/cli.ts <subcommand>`
@@ -167,31 +165,30 @@ starting a new story until re-approval.
   drifts; a fresh clone still sees the recorded hashes.
 - Re-approving over a changed file replaces the recorded hashes.
 
-## Story 7 — `/loomcode:story`: isolated worktree, `task/*` branch, serial state
+## Story 7 — `/loomcode:story`: `task/*` branch, clean-tree gate, serial state
 
 **Scenario:** The developer runs `/loomcode:story`; the next uncompleted
-backlog story starts in a dedicated worktree and `task/*` branch targeting
-`release/vX.Y.Z`, and only one story runs at a time.
+backlog story starts in the main working copy on a dedicated `task/*` branch
+targeting `release/vX.Y.Z`, and only one story runs at a time.
 
 **Acceptance criteria:**
 
-- Creates/updates `release/vX.Y.Z` and a `task/<id>-<slug>` branch in a
-  separate worktree outside the repository at
-  `<parent>/.loomcode-worktrees/<repo-name>/<id>/`.
-- Refuses to start when approval is invalid, a story is already in progress, or
-  `docs/backlog.md` cannot be parsed.
+- Creates/updates `release/vX.Y.Z` and switches the main working copy to a
+  `task/<id>-<slug>` branch.
+- Refuses to start when approval is invalid, the working tree has uncommitted
+  changes, a story is already in progress, or `docs/backlog.md` cannot be parsed.
 - Records the active story and branch in `.loomcode/` state. Story completion
   is derived from `LoomCode-Story: <id>` trailers on merged story PR merge
   commits in Git history (never from local `.loomcode/` alone and never by
-  editing the approval-locked `docs/backlog.md`). Commands invoked from a
-  worktree resolve the real repository root via the Git common dir and read
-  `.loomcode/`, `loomcode.config.json` and `loomcode.approvals.json` there.
+  editing the approval-locked `docs/backlog.md`). Commands resolve the
+  repository root via Git and read `.loomcode/`, `loomcode.config.json` and
+  `loomcode.approvals.json` there.
 
 ## Story 8 — Story TDD loop: red test evidence and verification bound to SHA
 
 **Scenario:** Inside a story, the AI records a failing test first, implements
 until green, refactors, and the plugin runs the configured checks on a clean
-worktree, recording evidence bound to commit SHA and config hash.
+working tree, recording evidence bound to commit SHA and config hash.
 
 **Acceptance criteria:**
 
@@ -222,7 +219,7 @@ secrets; when one is found the push is blocked.
 
 **Scenario:** After verification and scan pass, the plugin opens or updates
 the story PR with concise implementation notes and evidence. Separately, a
-docs-only branch opens a docs PR without story worktree, evidence or review.
+docs-only branch opens a docs PR without a story branch, evidence or review.
 
 **Acceptance criteria:**
 
@@ -236,11 +233,11 @@ docs-only branch opens a docs PR without story worktree, evidence or review.
 - Fails closed on GitHub errors.
 - A diff limited to Markdown files under `docs/` at any depth (e.g.
   `docs/architecture.md` and `docs/design/<module>.md`), plus root `README.md`
-  and `CLAUDE.md`, opens a docs PR without a release branch, worktree,
-  evidence or review round: it targets `main` when no release branch is
+  and `CLAUDE.md`, opens a docs PR without a release branch, `task/*` story
+  loop, evidence or review round: it targets `main` when no release branch is
   active, otherwise the active `release/vX.Y.Z`. The agent opens it but does
   not merge it. The docs branch is created in the main working copy only when
-  no story is in progress.
+  the working tree is clean and no story is in progress.
 - When a docs PR touches an approval-locked planning doc, it warns that merging
   will invalidate approval (requiring `/loomcode:approve` before starting new
   stories).
@@ -282,8 +279,8 @@ developer can inspect the result.
   or abort/clean up the story without deadlocking `.loomcode/state.json`).
 - `app/merge` verifies verdict SHA == verification SHA == PR head SHA, merges
   with an explicit merge commit (`--merge --match-head-commit <sha>`) carrying
-  a `LoomCode-Story: <id>` trailer, removes the worktree and `task/*` branch,
-  and syncs `release/vX.Y.Z` after merge.
+  a `LoomCode-Story: <id>` trailer, switches back to and syncs
+  `release/vX.Y.Z`, and deletes the `task/*` branch.
 - After each merged story the workflow stops and reports where to inspect.
 
 ## Story 13 — `/loomcode:release`: changelog, merge to `main`, tag, delete release branch, idempotent retry

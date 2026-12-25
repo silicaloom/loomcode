@@ -53,7 +53,7 @@ Dependencies point inward only (mechanically enforced by `test/architecture/laye
 - **Documentation:** Two-level docs only (`docs/architecture.md` plus `docs/design/<module>.md`). Code, comments, and docs are in English.
 - **Do not reformat or casually edit** approved planning docs (`docs/requirements.md`, `docs/architecture.md`, `docs/backlog.md`, `docs/idea.md`).
 - **TDD workflow:** For `behavior` stories, write and run failing tests before implementation, implement the simplest passing solution (strict YAGNI), refactor while green, and run `npm run verify` before opening a PR.
-- **Worktrees:** Story worktrees live outside the repository at `<parent>/.loomcode-worktrees/<repo-name>/<story-id>/` on `task/<id>-<slug>` branches targeting `release/vX.Y.Z`.
+- **Branches & self-hosting:** Stories run serially in the main working copy on `task/<id>-<slug>` branches targeting `release/vX.Y.Z` (requiring a clean working tree). When self-hosting LoomCode itself, load the live plugin from a separate stable checkout (`claude --plugin-dir <stable-copy>`) rather than `.` so `${CLAUDE_PLUGIN_ROOT}` stays protected and live hooks remain stable during edits.
 - **Fail closed:** Hook errors, malformed inputs, and failed required Git queries must deny actions instead of silently allowing them.
 
 ## Verification Commands

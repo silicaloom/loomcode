@@ -115,9 +115,9 @@ listed are chosen by the story that first needs them.
 | `core/evidence` | Core | Evidence record schemas (TDD, verification, review verdict), SHA/config binding and validation. |
 | `core/secret-scan` | Core | Pattern matching on added diff lines with safe reporting. |
 | `core/version` | Core | `vX.Y.Z` parsing, comparison and release-branch naming. |
-| `ports/git` | Ports | Branch, worktree, commit, merge, tag, push, ref queries. |
+| `ports/git` | Ports | Branch, status, commit, merge, tag, push, ref queries. |
 | `ports/github` | Ports | PR open/update, review comment posting, merge confirmation, release, branch deletion. |
-| `ports/fs` | Ports | Read/write/exists/remove files; worktree paths. |
+| `ports/fs` | Ports | Read/write/exists/remove files. |
 | `ports/process` | Ports | Run configured check commands and external CLIs; capture exit code and output. |
 | `ports/clock` | Ports | Timestamps for evidence and records. |
 | `adapters/git-cli` | Adapters | `GitPort` via `git`. |
@@ -127,8 +127,8 @@ listed are chosen by the story that first needs them.
 | `adapters/clock-system` | Adapters | `ClockPort`. |
 | `app/init` | App | Initialize layout, detect stack, scaffold and record checks. |
 | `app/approve` | App | Verify developer token, write and commit the tracked approval record. |
-| `app/story` | App | Start a story: gates, worktree, branch, state. |
-| `app/verify` | App | Run checks on a clean worktree and record SHA-bound evidence. |
+| `app/story` | App | Start a story: gates, clean-tree check, branch, state. |
+| `app/verify` | App | Run checks on a clean working tree and record SHA-bound evidence. |
 | `app/push` | App | Run pre-push secret scan and push via `GitPort`. |
 | `app/pr` | App | Idempotent story PR open/update with inlined evidence summaries, and `docs/*` PR open/update via `loomcode pr --docs`. |
 | `app/token` | App | Issue and consume single-use developer tokens. |
@@ -196,14 +196,9 @@ separate canonical event vocabulary is needed until a second host exists.
 ## 5. State location and layout
 
 Target-project state splits into a small **tracked** record of durable facts
-(approval, configuration) and **local, gitignored** runtime state. Task
-worktrees live outside the repository so the project's toolchain and editor
-never scan them, and the live plugin root stays simply protected:
+(approval, configuration) and **local, gitignored** runtime state:
 
 ```
-<parent>/.loomcode-worktrees/<repo-name>/
-  <story-id>/               isolated task worktrees (outside the repo)
-
 loomcode.config.json        gate configuration: checks, coverage target,
                             secret-scan switch, optional versionFiles
                             (default []), initial release version
@@ -220,9 +215,6 @@ loomcode.approvals.json     tracked approval record: content hashes of the
     `docs/requirements.md`, `docs/architecture.md`, `docs/backlog.md`,
     `docs/design/<module>.md`.
   - *Gitignored (local, added by `/loomcode:init`):* `.loomcode/`.
-  - The worktree store is outside the repository, so it needs no
-    `.gitignore` entry. Its parent is resolved once from the real repository
-    root (`git rev-parse --show-toplevel`) and recorded in config/state.
 - **Approval survives a clone:** `/loomcode:approve` writes
   `loomcode.approvals.json` and commits it to the active base branch
   (`release/vX.Y.Z` while one exists, otherwise `main`). Pushing that commit on
@@ -245,16 +237,18 @@ loomcode.approvals.json     tracked approval record: content hashes of the
 - Evidence records are JSON files with a schema version, the bound commit SHA,
   config hash and timestamps. Writes go through the app layer; the agent cannot
   hand-write them (protected by `PreToolUse` and developer tokens).
-- Commands may be invoked from the project root or from a worktree; the CLI
-  resolves the repository's common Git directory back to the real root and
-  reads/writes `.loomcode/`, `loomcode.config.json` and
-  `loomcode.approvals.json` there — a worktree never owns its own state.
+- Commands resolve the repository root (`git rev-parse --show-toplevel`) and
+  read/write `.loomcode/`, `loomcode.config.json` and `loomcode.approvals.json`
+  there.
 - **Protected paths (self-hosting safe):** the live plugin root
   (`${CLAUDE_PLUGIN_ROOT}`, via realpath), plus `loomcode.config.json`,
-  `loomcode.approvals.json`, and `.loomcode/**` in the project root and inside
-  any worktree. Under `claude --plugin-dir .` the repo root is also the plugin
-  root; story worktrees are outside it, so story edits inside a worktree are
-  allowed without a carve-out.
+  `loomcode.approvals.json`, and `.loomcode/**` in the project root. For normal
+  target projects, the installed plugin already lives outside the repository.
+  When self-hosting LoomCode itself, load the live plugin from a separate
+  stable checkout or installed copy outside the development working copy (for
+  example `claude --plugin-dir <stable-copy>`) so `${CLAUDE_PLUGIN_ROOT}` stays
+  strictly protected without a carve-out and in-progress source edits cannot
+  crash the live fail-closed hooks.
 
 ## 6. Developer authority and gates
 
@@ -347,21 +341,21 @@ loomcode.approvals.json     tracked approval record: content hashes of the
 
 - GitHub operations go through the `gh` CLI; Git operations through the `git`
   CLI. Both are behind ports, so tests use fakes.
-- Story flow: `release/vX.Y.Z` base branch → worktree at
-  `<parent>/.loomcode-worktrees/<repo-name>/<story-id>/` on
-  `task/<story-id>-<slug>` → `src/cli.ts push` (secret scan) →
-  `src/cli.ts pr` (PR with inlined evidence summary) → independent review
-  (verdict recorded locally and posted as a PR comment) → exact-SHA merge
-  (`--merge --match-head-commit <sha>`, merge commit carries
-  `LoomCode-Story: <id>`) → sync release branch → delete worktree and task
-  branch → stop for developer.
+- Story flow: `release/vX.Y.Z` base branch → clean working tree check →
+  `task/<story-id>-<slug>` in the main working copy → `src/cli.ts push`
+  (secret scan) → `src/cli.ts pr` (PR with inlined evidence summary) →
+  independent review (verdict recorded locally and posted as a PR comment) →
+  exact-SHA merge (`--merge --match-head-commit <sha>`, merge commit carries
+  `LoomCode-Story: <id>`) → switch to and sync `release/vX.Y.Z` → delete
+  `task/*` branch → stop for developer.
 - Documentation-only changes do not use the story loop (R5.9): a `docs/*` branch
   PR opened via `src/cli.ts pr --docs` targets `main` when no release branch
   is active, otherwise the active `release/vX.Y.Z`, and the developer merges it.
   `PreToolUse` blocks agent PR merges on both `main` and `release/vX.Y.Z`. No
-  worktree, evidence or review round; a diff touching an approved planning doc
-  still invalidates approval. Because no worktree is isolated, the docs branch
-  is created in the main working copy only when no story is in progress; while
+  `task/*` story loop, evidence or review round; a diff touching an approved
+  planning doc still invalidates approval. Because all branches share the main
+  working copy, the docs branch is created only when the working tree is clean
+  and no story is in progress; while
   a story is active the change waits for the story to merge or the developer
   to finish it.
 - Release flow: all stories merged → developer `/loomcode:release` →
@@ -395,7 +389,11 @@ loomcode.approvals.json     tracked approval record: content hashes of the
 - Because source runs directly on Node >= 24 with no dependencies, the shipped
   plugin is the repository source itself; hook commands resolve through
   `${CLAUDE_PLUGIN_ROOT}`.
-- Local development loads the working copy with `claude --plugin-dir .`.
+- Local development loads a local copy with `claude --plugin-dir <path>` (use
+  `claude --plugin-dir .` when testing against another repository; when
+  self-hosting edits to LoomCode itself, point `--plugin-dir` at a separate
+  stable checkout outside the development working copy so
+  `${CLAUDE_PLUGIN_ROOT}` stays protected and live hooks remain stable).
 
 ## 10. Security rules
 
