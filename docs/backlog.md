@@ -19,7 +19,7 @@ LoomCode itself, target = any project LoomCode is used on).
 | 7 | `/loomcode:story`: isolated worktree, `task/*` branch, serial state | behavior | R5.1 |
 | 8 | Story TDD loop: red test evidence and verification bound to SHA | behavior | R5.2–R5.6, R8.4, R8.5 |
 | 9 | Pre-push secret scan | behavior | R5.7 |
-| 10 | Idempotent PR open/update with implementation notes and evidence | behavior | R5.8 |
+| 10 | Idempotent PR open/update with implementation notes, evidence and docs-only PRs | behavior | R5.8, R5.9 |
 | 11 | Independent read-only reviewer and `SubagentStop` verdict binding | behavior | R6.1–R6.3 |
 | 12 | Review rounds, exact-SHA merge, cleanup and per-story stop | behavior | R6.4, R6.5 |
 | 13 | `/loomcode:release`: changelog, merge to `main`, tag, delete release branch, idempotent retry | behavior | R7.1–R7.5 |
@@ -173,10 +173,11 @@ secrets; when one is found the push is blocked.
   echoing the full secret.
 - Non-zero exit / blocked push on detection; clean diff passes.
 
-## Story 10 — Idempotent PR open/update with implementation notes and evidence
+## Story 10 — Idempotent PR open/update with implementation notes, evidence and docs-only PRs
 
 **Scenario:** After verification and scan pass, the plugin opens or updates
-the story PR with concise implementation notes and evidence.
+the story PR with concise implementation notes and evidence. Separately, a
+docs-only branch opens a docs PR without story worktree, evidence or review.
 
 **Acceptance criteria:**
 
@@ -185,6 +186,12 @@ the story PR with concise implementation notes and evidence.
 - PR body includes implementation notes, acceptance criteria mapping and
   verification evidence (commit SHA + config hash).
 - Fails closed on GitHub errors.
+- A diff limited to `docs/**`, `README.md` and `CLAUDE.md` opens a docs PR
+  without a release branch, worktree, evidence or review round: it targets
+  `main` when no release branch is active, otherwise the active
+  `release/vX.Y.Z`. The agent opens it but does not merge it.
+- When a docs PR touches an approval-locked planning doc, it reports approval
+  invalidated.
 
 ## Story 11 — Independent read-only reviewer and `SubagentStop` verdict binding
 

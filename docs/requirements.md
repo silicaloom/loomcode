@@ -122,6 +122,19 @@ whatever its configured check commands are (R2.2).
   configurable). A detected secret blocks the push.
 - **R5.8** [target] The plugin opens or updates the PR idempotently with concise
   implementation notes and evidence links.
+- **R5.9** [target] Documentation-only changes (a diff limited to Markdown docs:
+  `docs/**`, `README.md`, `CLAUDE.md`) are not backlog stories: they need no
+  release branch of their own, story worktree, TDD loop, evidence or review
+  round. They use a `docs/*` branch PR that the developer merges:
+  - when no `release/vX.Y.Z` branch is active, the PR targets `main`;
+  - while a `release/vX.Y.Z` branch is active, the PR targets that release
+    branch and reaches `main` with the release merge, keeping the release one
+    coherent history;
+  - the agent may prepare the branch and open the PR but cannot merge it;
+  - if the diff touches an approval-locked planning doc (R4.1), approval is
+    invalidated (R4.2) and new stories stay blocked until re-approval;
+  - Markdown that is plugin behavior (`commands/`, `skills/`, `agents/`) is
+    not a documentation-only change.
 
 ## 6. Independent review and merge
 

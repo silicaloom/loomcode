@@ -265,6 +265,10 @@ loomcode.config.json        gate configuration: checks, coverage target,
 - Story flow: `release/vX.Y.Z` base branch → `task/<story-id>-<slug>` worktree →
   PR → exact-SHA merge (`--match-head-commit`) → sync release branch → delete
   worktree and task branch → stop for developer.
+- Documentation-only changes do not use the story loop (R5.9): a `docs/*` branch
+  PR targets `main` when no release branch is active, otherwise the active
+  `release/vX.Y.Z`, and the developer merges it. No worktree, evidence or review
+  round; a diff touching an approved planning doc still invalidates approval.
 - Release flow: all stories merged → developer `/loomcode:release` → update
   `CHANGELOG.md` / release notes → merge `release/vX.Y.Z` into `main` → tag
   `vX.Y.Z` on the `main` merge commit after GitHub confirms the merge → delete
