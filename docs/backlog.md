@@ -1,6 +1,6 @@
 # LoomCode v0.1.0 Backlog
 
-Status: Draft — pending developer approval
+Status: Approved
 
 Stories are ordered, vertical, and each delivers one observable result the
 developer can verify right after its PR merges. Every story targets

@@ -1,6 +1,6 @@
 # LoomCode v0.1.0 Requirements
 
-Status: Draft — pending developer approval
+Status: Approved
 
 Each requirement has observable acceptance criteria. "Developer" means the human
 solo developer; "plugin" means LoomCode's deterministic core, hooks, commands,

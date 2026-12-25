@@ -1,6 +1,6 @@
 # LoomCode v0.1.0 Thin Architecture
 
-Status: Draft — pending developer approval
+Status: Approved
 
 This document fixes only hard-to-reverse global constraints: the runtime and
 stack, the layered design and module skeleton (module names and boundaries),
