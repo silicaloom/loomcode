@@ -33,6 +33,8 @@ const GIT_GLOBAL_VALUE_FLAGS = new Set([
   "--config-env",
 ]);
 
+const GIT_REPO_OVERRIDE_FLAGS = new Set(["-C", "--git-dir", "--work-tree"]);
+
 const PUSH_VALUE_FLAGS = new Set([
   "-o",
   "--push-option",
@@ -41,24 +43,57 @@ const PUSH_VALUE_FLAGS = new Set([
   "--exec",
 ]);
 
+const BRANCH_MUTATING_SHORT_CHARS = new Set([
+  "d",
+  "D",
+  "f",
+  "m",
+  "M",
+  "c",
+  "C",
+]);
+
+const BRANCH_RENAME_OR_COPY_CHARS = new Set(["m", "M", "c", "C"]);
+
 function isMainRef(ref: string): boolean {
   return ref === "main" || ref === "refs/heads/main";
+}
+
+function isHeadRef(ref: string): boolean {
+  return ref === "HEAD" || ref === "@";
 }
 
 function deny(reason: string): GuardDecision {
   return { decision: "deny", reason };
 }
 
-function needsBranch(reasonIfMain: string): ShellEvaluation {
-  return { decision: "needs-branch", reasonIfMain };
+function checkEffectiveBranch(
+  reasonIfMain: string,
+  effectiveBranch: string | undefined,
+  hasRepoOverride: boolean,
+): ShellEvaluation {
+  if (hasRepoOverride) {
+    return deny(
+      `${reasonIfMain} (repository override via -C/--git-dir/--work-tree cannot be checked against cwd)`,
+    );
+  }
+  if (effectiveBranch === undefined) {
+    return { decision: "needs-branch", reasonIfMain };
+  }
+  return isMainRef(effectiveBranch)
+    ? deny(reasonIfMain)
+    : { decision: "allow" };
 }
 
-function parseGitInvocation(
-  args: readonly ShellToken[],
-):
-  | { readonly subcommand: string; readonly subArgs: readonly ShellToken[] }
+function parseGitInvocation(args: readonly ShellToken[]):
+  | {
+      readonly subcommand: string;
+      readonly subArgs: readonly ShellToken[];
+      readonly hasRepoOverride: boolean;
+    }
   | undefined {
   let i = 0;
+  let hasRepoOverride = false;
   while (i < args.length) {
     const val = args[i].value;
     if (val === "--") {
@@ -66,12 +101,18 @@ function parseGitInvocation(
       break;
     }
     if (GIT_GLOBAL_VALUE_FLAGS.has(val)) {
+      if (GIT_REPO_OVERRIDE_FLAGS.has(val)) {
+        hasRepoOverride = true;
+      }
       i += 2;
       continue;
     }
+    if (val.startsWith("--git-dir=") || val.startsWith("--work-tree=")) {
+      hasRepoOverride = true;
+      i += 1;
+      continue;
+    }
     if (
-      val.startsWith("--git-dir=") ||
-      val.startsWith("--work-tree=") ||
       val.startsWith("--namespace=") ||
       val.startsWith("--super-prefix=") ||
       val.startsWith("--exec-path=") ||
@@ -88,41 +129,71 @@ function parseGitInvocation(
   }
 
   if (i >= args.length) return undefined;
-  return { subcommand: args[i].value, subArgs: args.slice(i + 1) };
+  return {
+    subcommand: args[i].value,
+    subArgs: args.slice(i + 1),
+    hasRepoOverride,
+  };
 }
+
+type BranchSwitch =
+  | { readonly kind: "none" }
+  | { readonly kind: "unknown" }
+  | { readonly kind: "branch"; readonly branch: string };
 
 function resolveBranchSwitch(
   subcommand: "checkout" | "switch",
   subArgs: readonly ShellToken[],
-): string | undefined {
+): BranchSwitch {
   for (let i = 0; i < subArgs.length; i++) {
-    const val = subArgs[i].value;
+    const tok = subArgs[i];
+    const val = tok.value;
     if (
       val === "-b" ||
       val === "-B" ||
       val === "-c" ||
       val === "-C" ||
-      val === "--create"
+      val === "--create" ||
+      val === "--force-create"
     ) {
-      return subArgs[i + 1]?.value;
+      const target = subArgs[i + 1];
+      if (!target || target.hasExpansion || target.value === "-") {
+        return { kind: "unknown" };
+      }
+      return { kind: "branch", branch: target.value };
     }
     if (val === "--") {
-      return subcommand === "switch" ? subArgs[i + 1]?.value : undefined;
+      if (subcommand !== "switch") {
+        return { kind: "none" };
+      }
+      const target = subArgs[i + 1];
+      if (!target || target.hasExpansion || target.value === "-") {
+        return { kind: "unknown" };
+      }
+      return { kind: "branch", branch: target.value };
+    }
+    if (val === "-") {
+      return { kind: "unknown" };
     }
     if (val.startsWith("-")) continue;
     if (subcommand === "checkout" && subArgs[i + 1]?.value === "--") {
-      return undefined;
+      return { kind: "none" };
     }
-    return val;
+    if (tok.hasExpansion) {
+      return { kind: "unknown" };
+    }
+    return { kind: "branch", branch: val };
   }
-  return undefined;
+  return { kind: "none" };
 }
 
 function evaluatePush(
   subArgs: readonly ShellToken[],
   effectiveBranch: string | undefined,
+  hasRepoOverride: boolean,
 ): ShellEvaluation {
   let isDelete = false;
+  let hasRepoFlag = false;
   const positionals: ShellToken[] = [];
 
   for (let i = 0; i < subArgs.length; i++) {
@@ -132,11 +203,20 @@ function evaluatePush(
       positionals.push(...subArgs.slice(i + 1));
       break;
     }
-    if (val === "--all" || val === "--mirror") {
+    if (val === "--all" || val === "--branches" || val === "--mirror") {
       return deny(`Direct git push with ${val} can mutate main.`);
     }
     if (val === "--delete" || val === "-d") {
       isDelete = true;
+      continue;
+    }
+    if (val === "--repo") {
+      hasRepoFlag = true;
+      i += 1;
+      continue;
+    }
+    if (val.startsWith("--repo=")) {
+      hasRepoFlag = true;
       continue;
     }
     if (PUSH_VALUE_FLAGS.has(val)) {
@@ -149,14 +229,13 @@ function evaluatePush(
     positionals.push(tok);
   }
 
-  const refspecs = positionals.slice(1);
+  const refspecs = hasRepoFlag ? positionals : positionals.slice(1);
   if (refspecs.length === 0) {
-    if (effectiveBranch === undefined) {
-      return needsBranch("Direct push on main is blocked.");
-    }
-    return isMainRef(effectiveBranch)
-      ? deny("Direct push while on main is blocked.")
-      : { decision: "allow" };
+    return checkEffectiveBranch(
+      "Direct push while on main is blocked.",
+      effectiveBranch,
+      hasRepoOverride,
+    );
   }
 
   let dependsOnHead = false;
@@ -165,6 +244,10 @@ function evaluatePush(
       return deny(
         `Dynamic refspec "${refTok.value}" cannot be proven safe against mutating main.`,
       );
+    }
+    if (refTok.value === ":") {
+      dependsOnHead = true;
+      continue;
     }
     const stripped = refTok.value.startsWith("+")
       ? refTok.value.slice(1)
@@ -179,43 +262,54 @@ function evaluatePush(
           : "Direct push targeting main is blocked.",
       );
     }
-    if (target === "HEAD") {
+    if (isHeadRef(target)) {
       dependsOnHead = true;
     }
   }
 
   if (dependsOnHead) {
-    if (effectiveBranch === undefined) {
-      return needsBranch("Direct push of HEAD while on main is blocked.");
-    }
-    return isMainRef(effectiveBranch)
-      ? deny("Direct push of HEAD while on main is blocked.")
-      : { decision: "allow" };
+    return checkEffectiveBranch(
+      "Direct push of HEAD while on main is blocked.",
+      effectiveBranch,
+      hasRepoOverride,
+    );
   }
 
   return { decision: "allow" };
 }
 
-function evaluateBranch(subArgs: readonly ShellToken[]): GuardDecision {
+function evaluateBranch(
+  subArgs: readonly ShellToken[],
+  effectiveBranch: string | undefined,
+  hasRepoOverride: boolean,
+): ShellEvaluation {
   let mutating = false;
+  let renameOrCopy = false;
   const targets: ShellToken[] = [];
 
   for (const tok of subArgs) {
     const val = tok.value;
     if (
-      val === "-d" ||
-      val === "-D" ||
       val === "--delete" ||
-      val === "-f" ||
       val === "--force" ||
-      val === "-m" ||
-      val === "-M" ||
       val === "--move" ||
-      val === "-c" ||
-      val === "-C" ||
       val === "--copy"
     ) {
       mutating = true;
+      if (val === "--move" || val === "--copy") {
+        renameOrCopy = true;
+      }
+      continue;
+    }
+    if (val.startsWith("-") && !val.startsWith("--") && val.length > 1) {
+      for (const ch of val.slice(1)) {
+        if (BRANCH_MUTATING_SHORT_CHARS.has(ch)) {
+          mutating = true;
+        }
+        if (BRANCH_RENAME_OR_COPY_CHARS.has(ch)) {
+          renameOrCopy = true;
+        }
+      }
       continue;
     }
     if (val.startsWith("-")) continue;
@@ -235,11 +329,30 @@ function evaluateBranch(subArgs: readonly ShellToken[]): GuardDecision {
     }
   }
 
+  // Single-arg `git branch -m/-M/-c/-C <new>` mutates the current branch.
+  if (renameOrCopy && targets.length === 1) {
+    return checkEffectiveBranch(
+      "Renaming or copying main is blocked.",
+      effectiveBranch,
+      hasRepoOverride,
+    );
+  }
+
   return { decision: "allow" };
 }
 
-function evaluateUpdateRef(subArgs: readonly ShellToken[]): GuardDecision {
+function evaluateUpdateRef(
+  subArgs: readonly ShellToken[],
+  effectiveBranch: string | undefined,
+  hasRepoOverride: boolean,
+): ShellEvaluation {
+  let dependsOnHead = false;
   for (const tok of subArgs) {
+    if (tok.value === "--stdin") {
+      return deny(
+        "git update-ref --stdin cannot be verified safe against mutating main.",
+      );
+    }
     if (tok.hasExpansion) {
       return deny(
         `Dynamic git update-ref argument "${tok.value}" cannot be proven safe for main.`,
@@ -248,6 +361,17 @@ function evaluateUpdateRef(subArgs: readonly ShellToken[]): GuardDecision {
     if (isMainRef(tok.value)) {
       return deny("Updating or deleting main via git update-ref is blocked.");
     }
+    if (isHeadRef(tok.value)) {
+      dependsOnHead = true;
+    }
+  }
+
+  if (dependsOnHead) {
+    return checkEffectiveBranch(
+      "Updating HEAD via git update-ref while on main is blocked.",
+      effectiveBranch,
+      hasRepoOverride,
+    );
   }
   return { decision: "allow" };
 }
@@ -255,6 +379,7 @@ function evaluateUpdateRef(subArgs: readonly ShellToken[]): GuardDecision {
 function evaluateTag(
   subArgs: readonly ShellToken[],
   effectiveBranch: string | undefined,
+  hasRepoOverride: boolean,
 ): ShellEvaluation {
   let readOnly = false;
   let mutatingFlag = false;
@@ -304,17 +429,47 @@ function evaluateTag(
   }
 
   for (const tok of positionals) {
+    if (tok.hasExpansion) {
+      return deny(
+        `Dynamic tag target "${tok.value}" cannot be proven safe against tagging main.`,
+      );
+    }
     if (isMainRef(tok.value)) {
       return deny("Tagging main directly is blocked.");
     }
   }
 
-  if (effectiveBranch === undefined) {
-    return needsBranch("Mutating tags while on main is blocked.");
+  return checkEffectiveBranch(
+    "Mutating tags while on main is blocked.",
+    effectiveBranch,
+    hasRepoOverride,
+  );
+}
+
+function findShellScriptArg(
+  args: readonly ShellToken[],
+): ShellToken | undefined {
+  for (let i = 0; i < args.length; i++) {
+    const val = args[i].value;
+    if (val === "--") {
+      return undefined;
+    }
+    if (
+      val === "-c" ||
+      (val.startsWith("-") && !val.startsWith("--") && val.includes("c"))
+    ) {
+      const next = args[i + 1];
+      if (next?.value === "--") {
+        return args[i + 2];
+      }
+      return next;
+    }
+    if (!val.startsWith("-")) {
+      // First positional is a script filename; flags after it belong to the script.
+      return undefined;
+    }
   }
-  return isMainRef(effectiveBranch)
-    ? deny("Mutating tags while on main is blocked.")
-    : { decision: "allow" };
+  return undefined;
 }
 
 function inspectRecursive(
@@ -327,6 +482,7 @@ function inspectRecursive(
   }
 
   let effectiveBranch = initialBranch;
+  let sawPossibleMain = initialBranch !== undefined && isMainRef(initialBranch);
   let pendingBranchReason: string | undefined;
 
   const mergeResult = (res: ShellEvaluation): GuardDecision | undefined => {
@@ -357,62 +513,97 @@ function inspectRecursive(
     }
 
     if (SHELL_EXECUTABLES.has(seg.executable)) {
-      const cIdx = seg.args.findIndex(
-        (arg) =>
-          arg.value === "-c" ||
-          (arg.value.startsWith("-") &&
-            !arg.value.startsWith("--") &&
-            arg.value.includes("c")),
-      );
-      if (cIdx !== -1) {
-        const scriptTok = seg.args[cIdx + 1];
-        if (!scriptTok) continue;
+      const scriptTok = findShellScriptArg(seg.args);
+      if (scriptTok) {
+        if (scriptTok.hasExpansion) {
+          return deny(
+            `Dynamic ${seg.executable} -c invocation cannot be verified safe for main.`,
+          );
+        }
         const denied = mergeResult(
           inspectRecursive(scriptTok.value, effectiveBranch),
         );
         if (denied) return denied;
         continue;
       }
-    }
-
-    if (seg.executable !== "git") continue;
-
-    const invocation = parseGitInvocation(seg.args);
-    if (!invocation) continue;
-
-    const { subcommand, subArgs } = invocation;
-    if (subcommand === "checkout" || subcommand === "switch") {
-      const nextBranch = resolveBranchSwitch(subcommand, subArgs);
-      if (nextBranch !== undefined) effectiveBranch = nextBranch;
+      if (seg.precededBy === "pipe" || seg.hasInputRedirect) {
+        return deny(
+          `Piped or redirected input to ${seg.executable} cannot be verified safe for main.`,
+        );
+      }
       continue;
     }
 
-    if (subcommand === "push") {
-      const denied = mergeResult(evaluatePush(subArgs, effectiveBranch));
-      if (denied) return denied;
-    } else if (subcommand === "branch") {
-      const denied = mergeResult(evaluateBranch(subArgs));
-      if (denied) return denied;
-    } else if (subcommand === "update-ref") {
-      const denied = mergeResult(evaluateUpdateRef(subArgs));
-      if (denied) return denied;
-    } else if (subcommand === "merge") {
-      if (effectiveBranch === undefined) {
-        const denied = mergeResult(
-          needsBranch("Merging directly on main is blocked."),
-        );
-        if (denied) return denied;
-      } else if (isMainRef(effectiveBranch)) {
-        return deny("Merging directly on main is blocked.");
+    if (seg.executable === "git") {
+      const invocation = parseGitInvocation(seg.args);
+      if (invocation) {
+        const { subcommand, subArgs, hasRepoOverride } = invocation;
+        if (subcommand === "checkout" || subcommand === "switch") {
+          const sw = resolveBranchSwitch(subcommand, subArgs);
+          if (sw.kind === "unknown") {
+            effectiveBranch = undefined;
+          } else if (sw.kind === "branch") {
+            if (isMainRef(sw.branch)) {
+              sawPossibleMain = true;
+              effectiveBranch = "main";
+            } else if (seg.followedBy === "and" && !hasRepoOverride) {
+              effectiveBranch = sw.branch;
+            } else {
+              // Cannot assume a non-main switch succeeded across ;, ||, |, or &.
+              effectiveBranch = sawPossibleMain ? "main" : undefined;
+            }
+          }
+          if (seg.followedBy !== "and" && sw.kind !== "none") {
+            effectiveBranch = sawPossibleMain ? "main" : undefined;
+          }
+          continue;
+        }
+
+        if (subcommand === "push") {
+          const denied = mergeResult(
+            evaluatePush(subArgs, effectiveBranch, hasRepoOverride),
+          );
+          if (denied) return denied;
+        } else if (subcommand === "branch") {
+          const denied = mergeResult(
+            evaluateBranch(subArgs, effectiveBranch, hasRepoOverride),
+          );
+          if (denied) return denied;
+        } else if (subcommand === "update-ref") {
+          const denied = mergeResult(
+            evaluateUpdateRef(subArgs, effectiveBranch, hasRepoOverride),
+          );
+          if (denied) return denied;
+        } else if (subcommand === "merge") {
+          const denied = mergeResult(
+            checkEffectiveBranch(
+              "Merging directly on main is blocked.",
+              effectiveBranch,
+              hasRepoOverride,
+            ),
+          );
+          if (denied) return denied;
+        } else if (subcommand === "tag") {
+          const denied = mergeResult(
+            evaluateTag(subArgs, effectiveBranch, hasRepoOverride),
+          );
+          if (denied) return denied;
+        }
       }
-    } else if (subcommand === "tag") {
-      const denied = mergeResult(evaluateTag(subArgs, effectiveBranch));
-      if (denied) return denied;
+    }
+
+    // Crossing a non-&& boundary resets any branch switch guaranteed only by &&.
+    if (seg.followedBy !== "and" && seg.followedBy !== "end") {
+      if (sawPossibleMain) {
+        effectiveBranch = "main";
+      } else if (effectiveBranch !== initialBranch) {
+        effectiveBranch = undefined;
+      }
     }
   }
 
   if (pendingBranchReason !== undefined) {
-    return needsBranch(pendingBranchReason);
+    return { decision: "needs-branch", reasonIfMain: pendingBranchReason };
   }
   return { decision: "allow" };
 }

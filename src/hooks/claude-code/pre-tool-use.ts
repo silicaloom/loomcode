@@ -1,4 +1,4 @@
-import path from "node:path";
+import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createGitCliAdapter } from "../../adapters/git-cli.ts";
 import {
@@ -91,9 +91,18 @@ async function main(): Promise<void> {
   }
 }
 
-if (
-  process.argv[1] !== undefined &&
-  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-) {
-  await main();
+if (process.argv[1] !== undefined) {
+  let isEntrypoint = false;
+  try {
+    isEntrypoint =
+      fs.realpathSync(process.argv[1]) ===
+      fs.realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    process.stdout.write(
+      `${formatDeny("PreToolUse hook failed closed: unable to resolve entrypoint path.")}\n`,
+    );
+  }
+  if (isEntrypoint) {
+    await main();
+  }
 }

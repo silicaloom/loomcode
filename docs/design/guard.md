@@ -6,17 +6,23 @@ layered architecture defined in `docs/architecture.md`.
 ## Layered Split
 
 - `src/core/guard/shell.ts` — Pure, conservative shell lexer and segment
-  splitter. Handles single/double quotes, backslash escapes, command separators
-  (`;`, `&&`, `||`, `|`, `&`, `\n`), nested command substitutions (`$(...)` and
-  backticks), variable-expansion detection (`$...`), leading `KEY=VALUE` env
-  assignments, and common wrapper executables (`env`, `command`, `exec`,
-  `nohup`, `time`, `sudo`). Unclosed quotes or dangling escapes fail closed.
+  splitter. Handles single/double quotes, backslash escapes and `\\\n` line
+  continuations, command separators (`;`, `&&`, `||`, `|`, `&`, `\n`, subshells
+  `(...)`, brace groups `{...}`), redirections (including `<`/`<<`/`<<<` input
+  tracking), nested command and process substitutions (`$(...)`, backticks,
+  `<(...)`, `>(...)`), variable-expansion detection (`$...`), leading shell
+  keywords (`!`, `if`, `then`, `else`, `elif`, `while`, `until`, `do`, `fi`,
+  `done`, `esac`), `KEY=VALUE` env assignments, and common wrapper executables
+  (`env` including `-S`/`--split-string`, `command`, `exec`, `nohup`, `time`,
+  `sudo`). Unclosed quotes or dangling escapes fail closed.
 - `src/core/guard/index.ts` — Pure `main`-protection policy (`inspectShellCommand`
   and `evaluateShellCommand`). Parses `git` global flags before extracting the
-  subcommand, tracks simulated active branch changes across chained
-  `git checkout` / `git switch` segments, recursively inspects `sh`/`bash`/`zsh -c`
-  and `eval` script strings, and denies uninspectable dynamic `eval` / `sh -c`
-  commands or dynamic push/branch/update-ref targets.
+  subcommand (flagging `-C`, `--git-dir`, and `--work-tree` overrides), tracks
+  separator-aware active branch switches across `git checkout` / `git switch`
+  segments (only trusting non-`main` switches chained with `&&` and resetting
+  across `;`, `||`, `|`, `&`), recursively inspects `sh`/`bash`/`zsh -c` (stopping
+  option scan at the first positional script filename, handling `-c --`, denying
+  dynamic `-c` and piped/redirected shell stdin) and `eval` script strings.
 - `src/ports/git.ts` — Narrow `GitPort` interface exposing only
   `getCurrentBranch(cwd: string): Promise<string | undefined>` for Story 1.
 - `src/adapters/git-cli.ts` — Implements `GitPort` via `node:child_process`
@@ -47,25 +53,31 @@ to `deny` when `currentBranch` is `undefined`, preserving fail-closed purity.
 Story 1 guards `main` only (protected paths, `release/*`, raw `gh pr merge`,
 raw non-`main` `git push`, and nested `claude` arrive in Stories 4 and 9):
 
-- **`push`:** denies `--all`, `--mirror`, dynamic `$` refspecs, and any refspec
-  or `--delete`/`-d` targeting `main` or `refs/heads/main` (including `:main`
-  deletions and `+src:dst` force refspecs). Bare `git push`, `git push <remote>`,
-  and `git push <remote> HEAD` depend on the effective branch.
-- **`branch`:** denies `-d`/`-D`/`--delete`, `-f`/`--force`, `-m`/`-M`/`--move`,
-  and `-c`/`-C`/`--copy` targeting `main` or `refs/heads/main` (or dynamic `$`
-  targets with mutating flags).
-- **`update-ref`:** denies any argument targeting `main`, `refs/heads/main`, or
-  containing dynamic `$` expansion.
+- **`push`:** denies `--all`, `--branches`, `--mirror`, dynamic `$` refspecs,
+  and any refspec or `--delete`/`-d` targeting `main` or `refs/heads/main`
+  (including `:main` deletions and `+src:dst` force refspecs). Handles
+  `--repo` / `--repo=` so positional `main` is never dropped as the remote.
+  Bare `git push`, `git push <remote>`, matching `:`, and `HEAD`/`@` depend on
+  the effective branch.
+- **`branch`:** parses both exact flags and short flag clusters (`-Df`, `-fM`,
+  etc.) for `d`/`D`/`f`/`m`/`M`/`c`/`C`; denies mutations targeting `main` or
+  `refs/heads/main` (or dynamic `$` targets). Single-arg `-m`/`-M`/`-c`/`-C`
+  depends on the effective branch.
+- **`update-ref`:** denies `--stdin`, any argument targeting `main` /
+  `refs/heads/main`, or dynamic `$` expansion; `HEAD`/`@` depends on the
+  effective branch.
 - **`merge`:** branch-dependent; denied when effective branch is `main` or
-  unknown.
+  unknown, or when `-C`/`--git-dir`/`--work-tree` overrides the repository.
 - **`tag`:** read-only invocations (no positional args and no mutating flags, or
   `-l`/`--list`/`-v`/`--verify`) are allowed. Mutating invocations with an
-  explicit `main` / `refs/heads/main` target are always denied; otherwise
-  branch-dependent (denied when effective branch is `main` or unknown).
+  explicit `main` / `refs/heads/main` or dynamic `$` target are always denied;
+  otherwise branch-dependent (denied when effective branch is `main`, unknown,
+  or overridden via `-C`/`--git-dir`/`--work-tree`).
 - **Chained branch switching:** `git checkout main && git merge feat` and
-  `git switch main && git tag v0.1.0` update the simulated effective branch for
-  subsequent segments in the same command string, denying the mutation even if
-  the repository started on a feature branch.
+  `git checkout main; git merge feat` mark `main` as possible so subsequent
+  branch-dependent mutations are denied. Non-`main` switches are only trusted
+  across `&&` chains with literal targets (never `-`, dynamic `$`, or across
+  `;`/`||`/`|`/`&`).
 
 ## Hook Failure Policy
 

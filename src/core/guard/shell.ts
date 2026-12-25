@@ -3,10 +3,15 @@ export interface ShellToken {
   readonly hasExpansion: boolean;
 }
 
+export type SegmentSeparator = "start" | "and" | "or" | "seq" | "pipe" | "bg";
+
 export interface ParsedSegment {
   readonly executable: string;
   readonly args: readonly ShellToken[];
   readonly rawTokens: readonly ShellToken[];
+  readonly precededBy: SegmentSeparator;
+  readonly followedBy: SegmentSeparator | "end";
+  readonly hasInputRedirect: boolean;
 }
 
 export type ParseShellResult =
@@ -22,8 +27,22 @@ export type ParseShellResult =
 
 const ENV_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
 
+const SHELL_KEYWORDS = new Set([
+  "!",
+  "if",
+  "then",
+  "else",
+  "elif",
+  "while",
+  "until",
+  "do",
+  "fi",
+  "done",
+  "esac",
+]);
+
 const WRAPPER_VALUE_FLAGS: Readonly<Record<string, ReadonlySet<string>>> = {
-  env: new Set(["-u", "--unset", "-C", "--chdir", "-S", "--split-string"]),
+  env: new Set(["-u", "--unset", "-C", "--chdir"]),
   sudo: new Set([
     "-u",
     "--user",
@@ -48,13 +67,14 @@ const WRAPPER_COMMANDS = new Set([
   "sudo",
 ]);
 
-function readDollarParen(
+function readBalancedParen(
   input: string,
   startIndex: number,
+  label: string,
 ):
   | { readonly ok: true; readonly content: string; readonly nextIndex: number }
   | { readonly ok: false; readonly reason: string } {
-  // startIndex points at "(" in "$("
+  // startIndex points at "("
   let i = startIndex + 1;
   let depth = 1;
   let inSingle = false;
@@ -97,7 +117,7 @@ function readDollarParen(
 
   return {
     ok: false,
-    reason: "Unclosed command substitution '$(...)' cannot be verified.",
+    reason: `Unclosed ${label} cannot be verified.`,
   };
 }
 
@@ -139,14 +159,23 @@ function basename(cmdPath: string): string {
   return slash === -1 ? cmdPath : cmdPath.slice(slash + 1);
 }
 
+interface UnwrapResult {
+  readonly executable: string;
+  readonly args: readonly ShellToken[];
+  readonly rawTokens: readonly ShellToken[];
+  readonly extraNested: readonly string[];
+  readonly denyReason?: string;
+}
+
 function unwrapCommand(
   rawTokens: readonly ShellToken[],
-): ParsedSegment | undefined {
+): UnwrapResult | undefined {
   let idx = 0;
+  const extraNested: string[] = [];
 
   while (idx < rawTokens.length) {
     const tok = rawTokens[idx];
-    if (ENV_ASSIGN_RE.test(tok.value)) {
+    if (ENV_ASSIGN_RE.test(tok.value) || SHELL_KEYWORDS.has(tok.value)) {
       idx += 1;
       continue;
     }
@@ -159,14 +188,75 @@ function unwrapCommand(
     idx += 1;
     const valueFlags = WRAPPER_VALUE_FLAGS[base];
     while (idx < rawTokens.length) {
-      const arg = rawTokens[idx].value;
+      const argTok = rawTokens[idx];
+      const arg = argTok.value;
       if (arg === "--") {
         idx += 1;
         break;
       }
-      if (ENV_ASSIGN_RE.test(arg) && base === "env") {
-        idx += 1;
-        continue;
+      if (base === "env") {
+        if (ENV_ASSIGN_RE.test(arg)) {
+          idx += 1;
+          continue;
+        }
+        if (arg === "-S" || arg === "--split-string") {
+          const valTok = rawTokens[idx + 1];
+          if (!valTok) {
+            return {
+              executable: base,
+              args: [],
+              rawTokens,
+              extraNested,
+              denyReason:
+                "env -S invocation without script cannot be verified.",
+            };
+          }
+          if (valTok.hasExpansion) {
+            return {
+              executable: base,
+              args: [],
+              rawTokens,
+              extraNested,
+              denyReason:
+                "Dynamic env -S invocation cannot be verified safe for main.",
+            };
+          }
+          extraNested.push(valTok.value);
+          idx += 2;
+          continue;
+        }
+        if (arg.startsWith("-S") && arg.length > 2) {
+          const splitVal = arg.slice(2);
+          if (argTok.hasExpansion) {
+            return {
+              executable: base,
+              args: [],
+              rawTokens,
+              extraNested,
+              denyReason:
+                "Dynamic env -S invocation cannot be verified safe for main.",
+            };
+          }
+          extraNested.push(splitVal);
+          idx += 1;
+          continue;
+        }
+        if (arg.startsWith("--split-string=")) {
+          const splitVal = arg.slice("--split-string=".length);
+          if (argTok.hasExpansion) {
+            return {
+              executable: base,
+              args: [],
+              rawTokens,
+              extraNested,
+              denyReason:
+                "Dynamic env --split-string invocation cannot be verified safe for main.",
+            };
+          }
+          extraNested.push(splitVal);
+          idx += 1;
+          continue;
+        }
       }
       if (arg.startsWith("-") && arg !== "-") {
         idx += 1;
@@ -180,6 +270,14 @@ function unwrapCommand(
   }
 
   if (idx >= rawTokens.length) {
+    if (extraNested.length > 0) {
+      return {
+        executable: "env",
+        args: [],
+        rawTokens,
+        extraNested,
+      };
+    }
     return undefined;
   }
 
@@ -187,6 +285,7 @@ function unwrapCommand(
     executable: basename(rawTokens[idx].value),
     args: rawTokens.slice(idx + 1),
     rawTokens,
+    extraNested,
   };
 }
 
@@ -198,29 +297,57 @@ export function parseShellCommand(command: string): ParseShellResult {
   let tokenValue = "";
   let tokenActive = false;
   let tokenHasExpansion = false;
+  let skipNextRedirTarget = false;
+  let hasInputRedirect = false;
+  let precededBy: SegmentSeparator = "start";
 
   let inSingle = false;
   let inDouble = false;
 
   const flushToken = (): void => {
     if (tokenActive) {
-      currentTokens.push({
-        value: tokenValue,
-        hasExpansion: tokenHasExpansion,
-      });
+      if (skipNextRedirTarget) {
+        skipNextRedirTarget = false;
+      } else {
+        currentTokens.push({
+          value: tokenValue,
+          hasExpansion: tokenHasExpansion,
+        });
+      }
       tokenValue = "";
       tokenActive = false;
       tokenHasExpansion = false;
     }
   };
 
-  const flushSegment = (): void => {
+  const flushSegment = (
+    sep: SegmentSeparator | "end",
+  ): { readonly ok: false; readonly reason: string } | undefined => {
     flushToken();
+    skipNextRedirTarget = false;
     if (currentTokens.length > 0) {
-      const seg = unwrapCommand(currentTokens);
-      if (seg) segments.push(seg);
+      const unwrapped = unwrapCommand(currentTokens);
+      if (unwrapped) {
+        if (unwrapped.denyReason !== undefined) {
+          return { ok: false, reason: unwrapped.denyReason };
+        }
+        nestedCommands.push(...unwrapped.extraNested);
+        segments.push({
+          executable: unwrapped.executable,
+          args: unwrapped.args,
+          rawTokens: unwrapped.rawTokens,
+          precededBy,
+          followedBy: sep,
+          hasInputRedirect,
+        });
+      }
       currentTokens = [];
     }
+    hasInputRedirect = false;
+    if (sep !== "end") {
+      precededBy = sep;
+    }
+    return undefined;
   };
 
   let i = 0;
@@ -245,6 +372,10 @@ export function parseShellCommand(command: string): ParseShellResult {
             reason: "Dangling backslash escape in command.",
           };
         }
+        if (command[i + 1] === "\n") {
+          i += 2;
+          continue;
+        }
         tokenValue += command[i + 1];
         i += 2;
         continue;
@@ -255,7 +386,11 @@ export function parseShellCommand(command: string): ParseShellResult {
         continue;
       }
       if (ch === "$" && command[i + 1] === "(") {
-        const sub = readDollarParen(command, i + 1);
+        const sub = readBalancedParen(
+          command,
+          i + 1,
+          "command substitution '$(...)'",
+        );
         if (!sub.ok) return sub;
         nestedCommands.push(sub.content);
         tokenHasExpansion = true;
@@ -285,6 +420,10 @@ export function parseShellCommand(command: string): ParseShellResult {
       if (i + 1 >= command.length) {
         return { ok: false, reason: "Dangling backslash escape in command." };
       }
+      if (command[i + 1] === "\n") {
+        i += 2;
+        continue;
+      }
       tokenActive = true;
       tokenValue += command[i + 1];
       i += 2;
@@ -306,12 +445,31 @@ export function parseShellCommand(command: string): ParseShellResult {
     }
 
     if (ch === "$" && command[i + 1] === "(") {
-      const sub = readDollarParen(command, i + 1);
+      const sub = readBalancedParen(
+        command,
+        i + 1,
+        "command substitution '$(...)'",
+      );
       if (!sub.ok) return sub;
       nestedCommands.push(sub.content);
       tokenActive = true;
       tokenHasExpansion = true;
       tokenValue += `$(${sub.content})`;
+      i = sub.nextIndex;
+      continue;
+    }
+
+    // Process substitutions <(cmd) and >(cmd)
+    if ((ch === "<" || ch === ">") && command[i + 1] === "(") {
+      flushToken();
+      if (ch === "<") hasInputRedirect = true;
+      const sub = readBalancedParen(
+        command,
+        i + 1,
+        `process substitution '${ch}(...)'`,
+      );
+      if (!sub.ok) return sub;
+      nestedCommands.push(sub.content);
       i = sub.nextIndex;
       continue;
     }
@@ -327,21 +485,73 @@ export function parseShellCommand(command: string): ParseShellResult {
       continue;
     }
 
-    if (ch === "#" && !tokenActive) {
-      const nl = command.indexOf("\n", i);
-      if (nl === -1) break;
-      i = nl + 1;
-      flushSegment();
-      continue;
-    }
-
-    if (ch === ";" || ch === "\n" || ch === "|" || ch === "&") {
-      flushSegment();
-      if ((ch === "|" || ch === "&") && command[i + 1] === ch) {
+    // Redirection operators (<, <<, <<<, >, >>, 2>&1, etc.)
+    if (ch === ">" || ch === "<") {
+      // Strip optional fd prefix like "2" right before ">" or "<"
+      if (tokenActive && /^[0-9]+$/.test(tokenValue)) {
+        tokenValue = "";
+        tokenActive = false;
+      } else {
+        flushToken();
+      }
+      if (ch === "<") {
+        hasInputRedirect = true;
+      }
+      if (ch === "<" && command[i + 1] === "<" && command[i + 2] === "<") {
+        i += 3;
+      } else if (
+        (command[i + 1] === ch && ch === ">") ||
+        (command[i + 1] === ch && ch === "<")
+      ) {
+        i += 2;
+      } else if (command[i + 1] === "&") {
+        i += 2;
+      } else if (ch === ">" && command[i + 1] === "|") {
         i += 2;
       } else {
         i += 1;
       }
+      skipNextRedirTarget = true;
+      continue;
+    }
+
+    if (ch === "#" && !tokenActive) {
+      const nl = command.indexOf("\n", i);
+      if (nl === -1) break;
+      const err = flushSegment("seq");
+      if (err) return err;
+      i = nl + 1;
+      continue;
+    }
+
+    // Subshells and brace groups split segments conservatively
+    if (ch === "(" || ch === ")" || ch === "{" || ch === "}") {
+      const err = flushSegment("seq");
+      if (err) return err;
+      i += 1;
+      continue;
+    }
+
+    if (ch === ";" || ch === "\n") {
+      const err = flushSegment("seq");
+      if (err) return err;
+      i += 1;
+      continue;
+    }
+
+    if (ch === "|") {
+      const isOr = command[i + 1] === "|";
+      const err = flushSegment(isOr ? "or" : "pipe");
+      if (err) return err;
+      i += isOr ? 2 : 1;
+      continue;
+    }
+
+    if (ch === "&") {
+      const isAnd = command[i + 1] === "&";
+      const err = flushSegment(isAnd ? "and" : "bg");
+      if (err) return err;
+      i += isAnd ? 2 : 1;
       continue;
     }
 
@@ -366,6 +576,7 @@ export function parseShellCommand(command: string): ParseShellResult {
     return { ok: false, reason: "Unclosed double quote in command." };
   }
 
-  flushSegment();
+  const err = flushSegment("end");
+  if (err) return err;
   return { ok: true, segments, nestedCommands };
 }

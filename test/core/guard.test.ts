@@ -37,7 +37,16 @@ describe("evaluateShellCommand — main branch guard", () => {
     { cmd: "git push --delete origin main", label: "push --delete main" },
     { cmd: "git push -d origin main", label: "push -d main" },
     { cmd: "git push --all", label: "push --all" },
+    { cmd: "git push --branches", label: "push --branches" },
     { cmd: "git push --mirror", label: "push --mirror" },
+    {
+      cmd: "git push --repo origin main",
+      label: "push --repo origin main",
+    },
+    {
+      cmd: "git push --repo=origin main",
+      label: "push --repo=origin main",
+    },
     { cmd: "git push origin $BRANCH", label: "dynamic refspec $BRANCH" },
     {
       cmd: 'git push origin "${BRANCH}"',
@@ -106,8 +115,96 @@ describe("evaluateShellCommand — main branch guard", () => {
       label: "bash -c dynamic refspec",
     },
     {
+      cmd: 'bash -c "$CMD"',
+      label: "bash -c dynamic script",
+    },
+    {
+      cmd: 'bash -c -- "git push origin main"',
+      label: "bash -c -- static script",
+    },
+    {
+      cmd: 'echo "git push origin main" | bash',
+      label: "piped command into bash",
+    },
+    {
+      cmd: 'bash <<< "git push origin main"',
+      label: "herestring into bash",
+    },
+    {
+      cmd: 'env -S "git push origin main"',
+      label: "env -S split string",
+    },
+    {
+      cmd: 'env --split-string="git push origin main"',
+      label: "env --split-string=",
+    },
+    {
+      cmd: "(cd repo && git push origin main)",
+      label: "subshell push main",
+    },
+    {
+      cmd: "{ git push origin main; }",
+      label: "brace group push main",
+    },
+    {
+      cmd: "git push origin main>/dev/null",
+      label: "attached output redirection on main",
+    },
+    {
+      cmd: "cat <(git push origin main)",
+      label: "process substitution push main",
+    },
+    {
+      cmd: "if true; then git push origin main; fi",
+      label: "if/then compound keyword",
+    },
+    {
+      cmd: "! git push origin main",
+      label: "negated git push main",
+    },
+    {
+      cmd: "g\\\nit push origin main",
+      label: "backslash-newline continuation",
+    },
+    {
+      cmd: "git branch -Df main",
+      label: "combined short flags branch -Df main",
+    },
+    {
+      cmd: "git branch -fM feat main",
+      label: "combined short flags branch -fM feat main",
+    },
+    {
+      cmd: "git tag v0.1.0 $REF",
+      label: "dynamic tag target $REF",
+    },
+    {
+      cmd: "git update-ref --stdin",
+      label: "update-ref --stdin",
+    },
+    {
+      cmd: "git -C other merge feat",
+      label: "git -C repo override on branch-dependent merge",
+    },
+    {
+      cmd: "git --git-dir=/tmp/repo/.git push",
+      label: "git --git-dir repo override on bare push",
+    },
+    {
       cmd: "git checkout main && git merge feat",
       label: "checkout main then merge",
+    },
+    {
+      cmd: "git checkout main; git merge feat",
+      label: "checkout main ; merge feat",
+    },
+    {
+      cmd: "git checkout - && git merge feat",
+      label: "checkout - makes branch unknown before merge",
+    },
+    {
+      cmd: "git switch -c $BRANCH && git merge feat",
+      label: "dynamic switch -c makes branch unknown before merge",
     },
     {
       cmd: "git switch main && git tag v0.1.0",
@@ -142,6 +239,22 @@ describe("evaluateShellCommand — main branch guard", () => {
     {
       cmd: "git checkout -- file.txt && git merge feat",
       label: "checkout pathspec leaves branch lookup active before merge",
+    },
+    {
+      cmd: "git branch -m new-name",
+      label: "single-arg branch -m renames current branch",
+    },
+    {
+      cmd: "git push origin @",
+      label: "push @ alias for HEAD",
+    },
+    {
+      cmd: "git push origin :",
+      label: "matching push refspec :",
+    },
+    {
+      cmd: "git update-ref HEAD abc123",
+      label: "update-ref HEAD depends on current branch",
     },
   ];
 
@@ -212,6 +325,10 @@ describe("evaluateShellCommand — main branch guard", () => {
       cmd: "git checkout -b task/2-next && git merge origin/release/v0.1.0",
       label: "create task branch then merge",
     },
+    {
+      cmd: 'bash script.sh -c "git push origin main"',
+      label: "script filename before -c argument",
+    },
   ];
 
   for (const { cmd, label } of allowedAlways) {
@@ -220,4 +337,22 @@ describe("evaluateShellCommand — main branch guard", () => {
       assert.equal(result.decision, "allow");
     });
   }
+
+  it("does not trust non-&& branch switches when starting on main", () => {
+    for (const cmd of [
+      "false && git checkout task/1-foo; git merge feat",
+      "git checkout nonexistent; git merge feat",
+      "git checkout task/1-foo || git merge feat",
+      "git checkout task/1-foo && echo ok; git merge feat",
+    ]) {
+      const onMain = evaluateShellCommand(cmd, { currentBranch: "main" });
+      assert.equal(onMain.decision, "deny", `expected deny for: ${cmd}`);
+      const unknown = evaluateShellCommand(cmd);
+      assert.equal(
+        unknown.decision,
+        "deny",
+        `expected deny (unknown) for: ${cmd}`,
+      );
+    }
+  });
 });
