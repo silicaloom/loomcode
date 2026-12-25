@@ -8,21 +8,27 @@ layered architecture defined in `docs/architecture.md`.
 - `src/core/guard/shell.ts` — Pure, conservative shell lexer and segment
   splitter. Handles single/double quotes, backslash escapes and `\\\n` line
   continuations, command separators (`;`, `&&`, `||`, `|`, `&`, `\n`, subshells
-  `(...)`, brace groups `{...}`), redirections (including `<`/`<<`/`<<<` input
-  tracking), nested command and process substitutions (`$(...)`, backticks,
+  `(...)`, standalone brace groups `{ ... }`), word-attached brace expansion
+  (`{a,b}`, marked with `hasExpansion`), redirections (including `<`/`<<`/`<<<`
+  input tracking), nested command and process substitutions (`$(...)`, backticks,
   `<(...)`, `>(...)`), variable-expansion detection (`$...`), leading shell
   keywords (`!`, `if`, `then`, `else`, `elif`, `while`, `until`, `do`, `fi`,
   `done`, `esac`), `KEY=VALUE` env assignments, and common wrapper executables
-  (`env` including `-S`/`--split-string`, `command`, `exec`, `nohup`, `time`,
-  `sudo`). Unclosed quotes or dangling escapes fail closed.
+  (`env` including `-S`/`--split-string`, short-flag clusters, `-C`/`--chdir`,
+  `-a`, `-P`, `command`, `exec`, `nohup`, `time`, `sudo` including `-D`).
+  Unclosed quotes or dangling escapes fail closed.
 - `src/core/guard/index.ts` — Pure `main`-protection policy (`inspectShellCommand`
   and `evaluateShellCommand`). Parses `git` global flags before extracting the
   subcommand (flagging `-C`, `--git-dir`, and `--work-tree` overrides), tracks
+  `cd`/`pushd` directory changes as cwd overrides for branch-dependent commands,
+  recognizes `main`, `refs/heads/main`, and `heads/main`, tracks
   separator-aware active branch switches across `git checkout` / `git switch`
   segments (only trusting non-`main` switches chained with `&&` and resetting
-  across `;`, `||`, `|`, `&`), recursively inspects `sh`/`bash`/`zsh -c` (stopping
-  option scan at the first positional script filename, handling `-c --`, denying
-  dynamic `-c` and piped/redirected shell stdin) and `eval` script strings.
+  across `;`, `||`, `|`, `&`), recursively inspects `sh`/`bash`/`zsh -c`
+  (stopping option scan at the first positional script filename, skipping
+  value-taking shell options, handling `-c --`, denying dynamic `-c` and
+  piped/redirected shell stdin), and propagates branch/cwd state from `eval`
+  and `env -S` invocations.
 - `src/ports/git.ts` — Narrow `GitPort` interface exposing only
   `getCurrentBranch(cwd: string): Promise<string | undefined>` for Story 1.
 - `src/adapters/git-cli.ts` — Implements `GitPort` via `node:child_process`

@@ -275,6 +275,58 @@ describe("evaluateShellCommand — main branch guard", () => {
       label: "forced wildcard refspec targeting all branches",
     },
     {
+      cmd: "git push origin {main,feat}",
+      label: "brace expansion push {main,feat}",
+    },
+    {
+      cmd: "git push origin refs/heads/{main,feat}",
+      label: "brace expansion push refs/heads/{main,feat}",
+    },
+    {
+      cmd: "git branch -D {main,old}",
+      label: "brace expansion branch delete {main,old}",
+    },
+    {
+      cmd: "git push origin heads/main",
+      label: "push heads/main alias",
+    },
+    {
+      cmd: "git push origin HEAD:heads/main",
+      label: "push HEAD:heads/main alias",
+    },
+    {
+      cmd: "cd /path/to/repo && git merge feat",
+      label: "cd before branch-dependent merge",
+    },
+    {
+      cmd: "cd /path/to/repo && git push",
+      label: "cd before bare push",
+    },
+    {
+      cmd: "cd /path/to/repo && git tag v0.1.0",
+      label: "cd before mutating tag",
+    },
+    {
+      cmd: "pushd /path/to/repo && git merge feat",
+      label: "pushd before branch-dependent merge",
+    },
+    {
+      cmd: "env -iC /tmp/other git merge feat",
+      label: "env clustered -iC cwd override on merge",
+    },
+    {
+      cmd: "env -iu FOO git push origin main",
+      label: "env clustered -iu before git push main",
+    },
+    {
+      cmd: "echo hi ># && git push origin main",
+      label: "redirection target named # is not a comment",
+    },
+    {
+      cmd: 'eval "git checkout main" && git merge feat',
+      label: "eval checkout main propagates to subsequent merge",
+    },
+    {
       cmd: "git switch main && git tag v0.1.0",
       label: "switch main then tag",
     },
@@ -408,6 +460,22 @@ describe("evaluateShellCommand — main branch guard", () => {
     {
       cmd: 'bash script.sh -c "git push origin main"',
       label: "script filename before -c argument",
+    },
+    {
+      cmd: "cd src && npm test",
+      label: "cd before ordinary command",
+    },
+    {
+      cmd: "cd repo && git status",
+      label: "cd before read-only git command",
+    },
+    {
+      cmd: "cd repo && git push origin task/1-foo",
+      label: "cd before explicit non-main push",
+    },
+    {
+      cmd: "echo {a,b}",
+      label: "brace expansion in ordinary command",
     },
   ];
 

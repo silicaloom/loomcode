@@ -66,7 +66,7 @@ const BRANCH_RENAME_OR_COPY_CHARS = new Set(["m", "M", "c", "C"]);
 const GLOB_RE = /[*?[]/;
 
 function isMainRef(ref: string): boolean {
-  return ref === "main" || ref === "refs/heads/main";
+  return ref === "main" || ref === "refs/heads/main" || ref === "heads/main";
 }
 
 function isHeadRef(ref: string): boolean {
@@ -534,18 +534,31 @@ function findShellScriptArg(
   return undefined;
 }
 
-function inspectRecursive(
+interface InspectState {
+  readonly evaluation: ShellEvaluation;
+  readonly effectiveBranch: string | undefined;
+  readonly sawPossibleMain: boolean;
+  readonly hasCwdChange: boolean;
+}
+
+function inspectState(
   command: string,
   initialBranch: string | undefined,
   initialRepoOverride = false,
-): ShellEvaluation {
+): InspectState {
   const parsed = parseShellCommand(command);
   if (!parsed.ok) {
-    return deny(parsed.reason);
+    return {
+      evaluation: deny(parsed.reason),
+      effectiveBranch: initialBranch,
+      sawPossibleMain: initialBranch !== undefined && isMainRef(initialBranch),
+      hasCwdChange: initialRepoOverride,
+    };
   }
 
   let effectiveBranch = initialBranch;
   let sawPossibleMain = initialBranch !== undefined && isMainRef(initialBranch);
+  let hasCwdChange = initialRepoOverride;
   let pendingBranchReason: string | undefined;
 
   const mergeResult = (res: ShellEvaluation): GuardDecision | undefined => {
@@ -556,45 +569,82 @@ function inspectRecursive(
     return undefined;
   };
 
-  for (const seg of parsed.segments) {
-    const segRepoOverride = initialRepoOverride || seg.hasCwdOverride;
+  const makeDeny = (reason: GuardDecision): InspectState => ({
+    evaluation: reason,
+    effectiveBranch,
+    sawPossibleMain,
+    hasCwdChange,
+  });
 
-    // Inspect nested substitutions / env -S scripts at this segment's point in execution.
+  for (const seg of parsed.segments) {
+    const segRepoOverride = hasCwdChange || seg.hasCwdOverride;
+
+    // Inspect isolated nested substitutions at this segment's point in execution.
     for (const nested of seg.nestedCommands) {
       const denied = mergeResult(
-        inspectRecursive(nested, effectiveBranch, segRepoOverride),
+        inspectState(nested, effectiveBranch, segRepoOverride).evaluation,
       );
-      if (denied) return denied;
+      if (denied) return makeDeny(denied);
     }
 
-    if (seg.executable === "eval") {
+    // Inspect env -S scripts in-place, propagating branch/cwd state changes.
+    for (const splitCmd of seg.envSplitCommands) {
+      const sub = inspectState(splitCmd, effectiveBranch, segRepoOverride);
+      if (sub.sawPossibleMain) sawPossibleMain = true;
+      if (sub.hasCwdChange) hasCwdChange = true;
+      if (sub.evaluation.decision === "deny") return makeDeny(sub.evaluation);
+      mergeResult(sub.evaluation);
+      effectiveBranch =
+        seg.followedBy === "and" || seg.followedBy === "end"
+          ? sub.effectiveBranch
+          : sawPossibleMain
+            ? "main"
+            : undefined;
+    }
+
+    if (seg.executable === "cd" || seg.executable === "pushd") {
+      hasCwdChange = true;
+      effectiveBranch = sawPossibleMain ? "main" : undefined;
+    } else if (seg.executable === "eval") {
       if (seg.args.length > 0) {
         if (seg.args.some((arg) => arg.hasExpansion)) {
-          return deny(
-            "Dynamic eval invocation cannot be verified safe for main.",
+          return makeDeny(
+            deny("Dynamic eval invocation cannot be verified safe for main."),
           );
         }
         const script = seg.args.map((arg) => arg.value).join(" ");
-        const denied = mergeResult(
-          inspectRecursive(script, effectiveBranch, segRepoOverride),
-        );
-        if (denied) return denied;
+        const sub = inspectState(script, effectiveBranch, segRepoOverride);
+        if (sub.sawPossibleMain) sawPossibleMain = true;
+        if (sub.hasCwdChange) hasCwdChange = true;
+        if (sub.evaluation.decision === "deny") return makeDeny(sub.evaluation);
+        mergeResult(sub.evaluation);
+        effectiveBranch =
+          seg.followedBy === "and" || seg.followedBy === "end"
+            ? sub.effectiveBranch
+            : sawPossibleMain
+              ? "main"
+              : undefined;
       }
     } else if (SHELL_EXECUTABLES.has(seg.executable)) {
       const scriptTok = findShellScriptArg(seg.args);
       if (scriptTok) {
         if (scriptTok.hasExpansion) {
-          return deny(
-            `Dynamic ${seg.executable} -c invocation cannot be verified safe for main.`,
+          return makeDeny(
+            deny(
+              `Dynamic ${seg.executable} -c invocation cannot be verified safe for main.`,
+            ),
           );
         }
         const denied = mergeResult(
-          inspectRecursive(scriptTok.value, effectiveBranch, segRepoOverride),
+          inspectState(scriptTok.value, effectiveBranch, segRepoOverride)
+            .evaluation,
         );
-        if (denied) return denied;
+        if (denied) return makeDeny(denied);
       } else if (seg.precededBy === "pipe" || seg.hasInputRedirect) {
-        return deny(
-          `Piped or redirected input to ${seg.executable} cannot be verified safe for main.`,
+        return makeDeny(
+          deny(
+            `Piped or redirected input to ${seg.executable} cannot be verified safe for main.`,
+          ),
         );
       }
     } else if (seg.executable === "git") {
@@ -626,17 +676,17 @@ function inspectRecursive(
           const denied = mergeResult(
             evaluatePush(subArgs, effectiveBranch, hasRepoOverride),
           );
-          if (denied) return denied;
+          if (denied) return makeDeny(denied);
         } else if (subcommand === "branch") {
           const denied = mergeResult(
             evaluateBranch(subArgs, effectiveBranch, hasRepoOverride),
           );
-          if (denied) return denied;
+          if (denied) return makeDeny(denied);
         } else if (subcommand === "update-ref") {
           const denied = mergeResult(
             evaluateUpdateRef(subArgs, effectiveBranch, hasRepoOverride),
           );
-          if (denied) return denied;
+          if (denied) return makeDeny(denied);
         } else if (subcommand === "merge") {
           const denied = mergeResult(
             checkEffectiveBranch(
@@ -645,12 +695,12 @@ function inspectRecursive(
               hasRepoOverride,
             ),
           );
-          if (denied) return denied;
+          if (denied) return makeDeny(denied);
         } else if (subcommand === "tag") {
           const denied = mergeResult(
             evaluateTag(subArgs, effectiveBranch, hasRepoOverride),
           );
-          if (denied) return denied;
+          if (denied) return makeDeny(denied);
         }
       }
     }
@@ -665,17 +715,22 @@ function inspectRecursive(
     }
   }
 
-  if (pendingBranchReason !== undefined) {
-    return { decision: "needs-branch", reasonIfMain: pendingBranchReason };
-  }
-  return { decision: "allow" };
+  return {
+    evaluation:
+      pendingBranchReason !== undefined
+        ? { decision: "needs-branch", reasonIfMain: pendingBranchReason }
+        : { decision: "allow" },
+    effectiveBranch,
+    sawPossibleMain,
+    hasCwdChange,
+  };
 }
 
 export function inspectShellCommand(
   command: string,
   context?: GuardContext,
 ): ShellEvaluation {
-  return inspectRecursive(command, context?.currentBranch);
+  return inspectState(command, context?.currentBranch).evaluation;
 }
 
 export function evaluateShellCommand(

@@ -8,12 +8,12 @@ export type SegmentSeparator = "start" | "and" | "or" | "seq" | "pipe" | "bg";
 export interface ParsedSegment {
   readonly executable: string;
   readonly args: readonly ShellToken[];
-  readonly rawTokens: readonly ShellToken[];
   readonly precededBy: SegmentSeparator;
   readonly followedBy: SegmentSeparator | "end";
   readonly hasInputRedirect: boolean;
   readonly hasCwdOverride: boolean;
   readonly nestedCommands: readonly string[];
+  readonly envSplitCommands: readonly string[];
 }
 
 export type ParseShellResult =
@@ -174,8 +174,7 @@ function formatTokenForResplit(tok: ShellToken): string {
 interface UnwrapResult {
   readonly executable: string;
   readonly args: readonly ShellToken[];
-  readonly rawTokens: readonly ShellToken[];
-  readonly extraNested: readonly string[];
+  readonly envSplitCommands: readonly string[];
   readonly hasCwdOverride: boolean;
   readonly denyReason?: string;
 }
@@ -185,7 +184,7 @@ function unwrapCommand(
 ): UnwrapResult | undefined {
   let idx = 0;
   let hasCwdOverride = false;
-  const extraNested: string[] = [];
+  const envSplitCommands: string[] = [];
 
   const finalizeSplitString = (
     splitVal: string | undefined,
@@ -196,8 +195,7 @@ function unwrapCommand(
       return {
         executable: "env",
         args: [],
-        rawTokens,
-        extraNested,
+        envSplitCommands,
         hasCwdOverride,
         denyReason: "env -S invocation without script cannot be verified.",
       };
@@ -206,22 +204,20 @@ function unwrapCommand(
       return {
         executable: "env",
         args: [],
-        rawTokens,
-        extraNested,
+        envSplitCommands,
         hasCwdOverride,
         denyReason:
           "Dynamic env -S invocation cannot be verified safe for main.",
       };
     }
     const tail = rawTokens.slice(restStart).map(formatTokenForResplit);
-    extraNested.push(
+    envSplitCommands.push(
       tail.length > 0 ? `${splitVal} ${tail.join(" ")}` : splitVal,
     );
     return {
       executable: "env",
       args: [],
-      rawTokens,
-      extraNested,
+      envSplitCommands,
       hasCwdOverride,
     };
   };
@@ -252,21 +248,16 @@ function unwrapCommand(
           idx += 1;
           continue;
         }
-        if (
-          arg === "-C" ||
-          arg === "--chdir" ||
-          arg.startsWith("--chdir=") ||
-          (arg.startsWith("-C") && arg.length > 2)
-        ) {
+        if (arg === "--chdir" || arg.startsWith("--chdir=")) {
           hasCwdOverride = true;
-          idx += arg === "-C" || arg === "--chdir" ? 2 : 1;
+          idx += arg === "--chdir" ? 2 : 1;
           continue;
         }
         if (arg.startsWith("--argv0=")) {
           idx += 1;
           continue;
         }
-        if (arg === "-S" || arg === "--split-string") {
+        if (arg === "--split-string") {
           const valTok = rawTokens[idx + 1];
           return finalizeSplitString(
             valTok?.value,
@@ -281,23 +272,41 @@ function unwrapCommand(
             idx + 1,
           );
         }
-        if (arg.startsWith("-") && !arg.startsWith("--")) {
-          const sPos = arg.indexOf("S", 1);
-          if (sPos !== -1) {
-            if (sPos + 1 < arg.length) {
+        if (arg.startsWith("-") && !arg.startsWith("--") && arg.length > 1) {
+          let handled = false;
+          for (let k = 1; k < arg.length; k++) {
+            const flagCh = arg[k];
+            if (flagCh === "S") {
+              if (k + 1 < arg.length) {
+                return finalizeSplitString(
+                  arg.slice(k + 1),
+                  argTok.hasExpansion,
+                  idx + 1,
+                );
+              }
+              const valTok = rawTokens[idx + 1];
               return finalizeSplitString(
-                arg.slice(sPos + 1),
-                argTok.hasExpansion,
-                idx + 1,
+                valTok?.value,
+                valTok?.hasExpansion ?? false,
+                idx + 2,
               );
             }
-            const valTok = rawTokens[idx + 1];
-            return finalizeSplitString(
-              valTok?.value,
-              valTok?.hasExpansion ?? false,
-              idx + 2,
-            );
+            if (flagCh === "C") {
+              hasCwdOverride = true;
+              idx += k + 1 < arg.length ? 1 : 2;
+              handled = true;
+              break;
+            }
+            if (flagCh === "u" || flagCh === "a" || flagCh === "P") {
+              idx += k + 1 < arg.length ? 1 : 2;
+              handled = true;
+              break;
+            }
           }
+          if (!handled) {
+            idx += 1;
+          }
+          continue;
         }
       }
       if (
@@ -326,8 +335,7 @@ function unwrapCommand(
   return {
     executable: basename(rawTokens[idx].value),
     args: rawTokens.slice(idx + 1),
-    rawTokens,
-    extraNested,
+    envSplitCommands,
     hasCwdOverride,
   };
 }
@@ -377,12 +385,12 @@ export function parseShellCommand(command: string): ParseShellResult {
         segments.push({
           executable: unwrapped.executable,
           args: unwrapped.args,
-          rawTokens: unwrapped.rawTokens,
           precededBy,
           followedBy: sep,
           hasInputRedirect,
           hasCwdOverride: unwrapped.hasCwdOverride,
-          nestedCommands: [...currentNested, ...unwrapped.extraNested],
+          nestedCommands: currentNested,
+          envSplitCommands: unwrapped.envSplitCommands,
         });
       }
       currentTokens = [];
@@ -391,12 +399,12 @@ export function parseShellCommand(command: string): ParseShellResult {
       segments.push({
         executable: "",
         args: [],
-        rawTokens: [],
         precededBy,
         followedBy: sep,
         hasInputRedirect,
         hasCwdOverride: false,
         nestedCommands: currentNested,
+        envSplitCommands: [],
       });
       currentNested = [];
     }
@@ -571,7 +579,7 @@ export function parseShellCommand(command: string): ParseShellResult {
       continue;
     }
 
-    if (ch === "#" && !tokenActive) {
+    if (ch === "#" && !tokenActive && !skipNextRedirTarget) {
       const nl = command.indexOf("\n", i);
       if (nl === -1) break;
       const err = flushSegment("seq");
@@ -580,10 +588,39 @@ export function parseShellCommand(command: string): ParseShellResult {
       continue;
     }
 
-    // Subshells and brace groups split segments conservatively
-    if (ch === "(" || ch === ")" || ch === "{" || ch === "}") {
+    // Subshells split segments conservatively
+    if (ch === "(" || ch === ")") {
       const err = flushSegment("seq");
       if (err) return err;
+      i += 1;
+      continue;
+    }
+
+    // Standalone { and } act as brace-group delimiters; word-attached braces are brace expansion.
+    if (ch === "{" || ch === "}") {
+      const nextCh = command[i + 1];
+      const isDelimiter =
+        nextCh === undefined ||
+        nextCh === " " ||
+        nextCh === "\t" ||
+        nextCh === "\r" ||
+        nextCh === "\n" ||
+        nextCh === ";" ||
+        nextCh === "|" ||
+        nextCh === "&" ||
+        nextCh === "(" ||
+        nextCh === ")" ||
+        nextCh === ">" ||
+        nextCh === "<";
+      if (!tokenActive && isDelimiter) {
+        const err = flushSegment("seq");
+        if (err) return err;
+        i += 1;
+        continue;
+      }
+      tokenActive = true;
+      tokenHasExpansion = true;
+      tokenValue += ch;
       i += 1;
       continue;
     }
