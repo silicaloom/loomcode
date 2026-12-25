@@ -37,9 +37,10 @@ on `main`; the plugin denies it, and allows ordinary commands.
 
 - The repository exposes itself as a plugin and a marketplace; loading it with
   `claude --plugin-dir .` makes the plugin active.
-- The repository root contains `README.md` (what LoomCode is, install, command
-  overview), `CLAUDE.md` (repository layout, conventions, verification
-  commands) and an MIT `LICENSE`.
+- The repository contains `README.md` (what LoomCode is, install, command
+  overview) and an MIT `LICENSE` at the root, `.claude/CLAUDE.md` (repository
+  layout, conventions, verification commands), and `.claude-plugin/icon.png`
+  (512x512) so strict directory validation passes.
 - `PreToolUse` on `Bash` inspects the command; direct push, merge, tag,
   force-push or deletion targeting `main` is denied with a reason.
 - Any hook error, malformed input or timeout denies the tool call (fail

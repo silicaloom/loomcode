@@ -1,0 +1,21 @@
+{
+  "name": "loomcode",
+  "owner": {
+    "name": "SilicaLoom"
+  },
+  "metadata": {
+    "description": "LoomCode Claude Code plugin marketplace"
+  },
+  "plugins": [
+    {
+      "name": "loomcode",
+      "source": "./",
+      "description": "Lean, Agile, gate-enforced AI software development workflow for solo developers.",
+      "version": "0.1.0",
+      "author": {
+        "name": "SilicaLoom"
+      },
+      "license": "MIT"
+    }
+  ]
+}

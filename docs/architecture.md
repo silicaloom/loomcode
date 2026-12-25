@@ -376,8 +376,10 @@ loomcode.approvals.json     tracked approval record: content hashes of the
 
 - The repository is both plugin and marketplace; installing from
   `silicaloom/loomcode` makes `loomcode` available.
-- The repository root ships `README.md`, `CLAUDE.md` (agent instructions for
-  working in LoomCode) and an MIT `LICENSE` (R1.5).
+- The repository ships `README.md` and an MIT `LICENSE` at the root,
+  `.claude/CLAUDE.md` (agent instructions for working in LoomCode, placed
+  under `.claude/` to keep `claude plugin validate --strict` clean), and a
+  512x512 `.claude-plugin/icon.png` for directory profile validation (R1.5).
 - Plugin version in `.claude-plugin/plugin.json` follows the released
   `vX.Y.Z` tag; the manifest `version` pins installed users until it changes.
   LoomCode's own `loomcode.config.json` lists `.claude-plugin/plugin.json` in

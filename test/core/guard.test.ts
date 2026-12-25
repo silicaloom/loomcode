@@ -1,0 +1,223 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  evaluateShellCommand,
+  inspectShellCommand,
+} from "../../src/core/guard/index.ts";
+
+describe("evaluateShellCommand — main branch guard", () => {
+  const deniedAlways: readonly { cmd: string; label: string }[] = [
+    // Direct push / force-push / delete targeting main
+    { cmd: "git push origin main", label: "direct push main" },
+    { cmd: "git push origin +main", label: "force refspec +main" },
+    { cmd: "git push origin HEAD:main", label: "push HEAD:main" },
+    {
+      cmd: "git push origin feat:refs/heads/main",
+      label: "push feat:refs/heads/main",
+    },
+    {
+      cmd: "git push origin +HEAD:refs/heads/main",
+      label: "force push +HEAD:refs/heads/main",
+    },
+    { cmd: "git push -f origin main", label: "push -f main" },
+    { cmd: "git push --force origin main", label: "push --force main" },
+    {
+      cmd: "git push --force-with-lease origin main",
+      label: "push --force-with-lease main",
+    },
+    {
+      cmd: "git push --force-if-includes origin main",
+      label: "push --force-if-includes main",
+    },
+    { cmd: "git push origin :main", label: "delete :main" },
+    {
+      cmd: "git push origin :refs/heads/main",
+      label: "delete :refs/heads/main",
+    },
+    { cmd: "git push --delete origin main", label: "push --delete main" },
+    { cmd: "git push -d origin main", label: "push -d main" },
+    { cmd: "git push --all", label: "push --all" },
+    { cmd: "git push --mirror", label: "push --mirror" },
+    { cmd: "git push origin $BRANCH", label: "dynamic refspec $BRANCH" },
+    {
+      cmd: 'git push origin "${BRANCH}"',
+      label: "dynamic quoted refspec ${BRANCH}",
+    },
+    {
+      cmd: "git -C repo push origin main",
+      label: "git -C global flag before push",
+    },
+    {
+      cmd: "git --git-dir=.git push origin main",
+      label: "git --git-dir= global flag before push",
+    },
+    {
+      cmd: "/usr/bin/git push origin main",
+      label: "absolute path to git binary",
+    },
+    { cmd: "GIT_TRACE=1 git push origin main", label: "env var prefix" },
+    { cmd: "env git push origin main", label: "env wrapper" },
+    { cmd: "command git push origin main", label: "command wrapper" },
+    { cmd: "sudo git push origin main", label: "sudo wrapper" },
+    { cmd: "exec git push origin main", label: "exec wrapper" },
+
+    // Local deletion / force-move / rename of main
+    { cmd: "git branch -d main", label: "branch -d main" },
+    { cmd: "git branch -D main", label: "branch -D main" },
+    { cmd: "git branch --delete main", label: "branch --delete main" },
+    { cmd: "git branch -f main HEAD", label: "branch -f main" },
+    { cmd: "git branch --force main HEAD", label: "branch --force main" },
+    { cmd: "git branch -M feat main", label: "branch -M feat main" },
+    { cmd: "git branch -m main backup", label: "branch -m main backup" },
+    { cmd: "git branch -D $BRANCH", label: "branch -D dynamic ref" },
+    {
+      cmd: "git update-ref -d refs/heads/main",
+      label: "update-ref delete main",
+    },
+    {
+      cmd: "git update-ref refs/heads/main HEAD",
+      label: "update-ref move main",
+    },
+    { cmd: "git update-ref $REF HEAD", label: "update-ref dynamic ref" },
+
+    // Explicit tag targeting main
+    { cmd: "git tag v0.1.0 main", label: "tag main" },
+    { cmd: 'git tag -a v0.1.0 -m "v0.1.0" main', label: "annotated tag main" },
+    {
+      cmd: "git tag -f v0.1.0 refs/heads/main",
+      label: "force tag refs/heads/main",
+    },
+
+    // Chaining, branch switch, substitutions, wrappers, eval
+    { cmd: "echo ok && git push origin main", label: "chained with &&" },
+    { cmd: "false || git push origin main", label: "chained with ||" },
+    { cmd: "echo ok; git push origin main", label: "chained with ;" },
+    { cmd: "echo ok | git push origin main", label: "chained with |" },
+    { cmd: "echo ok\ngit push origin main", label: "newline separated" },
+    { cmd: "echo $(git push origin main)", label: "command substitution $()" },
+    { cmd: "echo `git push origin main`", label: "backtick substitution" },
+    { cmd: 'bash -c "git push origin main"', label: "bash -c double quoted" },
+    { cmd: "sh -c 'git branch -D main'", label: "sh -c single quoted" },
+    { cmd: 'zsh -c "git tag v0.1.0 main"', label: "zsh -c double quoted" },
+    { cmd: 'eval "git push origin main"', label: "eval static string" },
+    { cmd: 'eval "$CMD"', label: "eval dynamic variable" },
+    {
+      cmd: 'bash -c "git push origin $BRANCH"',
+      label: "bash -c dynamic refspec",
+    },
+    {
+      cmd: "git checkout main && git merge feat",
+      label: "checkout main then merge",
+    },
+    {
+      cmd: "git switch main && git tag v0.1.0",
+      label: "switch main then tag",
+    },
+
+    // Malformed / unparseable shell syntax (fail closed)
+    { cmd: "echo 'oops", label: "unclosed single quote" },
+    { cmd: 'echo "oops', label: "unclosed double quote" },
+    { cmd: "echo foo\\", label: "dangling backslash" },
+  ];
+
+  for (const { cmd, label } of deniedAlways) {
+    it(`denies ${label}: ${cmd}`, () => {
+      const result = evaluateShellCommand(cmd, {
+        currentBranch: "task/1-walking-skeleton",
+      });
+      assert.equal(result.decision, "deny");
+      assert.ok(result.reason.length > 0);
+    });
+  }
+
+  const branchDependent: readonly { cmd: string; label: string }[] = [
+    { cmd: "git merge feat", label: "merge feat" },
+    { cmd: "git merge --no-ff origin/release/v0.1.0", label: "merge --no-ff" },
+    { cmd: "git push", label: "bare git push" },
+    { cmd: "git push origin", label: "git push origin" },
+    { cmd: "git push origin HEAD", label: "git push origin HEAD" },
+    { cmd: "git tag v0.1.0", label: "lightweight tag v0.1.0" },
+    { cmd: 'git tag -a v0.1.0 -m "msg"', label: "annotated tag v0.1.0" },
+    { cmd: "git tag -d v0.1.0", label: "delete tag v0.1.0" },
+    {
+      cmd: "git checkout -- file.txt && git merge feat",
+      label: "checkout pathspec leaves branch lookup active before merge",
+    },
+  ];
+
+  for (const { cmd, label } of branchDependent) {
+    it(`requests branch lookup for ${label}: ${cmd}`, () => {
+      const evaluation = inspectShellCommand(cmd);
+      assert.equal(evaluation.decision, "needs-branch");
+      assert.ok(evaluation.reasonIfMain.length > 0);
+
+      const onMain = evaluateShellCommand(cmd, { currentBranch: "main" });
+      assert.equal(onMain.decision, "deny");
+      assert.ok(onMain.reason.length > 0);
+
+      const unknown = evaluateShellCommand(cmd);
+      assert.equal(unknown.decision, "deny");
+      assert.ok(unknown.reason.length > 0);
+
+      const onTask = evaluateShellCommand(cmd, {
+        currentBranch: "task/1-walking-skeleton",
+      });
+      assert.equal(onTask.decision, "allow");
+    });
+  }
+
+  const allowedAlways: readonly { cmd: string; label: string }[] = [
+    { cmd: "ls -la", label: "ls" },
+    { cmd: "npm run verify", label: "npm run verify" },
+    { cmd: "git status", label: "git status" },
+    { cmd: "git diff main..HEAD", label: "git diff main..HEAD" },
+    { cmd: "git log main -n 5", label: "git log main" },
+    { cmd: "git show main:README.md", label: "git show main" },
+    { cmd: "git checkout -b task/1-walking-skeleton", label: "checkout -b" },
+    { cmd: "git switch release/v0.1.0", label: "switch release branch" },
+    { cmd: "git checkout main", label: "checkout main alone" },
+    {
+      cmd: 'git commit -m "protect main branch"',
+      label: "commit message mentioning main",
+    },
+    {
+      cmd: 'echo "git push origin main"',
+      label: "quoted arg to echo",
+    },
+    {
+      cmd: "git push origin task/1-walking-skeleton",
+      label: "push non-main task branch",
+    },
+    {
+      cmd: "git push -u origin release/v0.1.0",
+      label: "push release branch",
+    },
+    {
+      cmd: "git push origin HEAD:task/1-foo",
+      label: "push HEAD to task branch",
+    },
+    {
+      cmd: "git push -f origin task/1-foo",
+      label: "force push task branch",
+    },
+    { cmd: "git tag", label: "list tags (no args)" },
+    { cmd: "git tag -l", label: "list tags (-l)" },
+    { cmd: "git tag --list 'v*'", label: "list tags (--list)" },
+    { cmd: "git tag -v v0.1.0", label: "verify tag (-v)" },
+    {
+      cmd: "git checkout task/1-foo && git merge origin/release/v0.1.0",
+      label: "switch to task branch then merge",
+    },
+    {
+      cmd: "git checkout -b task/2-next && git merge origin/release/v0.1.0",
+      label: "create task branch then merge",
+    },
+  ];
+
+  for (const { cmd, label } of allowedAlways) {
+    it(`allows ${label}: ${cmd}`, () => {
+      const result = evaluateShellCommand(cmd, { currentBranch: "main" });
+      assert.equal(result.decision, "allow");
+    });
+  }
+});

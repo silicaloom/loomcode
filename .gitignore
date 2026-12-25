@@ -1,0 +1,4 @@
+node_modules/
+.loomcode/
+*.tsbuildinfo
+.DS_Store

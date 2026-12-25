@@ -37,10 +37,13 @@ whatever its configured check commands are (R2.2).
   linter, formatter, type checker) are not part of the shipped plugin.
 - **R1.4** [plugin] A local working copy can be loaded for development without
   publishing.
-- **R1.5** [plugin] The repository root contains `README.md` (what LoomCode is,
-  installation, command overview), `CLAUDE.md` (how an agent works in this
-  repository: layout, conventions, and the verification commands) and an MIT
-  `LICENSE`. These are added in the Walking Skeleton story (Story 1).
+- **R1.5** [plugin] The repository contains `README.md` (what LoomCode is,
+  installation, command overview) and an MIT `LICENSE` at the root, plus
+  `.claude/CLAUDE.md` (how an agent works in this repository: layout,
+  conventions, and the verification commands; placed under `.claude/` so
+  `claude plugin validate --strict --profile directory` passes with no root
+  `CLAUDE.md` warning). These are added in the Walking Skeleton story
+  (Story 1).
 
 ## 2. Project initialization (`/loomcode:init`)
 
