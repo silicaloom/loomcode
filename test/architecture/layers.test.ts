@@ -110,8 +110,16 @@ function collectImportsAndProcessReads(
       });
     } else if (ts.isIdentifier(node) && node.text === "process") {
       const parent = node.parent;
+      const isGlobalObjectAccess =
+        ts.isPropertyAccessExpression(parent) &&
+        parent.name === node &&
+        ts.isIdentifier(parent.expression) &&
+        (parent.expression.text === "globalThis" ||
+          parent.expression.text === "global");
       const isPropertyName =
-        (ts.isPropertyAccessExpression(parent) && parent.name === node) ||
+        (!isGlobalObjectAccess &&
+          ts.isPropertyAccessExpression(parent) &&
+          parent.name === node) ||
         (ts.isPropertyAssignment(parent) && parent.name === node) ||
         (ts.isPropertySignature(parent) && parent.name === node) ||
         (ts.isTypeReferenceNode(parent) && parent.typeName === node);

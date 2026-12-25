@@ -21,6 +21,14 @@ export interface GuardContext {
 }
 
 const SHELL_EXECUTABLES = new Set(["sh", "bash", "zsh"]);
+const SHELL_VALUE_FLAGS = new Set([
+  "-o",
+  "+o",
+  "-O",
+  "+O",
+  "--rcfile",
+  "--init-file",
+]);
 
 const GIT_GLOBAL_VALUE_FLAGS = new Set([
   "-C",
@@ -55,6 +63,8 @@ const BRANCH_MUTATING_SHORT_CHARS = new Set([
 
 const BRANCH_RENAME_OR_COPY_CHARS = new Set(["m", "M", "c", "C"]);
 
+const GLOB_RE = /[*?[]/;
+
 function isMainRef(ref: string): boolean {
   return ref === "main" || ref === "refs/heads/main";
 }
@@ -85,7 +95,10 @@ function checkEffectiveBranch(
     : { decision: "allow" };
 }
 
-function parseGitInvocation(args: readonly ShellToken[]):
+function parseGitInvocation(
+  args: readonly ShellToken[],
+  initialRepoOverride: boolean,
+):
   | {
       readonly subcommand: string;
       readonly subArgs: readonly ShellToken[];
@@ -93,7 +106,7 @@ function parseGitInvocation(args: readonly ShellToken[]):
     }
   | undefined {
   let i = 0;
-  let hasRepoOverride = false;
+  let hasRepoOverride = initialRepoOverride;
   while (i < args.length) {
     const val = args[i].value;
     if (val === "--") {
@@ -105,6 +118,15 @@ function parseGitInvocation(args: readonly ShellToken[]):
         hasRepoOverride = true;
       }
       i += 2;
+      continue;
+    }
+    if (val.startsWith("-C") && val.length > 2) {
+      hasRepoOverride = true;
+      i += 1;
+      continue;
+    }
+    if (val.startsWith("-c") && val.length > 2) {
+      i += 1;
       continue;
     }
     if (val.startsWith("--git-dir=") || val.startsWith("--work-tree=")) {
@@ -141,6 +163,16 @@ type BranchSwitch =
   | { readonly kind: "unknown" }
   | { readonly kind: "branch"; readonly branch: string };
 
+function classifySwitchTarget(
+  target: string | undefined,
+  hasExpansion: boolean,
+): BranchSwitch {
+  if (!target || hasExpansion || target === "-" || isHeadRef(target)) {
+    return { kind: "unknown" };
+  }
+  return { kind: "branch", branch: target };
+}
+
 function resolveBranchSwitch(
   subcommand: "checkout" | "switch",
   subArgs: readonly ShellToken[],
@@ -148,6 +180,9 @@ function resolveBranchSwitch(
   for (let i = 0; i < subArgs.length; i++) {
     const tok = subArgs[i];
     const val = tok.value;
+    if (val === "--detach" || (subcommand === "switch" && val === "-d")) {
+      return { kind: "unknown" };
+    }
     if (
       val === "-b" ||
       val === "-B" ||
@@ -157,20 +192,35 @@ function resolveBranchSwitch(
       val === "--force-create"
     ) {
       const target = subArgs[i + 1];
-      if (!target || target.hasExpansion || target.value === "-") {
-        return { kind: "unknown" };
-      }
-      return { kind: "branch", branch: target.value };
+      return classifySwitchTarget(target?.value, target?.hasExpansion ?? false);
+    }
+    if (
+      (val.startsWith("-b") ||
+        val.startsWith("-B") ||
+        val.startsWith("-c") ||
+        val.startsWith("-C")) &&
+      val.length > 2
+    ) {
+      return classifySwitchTarget(val.slice(2), tok.hasExpansion);
+    }
+    if (val.startsWith("--create=")) {
+      return classifySwitchTarget(
+        val.slice("--create=".length),
+        tok.hasExpansion,
+      );
+    }
+    if (val.startsWith("--force-create=")) {
+      return classifySwitchTarget(
+        val.slice("--force-create=".length),
+        tok.hasExpansion,
+      );
     }
     if (val === "--") {
       if (subcommand !== "switch") {
         return { kind: "none" };
       }
       const target = subArgs[i + 1];
-      if (!target || target.hasExpansion || target.value === "-") {
-        return { kind: "unknown" };
-      }
-      return { kind: "branch", branch: target.value };
+      return classifySwitchTarget(target?.value, target?.hasExpansion ?? false);
     }
     if (val === "-") {
       return { kind: "unknown" };
@@ -179,10 +229,7 @@ function resolveBranchSwitch(
     if (subcommand === "checkout" && subArgs[i + 1]?.value === "--") {
       return { kind: "none" };
     }
-    if (tok.hasExpansion) {
-      return { kind: "unknown" };
-    }
-    return { kind: "branch", branch: val };
+    return classifySwitchTarget(val, tok.hasExpansion);
   }
   return { kind: "none" };
 }
@@ -245,16 +292,21 @@ function evaluatePush(
         `Dynamic refspec "${refTok.value}" cannot be proven safe against mutating main.`,
       );
     }
-    if (refTok.value === ":") {
-      dependsOnHead = true;
-      continue;
-    }
     const stripped = refTok.value.startsWith("+")
       ? refTok.value.slice(1)
       : refTok.value;
+    if (stripped === ":") {
+      dependsOnHead = true;
+      continue;
+    }
     const colon = stripped.indexOf(":");
     const target = colon === -1 ? stripped : stripped.slice(colon + 1);
 
+    if (GLOB_RE.test(target)) {
+      return deny(
+        `Wildcard refspec "${refTok.value}" can mutate main and is blocked.`,
+      );
+    }
     if (isMainRef(target)) {
       return deny(
         isDelete
@@ -329,8 +381,11 @@ function evaluateBranch(
     }
   }
 
-  // Single-arg `git branch -m/-M/-c/-C <new>` mutates the current branch.
-  if (renameOrCopy && targets.length === 1) {
+  // Single-arg `git branch -m/-M/-c/-C <new>` or explicit HEAD/@ renames the current branch.
+  if (
+    renameOrCopy &&
+    (targets.length === 1 || targets.some((t) => isHeadRef(t.value)))
+  ) {
     return checkEffectiveBranch(
       "Renaming or copying main is blocked.",
       effectiveBranch,
@@ -454,6 +509,13 @@ function findShellScriptArg(
     if (val === "--") {
       return undefined;
     }
+    if (SHELL_VALUE_FLAGS.has(val)) {
+      i += 1;
+      continue;
+    }
+    if (val.startsWith("--rcfile=") || val.startsWith("--init-file=")) {
+      continue;
+    }
     if (
       val === "-c" ||
       (val.startsWith("-") && !val.startsWith("--") && val.includes("c"))
@@ -464,7 +526,7 @@ function findShellScriptArg(
       }
       return next;
     }
-    if (!val.startsWith("-")) {
+    if (!val.startsWith("-") && !val.startsWith("+")) {
       // First positional is a script filename; flags after it belong to the script.
       return undefined;
     }
@@ -475,6 +537,7 @@ function findShellScriptArg(
 function inspectRecursive(
   command: string,
   initialBranch: string | undefined,
+  initialRepoOverride = false,
 ): ShellEvaluation {
   const parsed = parseShellCommand(command);
   if (!parsed.ok) {
@@ -493,26 +556,31 @@ function inspectRecursive(
     return undefined;
   };
 
-  for (const nested of parsed.nestedCommands) {
-    const denied = mergeResult(inspectRecursive(nested, effectiveBranch));
-    if (denied) return denied;
-  }
-
   for (const seg of parsed.segments) {
-    if (seg.executable === "eval") {
-      if (seg.args.length === 0) continue;
-      if (seg.args.some((arg) => arg.hasExpansion)) {
-        return deny(
-          "Dynamic eval invocation cannot be verified safe for main.",
-        );
-      }
-      const script = seg.args.map((arg) => arg.value).join(" ");
-      const denied = mergeResult(inspectRecursive(script, effectiveBranch));
+    const segRepoOverride = initialRepoOverride || seg.hasCwdOverride;
+
+    // Inspect nested substitutions / env -S scripts at this segment's point in execution.
+    for (const nested of seg.nestedCommands) {
+      const denied = mergeResult(
+        inspectRecursive(nested, effectiveBranch, segRepoOverride),
+      );
       if (denied) return denied;
-      continue;
     }
 
-    if (SHELL_EXECUTABLES.has(seg.executable)) {
+    if (seg.executable === "eval") {
+      if (seg.args.length > 0) {
+        if (seg.args.some((arg) => arg.hasExpansion)) {
+          return deny(
+            "Dynamic eval invocation cannot be verified safe for main.",
+          );
+        }
+        const script = seg.args.map((arg) => arg.value).join(" ");
+        const denied = mergeResult(
+          inspectRecursive(script, effectiveBranch, segRepoOverride),
+        );
+        if (denied) return denied;
+      }
+    } else if (SHELL_EXECUTABLES.has(seg.executable)) {
       const scriptTok = findShellScriptArg(seg.args);
       if (scriptTok) {
         if (scriptTok.hasExpansion) {
@@ -521,21 +589,16 @@ function inspectRecursive(
           );
         }
         const denied = mergeResult(
-          inspectRecursive(scriptTok.value, effectiveBranch),
+          inspectRecursive(scriptTok.value, effectiveBranch, segRepoOverride),
         );
         if (denied) return denied;
-        continue;
-      }
-      if (seg.precededBy === "pipe" || seg.hasInputRedirect) {
+      } else if (seg.precededBy === "pipe" || seg.hasInputRedirect) {
         return deny(
           `Piped or redirected input to ${seg.executable} cannot be verified safe for main.`,
         );
       }
-      continue;
-    }
-
-    if (seg.executable === "git") {
-      const invocation = parseGitInvocation(seg.args);
+    } else if (seg.executable === "git") {
+      const invocation = parseGitInvocation(seg.args, segRepoOverride);
       if (invocation) {
         const { subcommand, subArgs, hasRepoOverride } = invocation;
         if (subcommand === "checkout" || subcommand === "switch") {

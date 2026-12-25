@@ -207,6 +207,74 @@ describe("evaluateShellCommand — main branch guard", () => {
       label: "dynamic switch -c makes branch unknown before merge",
     },
     {
+      cmd: "git checkout main && echo $(git merge feat)",
+      label: "checkout main before command substitution merge",
+    },
+    {
+      cmd: 'git checkout main && env -S "git merge feat"',
+      label: "checkout main before env -S merge",
+    },
+    {
+      cmd: 'env -S "git push" origin main',
+      label: "env -S with trailing origin main args",
+    },
+    {
+      cmd: 'env -S "git" push origin main',
+      label: "env -S with split git executable and trailing args",
+    },
+    {
+      cmd: 'env -iS "git push origin main"',
+      label: "env combined short flag -iS",
+    },
+    {
+      cmd: "env -P /usr/bin git push origin main",
+      label: "env -P value flag before git",
+    },
+    {
+      cmd: "env -C /tmp/other git merge feat",
+      label: "env -C cwd override on branch-dependent merge",
+    },
+    {
+      cmd: "sudo -D /tmp/other git merge feat",
+      label: "sudo -D cwd override on branch-dependent merge",
+    },
+    {
+      cmd: "git -C/tmp/other merge feat",
+      label: "attached git -C<dir> override on merge",
+    },
+    {
+      cmd: 'bash -o pipefail -c "git push origin main"',
+      label: "bash -o pipefail before -c",
+    },
+    {
+      cmd: 'bash -O extglob -c "git push origin main"',
+      label: "bash -O extglob before -c",
+    },
+    {
+      cmd: 'bash --rcfile /dev/null -c "git push origin main"',
+      label: "bash --rcfile before -c",
+    },
+    {
+      cmd: "git checkout -Bmain && git merge feat",
+      label: "attached checkout -Bmain before merge",
+    },
+    {
+      cmd: "git switch -Cmain && git merge feat",
+      label: "attached switch -Cmain before merge",
+    },
+    {
+      cmd: "git checkout --detach HEAD && git merge feat",
+      label: "checkout --detach HEAD before merge",
+    },
+    {
+      cmd: "git push origin 'refs/heads/*:refs/heads/*'",
+      label: "wildcard refspec targeting all branches",
+    },
+    {
+      cmd: "git push origin '+refs/heads/*:refs/heads/*'",
+      label: "forced wildcard refspec targeting all branches",
+    },
+    {
       cmd: "git switch main && git tag v0.1.0",
       label: "switch main then tag",
     },
@@ -245,12 +313,24 @@ describe("evaluateShellCommand — main branch guard", () => {
       label: "single-arg branch -m renames current branch",
     },
     {
+      cmd: "git branch -m HEAD backup",
+      label: "two-arg branch -m HEAD renames current branch",
+    },
+    {
+      cmd: "git branch -M @ backup",
+      label: "two-arg branch -M @ renames current branch",
+    },
+    {
       cmd: "git push origin @",
       label: "push @ alias for HEAD",
     },
     {
       cmd: "git push origin :",
       label: "matching push refspec :",
+    },
+    {
+      cmd: "git push origin +:",
+      label: "forced matching push refspec +:",
     },
     {
       cmd: "git update-ref HEAD abc123",
