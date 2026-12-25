@@ -52,9 +52,7 @@ whatever its configured check commands are (R2.2).
   `loomcode.config.json` at the project root and `.loomcode/` for
   LoomCode-managed local runtime state and evidence. It also configures
   `.gitignore` idempotently for `.loomcode/` while `loomcode.config.json`
-  remains tracked in Git. Task worktrees live outside the repository
-  (`<parent>/.loomcode-worktrees/<repo-name>/<story-id>/`), so they need no
-  `.gitignore` entry.
+  remains tracked in Git.
 - **R2.2** [target] Initialization scaffolds working standard checks into the
   target project: at minimum one test check, plus lint/format/typecheck checks
   appropriate for the detected stack. Checks are recorded as named shell
@@ -118,10 +116,10 @@ whatever its configured check commands are (R2.2).
 
 - **R5.1** [target] The next uncompleted backlog story — derived from the
   `LoomCode-Story: <id>` trailers on merged story PR merge commits in Git
-  history, never from local `.loomcode/` alone — runs serially in its own
-  `task/*` branch and isolated Git worktree outside the repository
-  (`<parent>/.loomcode-worktrees/<repo-name>/<story-id>/`) targeting
-  `release/vX.Y.Z`. Only one story is in progress at a time.
+  history, never from local `.loomcode/` alone — runs serially directly in the
+  repository's main working copy on its own `task/*` branch targeting
+  `release/vX.Y.Z`. Starting a story requires a clean working tree, and only
+  one story is in progress at a time.
 - **R5.2** [target] Story design is just-in-time: only what this story needs.
   Non-obvious module-level decisions are recorded in
   `docs/design/<module>.md`.
@@ -134,7 +132,8 @@ whatever its configured check commands are (R2.2).
   with no speculative code for future stories.
 - **R5.5** [target] Refactor is mandatory before opening a PR and happens while
   tests are green.
-- **R5.6** [target] Verification runs the configured checks on a clean worktree
+- **R5.6** [target] Verification runs the configured checks on a clean working
+  tree
   and records evidence bound to the commit SHA and config hash. Checks are run
   by the plugin, not reported by the AI.
 - **R5.7** [target] A pre-push secret scan runs before push (default on,
@@ -144,7 +143,8 @@ whatever its configured check commands are (R2.2).
   config hash, and check results).
 - **R5.9** [target] Documentation-only changes (a diff limited to Markdown docs
   under `docs/` at any depth, plus root `README.md` and `CLAUDE.md`) are not backlog stories: they need
-  no release branch of their own, story worktree, TDD loop, evidence or review
+  no release branch of their own, `task/*` story branch, TDD loop, evidence or
+  review
   round. They use a `docs/*` branch PR that the developer merges:
   - when no `release/vX.Y.Z` branch is active, the PR targets `main`;
   - while a `release/vX.Y.Z` branch is active, the PR targets that release
@@ -191,8 +191,8 @@ whatever its configured check commands are (R2.2).
 - **R6.4** [target] Up to three review rounds are allowed. On zero blocking
   findings the plugin merges with exact-SHA matching, using an explicit merge
   commit (`--merge --match-head-commit <sha>`) whose message carries a
-  `LoomCode-Story: <id>` trailer, removes the worktree and `task/*` branch,
-  and syncs `release/vX.Y.Z`. If the repository's merge settings disallow
+  `LoomCode-Story: <id>` trailer, switches back to and syncs `release/vX.Y.Z`,
+  and deletes the `task/*` branch. If the repository's merge settings disallow
   merge commits, the command reports it instead of squashing. After three
   rounds with blocking findings, the developer is asked to decide.
 - **R6.5** [target] After each merged story the workflow stops so the developer
@@ -237,13 +237,15 @@ whatever its configured check commands are (R2.2).
   Git/GitHub operations run inside plugin code under their own preconditions
   (and release tokens for R7.3).
 - **R8.2** [target] `PreToolUse` blocks edits to protected paths:
-  `loomcode.config.json` (in the repo root and in any worktree),
-  `loomcode.approvals.json` (the tracked approval record), `.loomcode/**`
-  (the local runtime state), and the live loaded plugin root
-  (`${CLAUDE_PLUGIN_ROOT}`). Story worktrees live outside the repository
-  (under `<parent>/.loomcode-worktrees/<repo-name>/<story-id>/`), so story
-  edits inside them are permitted for self-hosting under `claude --plugin-dir .`
-  without carving exceptions out of the protected root. This protects against
+  `loomcode.config.json`, `loomcode.approvals.json` (the tracked approval
+  record), `.loomcode/**` (the local runtime state), and the live loaded plugin
+  root (`${CLAUDE_PLUGIN_ROOT}`). For self-hosting LoomCode, load the live
+  plugin from a separate stable checkout or installed copy outside the
+  development repository (for example `claude --plugin-dir <stable-copy>` or a
+  marketplace install) so `${CLAUDE_PLUGIN_ROOT}` never overlaps the
+  development working copy; story edits in the main working copy then need no
+  carve-out and in-progress edits cannot crash the live fail-closed hooks. This
+  protects against
   accidental agent actions (a wrong edit or command), not a determined
   attacker; no additional tamper-detection mechanism is required.
 - **R8.3** [target] Content-hash invalidation (R4.2) blocks new stories when an

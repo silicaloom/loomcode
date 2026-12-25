@@ -34,7 +34,7 @@ At the same time, guardrails that create excessive ceremony invite bypass. LoomC
 | --- | --- |
 | Developer | Clarifies and approves requirements, thin architecture, and check configuration; confirms and triggers releases |
 | AI (Skills + Read-Only Reviewer) | All judgment work: clarifying ideas, thin architecture, vertical slicing, per-story just-in-time design, TDD with post-green refactoring, and independent review |
-| Plugin (Lean Deterministic Core + Hooks) | Only what must be trustworthy and deterministic: content-hash approvals and release acceptance, `PreToolUse` safety guardrails, isolated task worktrees, trustworthy local verification bound to commit SHA and config hash, pre-push secret scanning, `SubagentStop` review recording, and exact-SHA merge/release automation |
+| Plugin (Lean Deterministic Core + Hooks) | Only what must be trustworthy and deterministic: content-hash approvals and release acceptance, `PreToolUse` safety guardrails, serial `task/*` branch lifecycle, trustworthy local verification bound to commit SHA and config hash, pre-push secret scanning, `SubagentStop` review recording, and exact-SHA merge/release automation |
 
 Keep the deterministic core small and deep. Push judgment to skills; keep enforcement in concise, testable plugin code.
 
@@ -64,14 +64,14 @@ The release backlog is derived **directly from approved requirements**, not from
 
 ### 4.4 Per-Story Loop (Just-in-Time Design + Full TDD)
 
-Each story runs serially in its own `task/*` branch and isolated Git worktree targeting `release/vX.Y.Z`:
+Each story runs serially on its own `task/*` branch in the main working copy targeting `release/vX.Y.Z`:
 
 1. **Story Design:** Design only what this story needs. Record non-obvious module-level decisions in `docs/design/<module>.md` (two-level design).
 2. **Red:** Write and record failing test(s) for the story’s acceptance criteria before coding (`behavior` stories require at least one failing test check; `refactor` stories and planned `docs` backlog stories are exempt, while ad-hoc Markdown-only edits follow the docs-only flow in R5.9).
 3. **Green:** Write the simplest implementation that passes the tests (strict YAGNI — never pre-build fields, options, or layers for future stories).
 4. **Refactor (Mandatory before PR):** While tests are green, eliminate duplication, consolidate growing interfaces, and keep modules deep.
-5. **Verify, Scan, Open PR:** Run configured checks on a clean worktree bound to commit SHA and config hash, run pre-push secret scanning (default on, configurable), and open or update the PR idempotently with concise implementation notes and evidence.
-6. **Independent Read-Only Review & Merge:** A fresh read-only reviewer inspects fixed review-packet files using a neutral prompt (preventing author steering). It checks acceptance criteria, overengineering/YAGNI, test quality, and security. A hook binds the structured verdict to the commit SHA. Up to three rounds are allowed before stopping for the developer. Once verified and reviewed with zero blocking findings, the plugin merges with exact-SHA matching (`--match-head-commit`), removes the worktree and `task/*` branches, and syncs `release/vX.Y.Z`.
+5. **Verify, Scan, Open PR:** Run configured checks on a clean working tree bound to commit SHA and config hash, run pre-push secret scanning (default on, configurable), and open or update the PR idempotently with concise implementation notes and evidence.
+6. **Independent Read-Only Review & Merge:** A fresh read-only reviewer inspects fixed review-packet files using a neutral prompt (preventing author steering). It checks acceptance criteria, overengineering/YAGNI, test quality, and security. A hook binds the structured verdict to the commit SHA. Up to three rounds are allowed before stopping for the developer. Once verified and reviewed with zero blocking findings, the plugin merges with exact-SHA matching (`--match-head-commit`), switches back to and syncs `release/vX.Y.Z`, and deletes the `task/*` branch.
 
 ### 4.5 Accept and Release
 
