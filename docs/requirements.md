@@ -178,12 +178,16 @@ whatever its configured check commands are (R2.2).
     micro-optimization, alternative design preference, documentation polish,
     or an overengineering/YAGNI remark that does not break a criterion, test,
     security or architecture rule.
-  Only blocking findings prevent merge; non-blocking findings are recorded with
-  the verdict.
+  Only blocking findings prevent merge; both blocking and non-blocking
+  findings are recorded with the verdict locally and on the story PR (R6.3).
 - **R6.3** [target] The plugin records the verdict via `SubagentStop` bound to
-  the reviewed commit SHA. `app/review` opens the review round (reviewed SHA,
-  packet file list and digest); a verdict recorded without an open round or
-  for a different SHA does not count.
+  the reviewed commit SHA in `.loomcode/evidence/<story-id>/` and posts each
+  review round's structured verdict and findings (round number, reviewed commit
+  SHA, verdict, and all `blocking` and `non-blocking` findings) as a comment
+  on the story PR so the full review history remains inspectable on GitHub
+  (failing closed on GitHub errors). `app/review` opens the review round
+  (reviewed SHA, packet file list and digest); a verdict recorded without an
+  open round or for a different SHA does not count.
 - **R6.4** [target] Up to three review rounds are allowed. On zero blocking
   findings the plugin merges with exact-SHA matching, using an explicit merge
   commit (`--merge --match-head-commit <sha>`) whose message carries a

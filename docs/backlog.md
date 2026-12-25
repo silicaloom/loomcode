@@ -264,6 +264,10 @@ bound to the reviewed commit SHA.
   `SubagentStop` hook records a verdict only for an open round whose packet
   still matches that digest; a verdict for a mismatched SHA or without an open
   round does not count.
+- Each recorded review round's structured verdict and findings (round number,
+  reviewed commit SHA, verdict, and all `blocking` and `non-blocking` findings)
+  is posted as a comment on the story PR via `GitHubPort`, failing closed on
+  GitHub errors.
 
 ## Story 12 — Review rounds, exact-SHA merge, cleanup and per-story stop
 
