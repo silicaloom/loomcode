@@ -73,9 +73,11 @@ the created layout.
 - Creates `loomcode.config.json` with defaults: coverage target 90, secret
   scan on, empty/placeholder `checks` (populated in Story 3), optional
   `versionFiles: []`, release version start `v0.1.0`.
-- Creates `.loomcode/` state/evidence structure.
-- Idempotently ensures `.loomcode/` and `.loomcode-worktrees/` are listed in
-  `.gitignore` while leaving `loomcode.config.json` tracked.
+- Creates `.loomcode/` local runtime state/evidence structure.
+- Idempotently ensures `.loomcode/` is listed in `.gitignore` while leaving
+  `loomcode.config.json` tracked. Task worktrees live outside the repository
+  (`<parent>/.loomcode-worktrees/<repo-name>/<id>/`), so init records the
+  worktree parent once and adds no `.gitignore` entry for it.
 - Re-running is safe and never overwrites existing config or evidence.
 - Fails clearly when the directory is not a Git repository or has no GitHub
   remote.
@@ -113,15 +115,17 @@ the action is denied.
 **Acceptance criteria:**
 
 - `PreToolUse` denies edits to protected paths across file-writing tools and
-  shell commands: live `${CLAUDE_PLUGIN_ROOT}` (resolved via realpath,
-  excluding `.loomcode-worktrees/<story-id>/`), `loomcode.config.json` (root
-  and inside worktrees), and `.loomcode/**` (root and inside worktrees). Story
-  edits inside `.loomcode-worktrees/<story-id>/` outside those protected paths
-  remain allowed for self-hosting.
+  shell commands: live plugin root (`${CLAUDE_PLUGIN_ROOT}` via realpath),
+  `loomcode.config.json` (root and inside worktrees), `loomcode.approvals.json`,
+  and `.loomcode/**` (root and inside worktrees). Story worktrees live outside
+  the repository (`<parent>/.loomcode-worktrees/<repo-name>/<story-id>/`), so
+  story edits inside them are allowed without a carve-out.
 - `PreToolUse` denies raw `gh pr merge` and direct push, merge, force-push or
   deletion commands targeting `release/*`.
 - Clean invocations of `node ${CLAUDE_PLUGIN_ROOT}/src/cli.ts <subcommand>`
-  (without shell chaining, redirection, or subshells) are allowed.
+  (without shell chaining, redirection, or subshells) are allowed; the CLI
+  enforces each subcommand's own precondition (for example `approve`/`release`
+  require a developer token, `merge` requires the SHA chain).
 - `PreToolUse` denies shell commands that spawn a nested `claude` invocation.
 - Denials include a clear reason; errors fail closed.
 - Tests cover each protected path class, non-`main` mutating command denials,
@@ -154,10 +158,12 @@ starting a new story until re-approval.
   the single-use developer token so files cannot be modified between command
   expansion and CLI execution.
 - Records content hashes (e.g. SHA-256) of `docs/requirements.md`,
-  `docs/architecture.md`, `docs/backlog.md`, `loomcode.config.json` in
-  `.loomcode/`.
+  `docs/architecture.md`, `docs/backlog.md`, `loomcode.config.json` in the
+  tracked `loomcode.approvals.json` and commits it to the active base branch
+  (`release/vX.Y.Z` when present, otherwise `main`), so approval survives a
+  clone. Pushing that commit on `main` is a token-authorized plugin operation.
 - A gate check used by story start reports invalidation when any approved file
-  drifts.
+  drifts; a fresh clone still sees the recorded hashes.
 - Re-approving over a changed file replaces the recorded hashes.
 
 ## Story 7 — `/loomcode:story`: isolated worktree, `task/*` branch, serial state
@@ -169,12 +175,16 @@ backlog story starts in a dedicated worktree and `task/*` branch targeting
 **Acceptance criteria:**
 
 - Creates/updates `release/vX.Y.Z` and a `task/<id>-<slug>` branch in a
-  separate worktree under `.loomcode-worktrees/<id>/`.
+  separate worktree outside the repository at
+  `<parent>/.loomcode-worktrees/<repo-name>/<id>/`.
 - Refuses to start when approval is invalid, a story is already in progress, or
   `docs/backlog.md` cannot be parsed.
 - Records the active story and branch in `.loomcode/` state. Story completion
-  is tracked in `.loomcode/` and Git history — never by editing the
-  approval-locked `docs/backlog.md`.
+  is derived from `LoomCode-Story: <id>` trailers on merged story PR merge
+  commits in Git history (never from local `.loomcode/` alone and never by
+  editing the approval-locked `docs/backlog.md`). Commands invoked from a
+  worktree resolve the real repository root via the Git common dir and read
+  `.loomcode/`, `loomcode.config.json` and `loomcode.approvals.json` there.
 
 ## Story 8 — Story TDD loop: red test evidence and verification bound to SHA
 
@@ -223,10 +233,13 @@ docs-only branch opens a docs PR without story worktree, evidence or review.
   inlined verification evidence summary (commit SHA, config hash, and check
   results).
 - Fails closed on GitHub errors.
-- A diff limited to `docs/**/*.md`, `README.md` and `CLAUDE.md` opens a docs PR
-  without a release branch, worktree, evidence or review round: it targets
-  `main` when no release branch is active, otherwise the active
-  `release/vX.Y.Z`. The agent opens it but does not merge it.
+- A diff limited to Markdown files under `docs/` at any depth (e.g.
+  `docs/architecture.md` and `docs/design/<module>.md`), plus root `README.md`
+  and `CLAUDE.md`, opens a docs PR without a release branch, worktree,
+  evidence or review round: it targets `main` when no release branch is
+  active, otherwise the active `release/vX.Y.Z`. The agent opens it but does
+  not merge it. The docs branch is created in the main working copy only when
+  no story is in progress.
 - When a docs PR touches an approval-locked planning doc, it warns that merging
   will invalidate approval (requiring `/loomcode:approve` before starting new
   stories).
@@ -245,10 +258,11 @@ bound to the reviewed commit SHA.
   test quality and security; each finding is labeled `blocking` or
   `non-blocking` against the definitions in R6.2; obvious security issues are
   blocking; uncertainty marks a finding blocking.
-- `app/review` persists the reviewed commit SHA alongside the fixed review
-  packet before spawning `loomcode:reviewer`, and the `SubagentStop` hook
-  binds the recorded verdict to that packet SHA; a verdict for a mismatched
-  SHA does not count.
+- `app/review` opens the review round by persisting the reviewed commit SHA,
+  packet file list and digest before invoking `loomcode:reviewer`, and the
+  `SubagentStop` hook records a verdict only for an open round whose packet
+  still matches that digest; a verdict for a mismatched SHA or without an open
+  round does not count.
 
 ## Story 12 — Review rounds, exact-SHA merge, cleanup and per-story stop
 
@@ -262,8 +276,9 @@ developer can inspect the result.
   decides, leaving a clean recovery path (fix and continue/reset review state,
   or abort/clean up the story without deadlocking `.loomcode/state.json`).
 - `app/merge` verifies verdict SHA == verification SHA == PR head SHA, merges
-  with `--match-head-commit`, removes the worktree and `task/*` branch, and
-  syncs `release/vX.Y.Z` after merge.
+  with an explicit merge commit (`--merge --match-head-commit <sha>`) carrying
+  a `LoomCode-Story: <id>` trailer, removes the worktree and `task/*` branch,
+  and syncs `release/vX.Y.Z` after merge.
 - After each merged story the workflow stops and reports where to inspect.
 
 ## Story 13 — `/loomcode:release`: changelog, merge to `main`, tag, delete release branch, idempotent retry
@@ -276,14 +291,16 @@ deletes the single-use `release/vX.Y.Z` branch.
 **Acceptance criteria:**
 
 - Release is refused while any backlog story is unmerged.
-- Release is developer-only and bound to release branch HEAD SHA; the tag is
-  created by this authorized plugin path, while raw agent tag commands on
-  `main` remain blocked by `PreToolUse`.
+- Release is developer-only and bound to release branch HEAD SHA (or, on an
+  idempotent retry, to the persisted release run in `.loomcode/state.json`);
+  the tag is created by this authorized plugin path, while raw agent tag
+  commands on `main` remain blocked by `PreToolUse`.
 - `app/release` deterministically updates `CHANGELOG.md` / release notes and
   any project-configured `versionFiles` (no further agent edits after
   developer confirmation), commits and pushes `release/vX.Y.Z`, merges
-  `release/vX.Y.Z` into `main` via a GitHub PR (`gh`), and creates tag
-  `vX.Y.Z` on the `main` merge commit only after GitHub confirms the merge.
+  `release/vX.Y.Z` into `main` via a GitHub PR (`gh pr merge --merge
+  --match-head-commit <sha>`), and creates tag `vX.Y.Z` on the `main` merge
+  commit only after GitHub confirms the merge.
 - Deletes `release/vX.Y.Z` on the remote and locally after the release is
   verified; the branch is never reused — a later release creates a fresh
   `release/vX.Y.Z` from the updated `main`.

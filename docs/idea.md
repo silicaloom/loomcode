@@ -67,7 +67,7 @@ The release backlog is derived **directly from approved requirements**, not from
 Each story runs serially in its own `task/*` branch and isolated Git worktree targeting `release/vX.Y.Z`:
 
 1. **Story Design:** Design only what this story needs. Record non-obvious module-level decisions in `docs/design/<module>.md` (two-level design).
-2. **Red:** Write and record failing test(s) for the story’s acceptance criteria before coding (`behavior` stories require at least one failing test check; `docs` and `refactor` stories are exempt).
+2. **Red:** Write and record failing test(s) for the story’s acceptance criteria before coding (`behavior` stories require at least one failing test check; `refactor` stories and planned `docs` backlog stories are exempt, while ad-hoc Markdown-only edits follow the docs-only flow in R5.9).
 3. **Green:** Write the simplest implementation that passes the tests (strict YAGNI — never pre-build fields, options, or layers for future stories).
 4. **Refactor (Mandatory before PR):** While tests are green, eliminate duplication, consolidate growing interfaces, and keep modules deep.
 5. **Verify, Scan, Open PR:** Run configured checks on a clean worktree bound to commit SHA and config hash, run pre-push secret scanning (default on, configurable), and open or update the PR idempotently with concise implementation notes and evidence.
@@ -75,7 +75,7 @@ Each story runs serially in its own `task/*` branch and isolated Git worktree ta
 
 ### 4.5 Accept and Release
 
-When every backlog story has merged, the developer confirms acceptance and triggers release with `/loomcode:release` (bound to the release branch HEAD SHA). The plugin updates concise release notes / `CHANGELOG.md`, merges `release/vX.Y.Z` into `main`, and creates tag `vX.Y.Z` once GitHub confirms the merge (idempotent on retry). Versions follow `vX.Y.Z` starting at `v0.1.0`.
+When every backlog story has merged, the developer confirms acceptance and triggers release with `/loomcode:release` (bound to the release branch HEAD SHA). The plugin deterministically updates concise release notes / `CHANGELOG.md` and configured `versionFiles`, merges `release/vX.Y.Z` into `main` through a GitHub PR, and creates tag `vX.Y.Z` on the main merge commit once GitHub confirms the merge (idempotent on retry). Versions follow `vX.Y.Z` starting at `v0.1.0`.
 
 ## 5. Engineering, Distribution & Security Standards
 

@@ -47,10 +47,11 @@ whatever its configured check commands are (R2.2).
 - **R2.1** [target] The developer runs `/loomcode:init` in a Git repository
   with a GitHub remote. It creates the LoomCode layout:
   `loomcode.config.json` at the project root and `.loomcode/` for
-  LoomCode-managed state and evidence. It also configures `.gitignore`
-  idempotently for LoomCode's local state (`.loomcode/`) and task worktrees
-  (`.loomcode-worktrees/`), while `loomcode.config.json` remains tracked in
-  Git.
+  LoomCode-managed local runtime state and evidence. It also configures
+  `.gitignore` idempotently for `.loomcode/` while `loomcode.config.json`
+  remains tracked in Git. Task worktrees live outside the repository
+  (`<parent>/.loomcode-worktrees/<repo-name>/<story-id>/`), so they need no
+  `.gitignore` entry.
 - **R2.2** [target] Initialization scaffolds working standard checks into the
   target project: at minimum one test check, plus lint/format/typecheck checks
   appropriate for the detected stack. Checks are recorded as named shell
@@ -101,17 +102,23 @@ whatever its configured check commands are (R2.2).
 - **R4.1** [target] The developer runs `/loomcode:approve` to lock the planning
   documents (`docs/requirements.md`, `docs/architecture.md`,
   `docs/backlog.md`) and `loomcode.config.json` together.
-- **R4.2** [target] Approval records the content hash of each approved file.
-  Any later edit to an approved file invalidates approval and blocks starting
-  new stories until re-approval.
+- **R4.2** [target] Approval records the content hash of each approved file in
+  a tracked `loomcode.approvals.json` committed to the active base branch
+  (`release/vX.Y.Z` while one exists, otherwise `main`), so approval survives
+  a clone and is visible in Git history. Any later edit to an approved file
+  invalidates approval and blocks starting new stories until re-approval. On a
+  fresh clone, existing approval is still checked against the recorded hashes.
 - **R4.3** [target] The AI cannot approve: `/loomcode:approve` is developer-only,
   and an agent invoking `claude` (nested Claude Code) is blocked.
 
 ## 5. Story loop (`/loomcode:story`)
 
-- **R5.1** [target] The next uncompleted backlog story runs serially in its own
-  `task/*` branch and isolated Git worktree targeting `release/vX.Y.Z`. Only
-  one story is in progress at a time.
+- **R5.1** [target] The next uncompleted backlog story — derived from the
+  `LoomCode-Story: <id>` trailers on merged story PR merge commits in Git
+  history, never from local `.loomcode/` alone — runs serially in its own
+  `task/*` branch and isolated Git worktree outside the repository
+  (`<parent>/.loomcode-worktrees/<repo-name>/<story-id>/`) targeting
+  `release/vX.Y.Z`. Only one story is in progress at a time.
 - **R5.2** [target] Story design is just-in-time: only what this story needs.
   Non-obvious module-level decisions are recorded in
   `docs/design/<module>.md`.
@@ -132,8 +139,8 @@ whatever its configured check commands are (R2.2).
 - **R5.8** [target] The plugin opens or updates the PR idempotently with concise
   implementation notes and inlined verification evidence summaries (commit SHA,
   config hash, and check results).
-- **R5.9** [target] Documentation-only changes (a diff limited to Markdown docs:
-  `docs/**/*.md`, `README.md`, `CLAUDE.md`) are not backlog stories: they need
+- **R5.9** [target] Documentation-only changes (a diff limited to Markdown docs
+  under `docs/` at any depth, plus root `README.md` and `CLAUDE.md`) are not backlog stories: they need
   no release branch of their own, story worktree, TDD loop, evidence or review
   round. They use a `docs/*` branch PR that the developer merges:
   - when no `release/vX.Y.Z` branch is active, the PR targets `main`;
@@ -171,30 +178,38 @@ whatever its configured check commands are (R2.2).
   Only blocking findings prevent merge; non-blocking findings are recorded with
   the verdict.
 - **R6.3** [target] The plugin records the verdict via `SubagentStop` bound to
-  the reviewed commit SHA. A verdict for a different SHA does not count.
+  the reviewed commit SHA. `app/review` opens the review round (reviewed SHA,
+  packet file list and digest); a verdict recorded without an open round or
+  for a different SHA does not count.
 - **R6.4** [target] Up to three review rounds are allowed. On zero blocking
-  findings the plugin merges with exact-SHA matching (`--match-head-commit`),
-  removes the worktree and `task/*` branch, and syncs `release/vX.Y.Z`. After
-  three rounds with blocking findings, the developer is asked to decide.
+  findings the plugin merges with exact-SHA matching, using an explicit merge
+  commit (`--merge --match-head-commit <sha>`) whose message carries a
+  `LoomCode-Story: <id>` trailer, removes the worktree and `task/*` branch,
+  and syncs `release/vX.Y.Z`. If the repository's merge settings disallow
+  merge commits, the command reports it instead of squashing. After three
+  rounds with blocking findings, the developer is asked to decide.
 - **R6.5** [target] After each merged story the workflow stops so the developer
   can see and verify the result before starting the next story.
 
 ## 7. Accept and release (`/loomcode:release`)
 
 - **R7.1** [target] Release is available only when every backlog story has
-  merged.
+  merged, derived from `LoomCode-Story: <id>` trailers in Git history rather
+  than from local `.loomcode/`.
 - **R7.2** [target] The developer triggers `/loomcode:release`; it binds a
-  single-use developer token to the `release/vX.Y.Z` HEAD SHA (or to the
-  already-merged / in-progress release state on an idempotent retry). The AI
-  cannot trigger it.
+  single-use developer token to the `release/vX.Y.Z` HEAD SHA. On an
+  idempotent retry the token binds to the persisted release run recorded in
+  `.loomcode/state.json` (version, initial branch HEAD, PR number, applied
+  steps) rather than to a loose "looks done" check. The AI cannot trigger it.
 - **R7.3** [target] `app/release` deterministically updates `CHANGELOG.md` /
   release notes and any project-configured `versionFiles` (without further
-  agent edits after developer confirmation), merges `release/vX.Y.Z` into
-  `main` via a GitHub PR (`gh`), and creates tag `vX.Y.Z` on the `main` merge
-  commit once GitHub confirms the merge. The tag is created only by the plugin
-  release path authorized by `/loomcode:release`; raw agent-issued tag commands
-  on `main` stay blocked (R8.1). Retrying after a partial failure is
-  idempotent.
+  agent edits after developer confirmation), commits and pushes
+  `release/vX.Y.Z`, merges `release/vX.Y.Z` into `main` via a GitHub PR
+  (`gh pr merge --merge --match-head-commit <sha>`), and creates tag `vX.Y.Z`
+  on the `main` merge commit once GitHub confirms the merge. The tag is created
+  only by the plugin release path authorized by `/loomcode:release`; raw
+  agent-issued tag commands on `main` stay blocked (R8.1). Retrying after a
+  partial failure is idempotent.
 - **R7.4** [target] Versions follow `vX.Y.Z`, starting at `v0.1.0`.
 - **R7.5** [target] Once the release is complete and verified, the plugin
   deletes the `release/vX.Y.Z` branch (remote and local). The branch is
@@ -216,11 +231,14 @@ whatever its configured check commands are (R2.2).
   (and release tokens for R7.3).
 - **R8.2** [target] `PreToolUse` blocks edits to protected paths:
   `loomcode.config.json` (in the repo root and in any worktree),
-  `.loomcode/**` (in the repo root and in any worktree), and the live loaded
-  plugin root (`${CLAUDE_PLUGIN_ROOT}`). Story edits inside
-  `.loomcode-worktrees/<story-id>/` (outside its own `loomcode.config.json` and
-  `.loomcode/**`) are permitted, allowing self-hosting under
-  `claude --plugin-dir .`.
+  `loomcode.approvals.json` (the tracked approval record), `.loomcode/**`
+  (the local runtime state), and the live loaded plugin root
+  (`${CLAUDE_PLUGIN_ROOT}`). Story worktrees live outside the repository
+  (under `<parent>/.loomcode-worktrees/<repo-name>/<story-id>/`), so story
+  edits inside them are permitted for self-hosting under `claude --plugin-dir .`
+  without carving exceptions out of the protected root. This protects against
+  accidental agent actions (a wrong edit or command), not a determined
+  attacker; no additional tamper-detection mechanism is required.
 - **R8.3** [target] Content-hash invalidation (R4.2) blocks new stories when an
   approved file has changed.
 - **R8.4** [target] `PreToolUse` fail closed: any hook error explicitly denies
