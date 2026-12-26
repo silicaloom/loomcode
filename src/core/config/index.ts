@@ -34,6 +34,8 @@ const CHECK_KINDS: ReadonlySet<string> = new Set([
   "coverage",
 ]);
 
+const CHECK_KEYS: ReadonlySet<string> = new Set(["name", "kind", "command"]);
+
 const CONFIG_KEYS: ReadonlySet<string> = new Set([
   "schemaVersion",
   "coverageTarget",
@@ -68,6 +70,14 @@ function parseCheckEntry(
 ): { ok: true; check: CheckDefinition } | { ok: false; error: string } {
   if (!isRecord(value)) {
     return { ok: false, error: `checks[${index}] must be an object.` };
+  }
+  for (const key of Object.keys(value)) {
+    if (!CHECK_KEYS.has(key)) {
+      return {
+        ok: false,
+        error: `Unknown field "${key}" in checks[${index}].`,
+      };
+    }
   }
   const { name, kind, command } = value;
   if (!isNonEmptyString(name)) {
@@ -174,10 +184,10 @@ export function parseConfig(raw: string): ParseConfigResult {
       };
     }
     for (const [index, entry] of parsed.versionFiles.entries()) {
-      if (typeof entry !== "string") {
+      if (!isNonEmptyString(entry)) {
         return {
           ok: false,
-          error: `loomcode.config.json versionFiles[${index}] must be a string.`,
+          error: `loomcode.config.json versionFiles[${index}] must be a non-empty string.`,
         };
       }
     }

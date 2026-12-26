@@ -11,15 +11,17 @@ GitHub remote, based on the module skeleton in `docs/architecture.md`.
   `schemaVersion` is `1`; `coverageTarget` defaults to `90` (number 0–100),
   `secretScan` defaults to on (`true`), `checks` defaults to `[]` (entries are
   `{ name, kind, command }` with `kind` in `test | lint | format | typecheck |
-coverage`), `versionFiles` is optional and defaults to `[]`, and
-  `initialVersion` defaults to `v0.1.0` and must be a release version. Unknown
-  top-level fields are rejected so typos fail closed.
+coverage`, rejecting unknown keys), `versionFiles` is optional and defaults to
+  `[]` (entries must be non-empty strings), and `initialVersion` defaults to
+  `v0.1.0` and must be a release version. Unknown top-level fields are rejected
+  so typos fail closed.
 - `src/core/version/index.ts` — Pure `vX.Y.Z` recognizer
   (`isReleaseVersion`), shared by config validation and later release stories.
 - `src/core/remote/index.ts` — Pure GitHub remote URL classifier
   (`isGitHubRemoteUrl`) for HTTPS/HTTP/SSH/Git URLs with host `github.com` or
-  `www.github.com` and a repository path, plus SCP-style
-  `git@github.com:owner/repo` remotes.
+  `www.github.com` (plus `ssh.github.com` over `ssh:`) and a repository path,
+  plus SCP-style `git@github.com:owner/repo` and `git@www.github.com:owner/repo`
+  remotes (optional leading/trailing slash).
 - `src/ports/fs.ts` — Narrow `FsPort` (`exists`, `readText`, `writeText`,
   `ensureDir`).
 - `src/ports/git.ts` — `GitPort` extended with `findRepositoryRoot(cwd)` and
@@ -39,16 +41,19 @@ coverage`), `versionFiles` is optional and defaults to `[]`, and
   - `.loomcode/` with `evidence/` and `tokens/` subdirectories (existing
     directories and files are never overwritten; `state.json` is created later
     by the story/review flows when state exists);
-  - `.gitignore` with a `.loomcode/` entry (also recognizes `/.loomcode/` and
-    `.loomcode` as already configured; otherwise appends `.loomcode/` preserving
-    existing content);
-    Validation of Git repository, GitHub remote, and existing config happens
-    before any write, so failures leave the project untouched. Returns an `ok`
-    result with the root path and created/kept flags, or a clear error string.
+  - `.gitignore` with a `.loomcode/` entry (also recognizes `/.loomcode/`,
+    `.loomcode`, and `/.loomcode` as already configured, tracking subsequent
+    negation lines like `!.loomcode/`; otherwise appends `.loomcode/`
+    preserving existing content);
+    Validation of Git repository, GitHub remote, existing config, `.gitignore`
+    readability, and existing `.loomcode/` paths (rejecting file collisions via
+    `ensureDir` on existing entries) happens before any write, so failures
+    leave the project untouched. Returns an `ok` result with the root path and
+    created/kept flags, or a clear error string.
 - `src/cli.ts` — First CLI entrypoint. `loomcode init` invokes
   `initializeProject({ cwd: process.cwd() }, ...)`, reports created vs kept
-  items, and exits non-zero with a clear message on failure. Unknown or missing
-  commands exit with status `2` and usage guidance.
+  items, and exits non-zero with a clear message on failure. Unknown, missing,
+  or unexpected extra arguments exit with status `2` and usage guidance.
 - `commands/init.md` — Human-facing command that runs the clean plugin CLI
   invocation and reports its output, never editing protected files by hand.
 

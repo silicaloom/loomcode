@@ -44,14 +44,27 @@ function errorDetail(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+const LOOMCODE_IGNORE_PATTERNS: ReadonlySet<string> = new Set([
+  ".loomcode/",
+  "/.loomcode/",
+  ".loomcode",
+  "/.loomcode",
+]);
+
 function isLoomcodeIgnored(content: string): boolean {
-  return content
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .some(
-      (line) =>
-        line === ".loomcode/" || line === "/.loomcode/" || line === ".loomcode",
-    );
+  let ignored = false;
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (LOOMCODE_IGNORE_PATTERNS.has(line)) {
+      ignored = true;
+    } else if (
+      line.startsWith("!") &&
+      LOOMCODE_IGNORE_PATTERNS.has(line.slice(1))
+    ) {
+      ignored = false;
+    }
+  }
+  return ignored;
 }
 
 function appendLoomcodeIgnore(content: string): string {
@@ -135,7 +148,6 @@ export async function initializeProject(
   }
 
   const configTarget = path.join(root, CONFIG_FILE_NAME);
-  let configCreated = false;
   let configExists: boolean;
   try {
     configExists = await fs.exists(configTarget);
@@ -162,50 +174,9 @@ export async function initializeProject(
         error: `Existing ${CONFIG_FILE_NAME} is invalid: ${parsed.error}`,
       };
     }
-  } else {
-    try {
-      await fs.writeText(configTarget, serializeConfig(defaultConfig()));
-    } catch (error) {
-      return {
-        ok: false,
-        error: `Unable to write ${CONFIG_FILE_NAME}: ${errorDetail(error)}`,
-      };
-    }
-    configCreated = true;
-  }
-
-  const stateRoot = path.join(root, STATE_DIR_NAME);
-  const stateDirs = [
-    stateRoot,
-    ...STATE_SUBDIRS.map((name) => path.join(stateRoot, name)),
-  ];
-  let stateCreated = false;
-  for (const dir of stateDirs) {
-    let exists: boolean;
-    try {
-      exists = await fs.exists(dir);
-    } catch (error) {
-      return {
-        ok: false,
-        error: `Unable to create ${STATE_DIR_DISPLAY}: ${errorDetail(error)}`,
-      };
-    }
-    if (exists) {
-      continue;
-    }
-    try {
-      await fs.ensureDir(dir);
-    } catch (error) {
-      return {
-        ok: false,
-        error: `Unable to create ${STATE_DIR_DISPLAY}: ${errorDetail(error)}`,
-      };
-    }
-    stateCreated = true;
   }
 
   const gitignoreTarget = path.join(root, GITIGNORE_FILE_NAME);
-  let gitignoreUpdated = false;
   let gitignoreExists: boolean;
   try {
     gitignoreExists = await fs.exists(gitignoreTarget);
@@ -226,6 +197,65 @@ export async function initializeProject(
       };
     }
   }
+
+  const stateRoot = path.join(root, STATE_DIR_NAME);
+  const stateDirs = [
+    stateRoot,
+    ...STATE_SUBDIRS.map((name) => path.join(stateRoot, name)),
+  ];
+  const missingStateDirs: string[] = [];
+  for (const dir of stateDirs) {
+    let exists: boolean;
+    try {
+      exists = await fs.exists(dir);
+    } catch (error) {
+      return {
+        ok: false,
+        error: `Unable to create ${STATE_DIR_DISPLAY}: ${errorDetail(error)}`,
+      };
+    }
+    if (exists) {
+      // mkdir({ recursive: true }) is a no-op on directories and rejects files.
+      try {
+        await fs.ensureDir(dir);
+      } catch (error) {
+        return {
+          ok: false,
+          error: `Unable to create ${STATE_DIR_DISPLAY}: ${errorDetail(error)}`,
+        };
+      }
+    } else {
+      missingStateDirs.push(dir);
+    }
+  }
+
+  let configCreated = false;
+  if (!configExists) {
+    try {
+      await fs.writeText(configTarget, serializeConfig(defaultConfig()));
+    } catch (error) {
+      return {
+        ok: false,
+        error: `Unable to write ${CONFIG_FILE_NAME}: ${errorDetail(error)}`,
+      };
+    }
+    configCreated = true;
+  }
+
+  let stateCreated = false;
+  for (const dir of missingStateDirs) {
+    try {
+      await fs.ensureDir(dir);
+    } catch (error) {
+      return {
+        ok: false,
+        error: `Unable to create ${STATE_DIR_DISPLAY}: ${errorDetail(error)}`,
+      };
+    }
+    stateCreated = true;
+  }
+
+  let gitignoreUpdated = false;
   if (!gitignoreExists || !isLoomcodeIgnored(gitignoreContent)) {
     const updated = appendLoomcodeIgnore(gitignoreContent);
     try {

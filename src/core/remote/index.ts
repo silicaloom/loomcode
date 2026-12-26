@@ -3,7 +3,16 @@ const GITHUB_HOSTS: ReadonlySet<string> = new Set([
   "www.github.com",
 ]);
 
-const SCP_STYLE_PATTERN = /^[a-z0-9._-]+@github\.com:([^/\s]+)\/([^/\s]+)$/;
+const SCP_STYLE_PATTERN =
+  /^[a-z0-9._-]+@(?:www\.)?github\.com:\/?([^/\s]+)\/([^/\s]+)\/?$/;
+
+function isGitHubHost(hostname: string, protocol: string): boolean {
+  const lower = hostname.toLowerCase();
+  if (GITHUB_HOSTS.has(lower)) {
+    return true;
+  }
+  return protocol === "ssh:" && lower === "ssh.github.com";
+}
 
 function hasRepositoryPath(pathname: string): boolean {
   const segments = pathname.split("/").filter((segment) => segment.length > 0);
@@ -30,7 +39,7 @@ export function isGitHubRemoteUrl(url: string): boolean {
   if (!["https:", "http:", "ssh:", "git:"].includes(parsed.protocol)) {
     return false;
   }
-  if (!GITHUB_HOSTS.has(parsed.hostname.toLowerCase())) {
+  if (!isGitHubHost(parsed.hostname, parsed.protocol)) {
     return false;
   }
   return hasRepositoryPath(parsed.pathname);

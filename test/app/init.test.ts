@@ -20,6 +20,7 @@ const GITHUB_REMOTE = "https://github.com/example/repo.git";
 class MemoryFs implements FsPort {
   readonly files = new Map<string, string>();
   readonly dirs = new Set<string>();
+  readonly writtenPaths: string[] = [];
   writeFailure: Error | undefined;
   existsFailure: ((target: string) => Error | undefined) | undefined;
   readFailure: ((target: string) => Error | undefined) | undefined;
@@ -28,10 +29,28 @@ class MemoryFs implements FsPort {
     this.dirs.add(root);
   }
 
+  private hasFileAncestor(target: string): boolean {
+    let current = path.dirname(target);
+    while (current !== target) {
+      if (this.files.has(current)) {
+        return true;
+      }
+      const parent = path.dirname(current);
+      if (parent === current) {
+        break;
+      }
+      current = parent;
+    }
+    return false;
+  }
+
   async exists(target: string): Promise<boolean> {
     const failure = this.existsFailure?.(target);
     if (failure) {
       throw failure;
+    }
+    if (this.hasFileAncestor(target)) {
+      throw new Error(`ENOTDIR: not a directory, stat '${target}'`);
     }
     return this.files.has(target) || this.dirs.has(target);
   }
@@ -52,10 +71,14 @@ class MemoryFs implements FsPort {
     if (this.writeFailure) {
       throw this.writeFailure;
     }
+    this.writtenPaths.push(target);
     this.files.set(target, content);
   }
 
   async ensureDir(target: string): Promise<void> {
+    if (this.files.has(target) || this.hasFileAncestor(target)) {
+      throw new Error(`EEXIST: file already exists, mkdir '${target}'`);
+    }
     let current = target;
     while (!this.dirs.has(current)) {
       this.dirs.add(current);
@@ -276,6 +299,9 @@ describe("initializeProject", () => {
       fs.files.get(path.join(ROOT, "loomcode.config.json")),
       existingConfig,
     );
+    assert.ok(
+      !fs.writtenPaths.includes(path.join(ROOT, "loomcode.config.json")),
+    );
   });
 
   it("updates gitignore idempotently and preserves existing entries", async () => {
@@ -326,6 +352,18 @@ describe("initializeProject", () => {
         initial: ".loomcode\n",
         expected: ".loomcode\n",
         updated: false,
+      },
+      {
+        label: "configured with leading slash and without trailing slash",
+        initial: "/.loomcode\n",
+        expected: "/.loomcode\n",
+        updated: false,
+      },
+      {
+        label: "negated entry after ignore rule",
+        initial: ".loomcode/\n!.loomcode/\n",
+        expected: ".loomcode/\n!.loomcode/\n.loomcode/\n",
+        updated: true,
       },
       {
         label: "similar prefix is not treated as configured",
@@ -484,6 +522,8 @@ describe("initializeProject", () => {
     if (!invalidConfigOutcome.ok) {
       assert.ok(invalidConfigOutcome.error.includes("is invalid"));
     }
+    assert.equal(badConfig.fs.files.size, 1);
+    assert.deepEqual([...badConfig.fs.dirs], [ROOT]);
 
     const configStatFailure = await freshRepo();
     configStatFailure.fs.existsFailure = (target) =>
@@ -558,6 +598,57 @@ describe("initializeProject", () => {
       assert.ok(gitignoreOutcome.error.includes("Unable to write"));
       assert.ok(gitignoreOutcome.error.includes(".gitignore"));
     }
+  });
+
+  it("fails clearly before writing when a regular file collides with .loomcode paths", async () => {
+    for (const collision of [
+      path.join(ROOT, ".loomcode"),
+      path.join(ROOT, ".loomcode", "evidence"),
+    ]) {
+      const { fs, git } = await freshRepo();
+      if (collision.endsWith("evidence")) {
+        fs.dirs.add(path.join(ROOT, ".loomcode"));
+      }
+      fs.files.set(collision, "not a directory\n");
+
+      const outcome = await initializeProject({ cwd: ROOT }, { git, fs });
+
+      assert.equal(outcome.ok, false, collision);
+      if (!outcome.ok) {
+        assert.ok(outcome.error.includes("Unable to create"), outcome.error);
+        assert.ok(outcome.error.includes(".loomcode/"), outcome.error);
+      }
+      assert.equal(
+        fs.files.has(path.join(ROOT, "loomcode.config.json")),
+        false,
+        collision,
+      );
+      assert.equal(
+        fs.files.has(path.join(ROOT, ".gitignore")),
+        false,
+        collision,
+      );
+      assert.equal(fs.files.get(collision), "not a directory\n", collision);
+    }
+  });
+
+  it("fails clearly before writing when an existing .gitignore cannot be read", async () => {
+    const { fs, git } = await freshRepo();
+    fs.files.set(path.join(ROOT, ".gitignore"), "node_modules/\n");
+    fs.readFailure = (target) =>
+      target.endsWith(".gitignore")
+        ? new Error("EACCES: permission denied")
+        : undefined;
+
+    const outcome = await initializeProject({ cwd: ROOT }, { git, fs });
+
+    assert.equal(outcome.ok, false);
+    if (!outcome.ok) {
+      assert.ok(outcome.error.includes("Unable to read"));
+      assert.ok(outcome.error.includes(".gitignore"));
+    }
+    assert.equal(fs.files.has(path.join(ROOT, "loomcode.config.json")), false);
+    assert.deepEqual([...fs.dirs], [ROOT]);
   });
 
   it("fails clearly when creating directories fails", async () => {

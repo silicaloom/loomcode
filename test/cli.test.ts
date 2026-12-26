@@ -196,11 +196,49 @@ describe("cli init entrypoint", () => {
     const dir = initRepo();
 
     const unknown = runCli(["unknown"], dir);
-    assert.notEqual(unknown.status, 0);
+    assert.equal(unknown.status, 2);
     assert.match(unknown.stderr, /Unknown command/);
 
     const missing = runCli([], dir);
-    assert.notEqual(missing.status, 0);
+    assert.equal(missing.status, 2);
     assert.match(missing.stderr, /Usage:/);
+  });
+
+  it("rejects unexpected arguments for init and writes nothing", () => {
+    const dir = initRepo();
+
+    for (const args of [
+      ["init", "--help"],
+      ["init", "/other/path"],
+    ]) {
+      const res = runCli(args, dir);
+      assert.equal(res.status, 2, args.join(" "));
+      assert.match(res.stderr, /Unexpected arguments/, args.join(" "));
+      assert.ok(!fs.existsSync(path.join(dir, "loomcode.config.json")));
+      assert.ok(!fs.existsSync(path.join(dir, ".loomcode")));
+      assert.ok(!fs.existsSync(path.join(dir, ".gitignore")));
+    }
+  });
+
+  it("fails clearly before writing when a regular file collides with .loomcode or its subdirectories", () => {
+    for (const kind of ["root", "subdir"] as const) {
+      const dir = initRepo();
+      if (kind === "root") {
+        fs.writeFileSync(path.join(dir, ".loomcode"), "not a directory\n");
+      } else {
+        fs.mkdirSync(path.join(dir, ".loomcode"));
+        fs.writeFileSync(
+          path.join(dir, ".loomcode", "evidence"),
+          "not a directory\n",
+        );
+      }
+
+      const res = runCli(["init"], dir);
+
+      assert.notEqual(res.status, 0, kind);
+      assert.match(res.stderr, /\.loomcode\//, kind);
+      assert.ok(!fs.existsSync(path.join(dir, "loomcode.config.json")), kind);
+      assert.ok(!fs.existsSync(path.join(dir, ".gitignore")), kind);
+    }
   });
 });

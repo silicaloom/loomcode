@@ -38,6 +38,12 @@ async function run(argv: readonly string[]): Promise<number> {
     process.stderr.write(`Unknown command: ${command}\n${USAGE}\n`);
     return 2;
   }
+  if (argv.length > 1) {
+    process.stderr.write(
+      `Unexpected arguments for init: ${argv.slice(1).join(" ")}\n${USAGE}\n`,
+    );
+    return 2;
+  }
 
   const result = await initializeProject(
     { cwd: process.cwd() },

@@ -175,6 +175,15 @@ describe("core/config", () => {
       }),
     },
     {
+      label: "unknown field in check entry",
+      raw: JSON.stringify({
+        ...validConfigObject(),
+        checks: [
+          { name: "test", kind: "test", command: "npm test", extra: true },
+        ],
+      }),
+    },
+    {
       label: "non-array versionFiles",
       raw: JSON.stringify({
         ...validConfigObject(),
@@ -184,6 +193,14 @@ describe("core/config", () => {
     {
       label: "non-string versionFiles entry",
       raw: JSON.stringify({ ...validConfigObject(), versionFiles: [1] }),
+    },
+    {
+      label: "empty string versionFiles entry",
+      raw: JSON.stringify({ ...validConfigObject(), versionFiles: [""] }),
+    },
+    {
+      label: "whitespace-only versionFiles entry",
+      raw: JSON.stringify({ ...validConfigObject(), versionFiles: ["   "] }),
     },
     {
       label: "missing initialVersion",
