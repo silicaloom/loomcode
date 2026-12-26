@@ -83,7 +83,12 @@ raw non-`main` `git push`, and nested `claude` arrive in Stories 4 and 9):
   `git checkout main; git merge feat` mark `main` as possible so subsequent
   branch-dependent mutations are denied. Non-`main` switches are only trusted
   across `&&` chains with literal targets (never `-`, dynamic `$`, or across
-  `;`/`||`/`|`/`&`).
+  `;`/`||`/`|`/`&`). `eval` and `env -S` scripts that leave the branch
+  unchanged preserve a trusted initial non-`main` branch across non-`&&`
+  separators, while branch switches inside them (including switches hidden in
+  nested `sh`/`bash`/`zsh -c` scripts or command substitutions) remain
+  untrusted across those separators. Nested `shell -c` and command
+  substitutions propagate `main`/unknown branch effects to later segments.
 
 ## Hook Failure Policy
 

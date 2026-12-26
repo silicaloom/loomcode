@@ -549,6 +549,7 @@ function branchAfterNestedCommand(
   followedBy: ParsedSegment["followedBy"],
   sub: InspectState,
   initialBranch: string | undefined,
+  // Callers pass sawPossibleMain after merging sub.sawPossibleMain.
   sawPossibleMain: boolean,
 ): string | undefined {
   if (followedBy === "and" || followedBy === "end") {
@@ -595,14 +596,34 @@ function inspectState(
     hasCwdChange,
   });
 
+  // Nested commands and shell -c scripts can change the shared repository
+  // branch even though they run in a child shell. Propagate only the
+  // conservative worst case — main is possible, or the branch is unknown —
+  // so a following command is never judged against a stale branch.
+  const mergeNestedBranchState = (
+    added: InspectState,
+    enteredBranch: string | undefined,
+  ): void => {
+    if (added.sawPossibleMain || added.effectiveBranch === "main") {
+      sawPossibleMain = true;
+      effectiveBranch = "main";
+    } else if (
+      added.effectiveBranch !== enteredBranch ||
+      added.effectiveBranch === undefined
+    ) {
+      effectiveBranch = undefined;
+    }
+  };
+
   for (const seg of parsed.segments) {
     const segRepoOverride = hasCwdChange || seg.hasCwdOverride;
 
     // Inspect isolated nested substitutions at this segment's point in execution.
     for (const nested of seg.nestedCommands) {
-      const denied = mergeResult(
-        inspectState(nested, effectiveBranch, segRepoOverride).evaluation,
-      );
+      const enteredBranch = effectiveBranch;
+      const sub = inspectState(nested, enteredBranch, segRepoOverride);
+      mergeNestedBranchState(sub, enteredBranch);
+      const denied = mergeResult(sub.evaluation);
       if (denied) return makeDeny(denied);
     }
 
@@ -654,10 +675,14 @@ function inspectState(
             ),
           );
         }
-        const denied = mergeResult(
-          inspectState(scriptTok.value, effectiveBranch, segRepoOverride)
-            .evaluation,
+        const enteredBranch = effectiveBranch;
+        const sub = inspectState(
+          scriptTok.value,
+          enteredBranch,
+          segRepoOverride,
         );
+        mergeNestedBranchState(sub, enteredBranch);
+        const denied = mergeResult(sub.evaluation);
         if (denied) return makeDeny(denied);
       } else if (seg.precededBy === "pipe" || seg.hasInputRedirect) {
         return makeDeny(
