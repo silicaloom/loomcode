@@ -1,4 +1,8 @@
-import { parseShellCommand, type ShellToken } from "./shell.ts";
+import {
+  parseShellCommand,
+  type ParsedSegment,
+  type ShellToken,
+} from "./shell.ts";
 
 export type GuardDecision =
   | { readonly decision: "allow" }
@@ -541,6 +545,21 @@ interface InspectState {
   readonly hasCwdChange: boolean;
 }
 
+function branchAfterNestedCommand(
+  followedBy: ParsedSegment["followedBy"],
+  sub: InspectState,
+  initialBranch: string | undefined,
+  sawPossibleMain: boolean,
+): string | undefined {
+  if (followedBy === "and" || followedBy === "end") {
+    return sub.effectiveBranch;
+  }
+  if (sawPossibleMain) {
+    return "main";
+  }
+  return sub.effectiveBranch === initialBranch ? initialBranch : undefined;
+}
+
 function inspectState(
   command: string,
   initialBranch: string | undefined,
@@ -594,12 +613,12 @@ function inspectState(
       if (sub.hasCwdChange) hasCwdChange = true;
       if (sub.evaluation.decision === "deny") return makeDeny(sub.evaluation);
       mergeResult(sub.evaluation);
-      effectiveBranch =
-        seg.followedBy === "and" || seg.followedBy === "end"
-          ? sub.effectiveBranch
-          : sawPossibleMain
-            ? "main"
-            : undefined;
+      effectiveBranch = branchAfterNestedCommand(
+        seg.followedBy,
+        sub,
+        initialBranch,
+        sawPossibleMain,
+      );
     }
 
     if (seg.executable === "cd" || seg.executable === "pushd") {
@@ -618,12 +637,12 @@ function inspectState(
         if (sub.hasCwdChange) hasCwdChange = true;
         if (sub.evaluation.decision === "deny") return makeDeny(sub.evaluation);
         mergeResult(sub.evaluation);
-        effectiveBranch =
-          seg.followedBy === "and" || seg.followedBy === "end"
-            ? sub.effectiveBranch
-            : sawPossibleMain
-              ? "main"
-              : undefined;
+        effectiveBranch = branchAfterNestedCommand(
+          seg.followedBy,
+          sub,
+          initialBranch,
+          sawPossibleMain,
+        );
       }
     } else if (SHELL_EXECUTABLES.has(seg.executable)) {
       const scriptTok = findShellScriptArg(seg.args);

@@ -60,25 +60,25 @@ Story 1 guards `main` only (protected paths, `release/*`, raw `gh pr merge`,
 raw non-`main` `git push`, and nested `claude` arrive in Stories 4 and 9):
 
 - **`push`:** denies `--all`, `--branches`, `--mirror`, dynamic `$` refspecs,
-  and any refspec or `--delete`/`-d` targeting `main` or `refs/heads/main`
-  (including `:main` deletions and `+src:dst` force refspecs). Handles
-  `--repo` / `--repo=` so positional `main` is never dropped as the remote.
-  Bare `git push`, `git push <remote>`, matching `:`, and `HEAD`/`@` depend on
-  the effective branch.
+  and any refspec or `--delete`/`-d` targeting `main`, `refs/heads/main`, or
+  `heads/main` (including `:main` deletions and `+src:dst` force refspecs).
+  Handles `--repo` / `--repo=` so positional `main` is never dropped as the
+  remote. Bare `git push`, `git push <remote>`, matching `:`, and `HEAD`/`@`
+  depend on the effective branch.
 - **`branch`:** parses both exact flags and short flag clusters (`-Df`, `-fM`,
-  etc.) for `d`/`D`/`f`/`m`/`M`/`c`/`C`; denies mutations targeting `main` or
-  `refs/heads/main` (or dynamic `$` targets). Single-arg `-m`/`-M`/`-c`/`-C`
+  etc.) for `d`/`D`/`f`/`m`/`M`/`c`/`C`; denies mutations targeting `main`,
+  `refs/heads/main`, or `heads/main` (or dynamic `$` targets). Single-arg
+  `-m`/`-M`/`-c`/`-C` depends on the effective branch.
+- **`update-ref`:** denies `--stdin`, any argument targeting `main`,
+  `refs/heads/main`, or `heads/main`, or dynamic `$` expansion; `HEAD`/`@`
   depends on the effective branch.
-- **`update-ref`:** denies `--stdin`, any argument targeting `main` /
-  `refs/heads/main`, or dynamic `$` expansion; `HEAD`/`@` depends on the
-  effective branch.
 - **`merge`:** branch-dependent; denied when effective branch is `main` or
   unknown, or when `-C`/`--git-dir`/`--work-tree` overrides the repository.
 - **`tag`:** read-only invocations (no positional args and no mutating flags, or
   `-l`/`--list`/`-v`/`--verify`) are allowed. Mutating invocations with an
-  explicit `main` / `refs/heads/main` or dynamic `$` target are always denied;
-  otherwise branch-dependent (denied when effective branch is `main`, unknown,
-  or overridden via `-C`/`--git-dir`/`--work-tree`).
+  explicit `main`, `refs/heads/main`, or `heads/main`, or dynamic `$` target
+  are always denied; otherwise branch-dependent (denied when effective branch
+  is `main`, unknown, or overridden via `-C`/`--git-dir`/`--work-tree`).
 - **Chained branch switching:** `git checkout main && git merge feat` and
   `git checkout main; git merge feat` mark `main` as possible so subsequent
   branch-dependent mutations are denied. Non-`main` switches are only trusted

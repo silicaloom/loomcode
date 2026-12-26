@@ -327,6 +327,14 @@ describe("evaluateShellCommand — main branch guard", () => {
       label: "eval checkout main propagates to subsequent merge",
     },
     {
+      cmd: 'env -S "git checkout main" && git merge feat',
+      label: "env -S checkout main propagates to subsequent merge",
+    },
+    {
+      cmd: 'eval "cd /path/to/repo" && git merge feat',
+      label: "eval cd propagates cwd override to subsequent merge",
+    },
+    {
       cmd: "git switch main && git tag v0.1.0",
       label: "switch main then tag",
     },
@@ -501,6 +509,32 @@ describe("evaluateShellCommand — main branch guard", () => {
         "deny",
         `expected deny (unknown) for: ${cmd}`,
       );
+    }
+  });
+
+  it("preserves a trusted non-main branch across eval/env -S followed by a non-&& separator", () => {
+    for (const cmd of [
+      'eval "echo ok"; git merge feat',
+      'env -S "echo ok"; git merge feat',
+    ]) {
+      const onTask = evaluateShellCommand(cmd, {
+        currentBranch: "task/1-walking-skeleton",
+      });
+      assert.equal(onTask.decision, "allow", `expected allow for: ${cmd}`);
+      const onMain = evaluateShellCommand(cmd, { currentBranch: "main" });
+      assert.equal(onMain.decision, "deny", `expected deny for: ${cmd}`);
+    }
+  });
+
+  it("does not trust branch switches inside eval/env -S across a non-&& separator", () => {
+    for (const cmd of [
+      'env -S "git checkout other"; git merge feat',
+      'eval "git checkout other"; git merge feat',
+    ]) {
+      const onTask = evaluateShellCommand(cmd, {
+        currentBranch: "task/1-walking-skeleton",
+      });
+      assert.equal(onTask.decision, "deny", `expected deny for: ${cmd}`);
     }
   });
 });
