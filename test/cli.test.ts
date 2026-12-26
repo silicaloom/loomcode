@@ -241,4 +241,41 @@ describe("cli init entrypoint", () => {
       assert.ok(!fs.existsSync(path.join(dir, ".gitignore")), kind);
     }
   });
+
+  it("fails closed before writing on dangling symlinks for managed paths", () => {
+    for (const targetName of [
+      ".loomcode",
+      "loomcode.config.json",
+      ".gitignore",
+    ] as const) {
+      const dir = initRepo();
+      const outsideDir = makeTempDir("loomcode-outside-");
+      const outsideTarget = path.join(outsideDir, "escaped");
+      fs.symlinkSync(outsideTarget, path.join(dir, targetName));
+
+      const res = runCli(["init"], dir);
+
+      assert.notEqual(res.status, 0, targetName);
+      assert.ok(res.stderr.length > 0, targetName);
+      assert.equal(fs.existsSync(outsideTarget), false, targetName);
+      if (targetName !== "loomcode.config.json") {
+        assert.ok(
+          !fs.existsSync(path.join(dir, "loomcode.config.json")),
+          targetName,
+        );
+      }
+      if (targetName !== ".loomcode") {
+        assert.equal(
+          fs
+            .lstatSync(path.join(dir, ".gitignore"), { throwIfNoEntry: false })
+            ?.isSymbolicLink() ?? false,
+          targetName === ".gitignore",
+          targetName,
+        );
+        assert.ok(!fs.existsSync(path.join(dir, ".loomcode")), targetName);
+      } else {
+        assert.ok(!fs.existsSync(path.join(dir, ".gitignore")), targetName);
+      }
+    }
+  });
 });

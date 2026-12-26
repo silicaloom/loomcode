@@ -5,7 +5,7 @@ export function createFsNodeAdapter(): FsPort {
   return {
     async exists(target: string): Promise<boolean> {
       try {
-        await fs.promises.stat(target);
+        await fs.promises.lstat(target);
         return true;
       } catch (error) {
         if (

@@ -79,6 +79,18 @@ describe("core/config", () => {
     }
   });
 
+  it("accepts configured coverage target boundaries 0 and 100", () => {
+    for (const coverageTarget of [0, 100]) {
+      const parsed = parseConfig(
+        JSON.stringify({ ...validConfigObject(), coverageTarget }),
+      );
+      assert.equal(parsed.ok, true);
+      if (parsed.ok) {
+        assert.equal(parsed.config.coverageTarget, coverageTarget);
+      }
+    }
+  });
+
   it("accepts configured checks with supported kinds", () => {
     const checks = [
       { name: "test", kind: "test", command: "npm test" },
@@ -188,6 +200,13 @@ describe("core/config", () => {
       raw: JSON.stringify({
         ...validConfigObject(),
         versionFiles: "package.json",
+      }),
+    },
+    {
+      label: "null versionFiles",
+      raw: JSON.stringify({
+        ...validConfigObject(),
+        versionFiles: null,
       }),
     },
     {

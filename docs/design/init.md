@@ -20,17 +20,20 @@ coverage`, rejecting unknown keys), `versionFiles` is optional and defaults to
 - `src/core/remote/index.ts` — Pure GitHub remote URL classifier
   (`isGitHubRemoteUrl`) for HTTPS/HTTP/SSH/Git URLs with host `github.com` or
   `www.github.com` (plus `ssh.github.com` over `ssh:`) and a repository path,
-  plus SCP-style `git@github.com:owner/repo` and `git@www.github.com:owner/repo`
-  remotes (optional leading/trailing slash).
+  plus SCP-style `<user>@github.com:owner/repo` and
+  `<user>@www.github.com:owner/repo` remotes (`[a-z0-9._-]+@`, optional
+  leading/trailing slash; rejects `.`/`..`, whitespace, and backslashes).
 - `src/ports/fs.ts` — Narrow `FsPort` (`exists`, `readText`, `writeText`,
   `ensureDir`).
 - `src/ports/git.ts` — `GitPort` extended with `findRepositoryRoot(cwd)` and
   `getRemoteUrls(cwd)`.
-- `src/adapters/fs-node.ts` — `FsPort` via `node:fs/promises`; `exists` maps
-  only `ENOENT` to `false` and rethrows other errors.
+- `src/adapters/fs-node.ts` — `FsPort` via `node:fs/promises`; `exists` uses
+  `lstat` (so dangling symlinks are detected), maps only `ENOENT` to `false`,
+  and rethrows other errors.
 - `src/adapters/git-cli.ts` — `findRepositoryRoot` via
-  `git rev-parse --show-toplevel`; `getRemoteUrls` parses unique URLs from
-  `git remote -v`. Both fail closed as `undefined` on Git errors or timeouts.
+  `git rev-parse --show-toplevel`; `getRemoteUrls` parses unique tab-delimited
+  URLs from `git remote -v`. Both fail closed as `undefined` on Git errors or
+  timeouts.
 - `src/app/init/index.ts` — `initializeProject({ cwd }, { git, fs })`. Resolves
   the repository root via Git (so nested working directories work), verifies at
   least one configured remote points at GitHub, then idempotently creates or
@@ -42,14 +45,17 @@ coverage`, rejecting unknown keys), `versionFiles` is optional and defaults to
     directories and files are never overwritten; `state.json` is created later
     by the story/review flows when state exists);
   - `.gitignore` with a `.loomcode/` entry (also recognizes `/.loomcode/`,
-    `.loomcode`, and `/.loomcode` as already configured, tracking subsequent
-    negation lines like `!.loomcode/`; otherwise appends `.loomcode/`
-    preserving existing content);
-    Validation of Git repository, GitHub remote, existing config, `.gitignore`
-    readability, and existing `.loomcode/` paths (rejecting file collisions via
-    `ensureDir` on existing entries) happens before any write, so failures
-    leave the project untouched. Returns an `ok` result with the root path and
-    created/kept flags, or a clear error string.
+    `.loomcode`, and `/.loomcode` as already configured, preserving leading
+    whitespace and stripping only unescaped trailing spaces per `gitignore(5)`,
+    and tracking subsequent negation lines like `!.loomcode/`; otherwise appends
+    `.loomcode/` preserving existing content).
+
+  Validation of Git repository, GitHub remote, existing config, `.gitignore`
+  readability, and existing `.loomcode/` paths (rejecting file and dangling
+  symlink collisions via `lstat` + `ensureDir` on existing entries) happens
+  before any write, so failures leave the project untouched. Returns an `ok`
+  result with the root path and created/kept flags, or a clear error string.
+
 - `src/cli.ts` — First CLI entrypoint. `loomcode init` invokes
   `initializeProject({ cwd: process.cwd() }, ...)`, reports created vs kept
   items, and exits non-zero with a clear message on failure. Unknown, missing,

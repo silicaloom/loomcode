@@ -271,7 +271,7 @@ describe("initializeProject", () => {
     );
   });
 
-  it("copies an existing valid config forward without rewriting it", async () => {
+  it("keeps an existing valid config without rewriting it", async () => {
     const { fs, git } = await freshRepo();
     const existingConfig = `${JSON.stringify(
       {
@@ -342,7 +342,7 @@ describe("initializeProject", () => {
         updated: false,
       },
       {
-        label: "configured with slash comment",
+        label: "configured with leading and trailing slashes",
         initial: "/.loomcode/\n",
         expected: "/.loomcode/\n",
         updated: false,
@@ -364,6 +364,32 @@ describe("initializeProject", () => {
         initial: ".loomcode/\n!.loomcode/\n",
         expected: ".loomcode/\n!.loomcode/\n.loomcode/\n",
         updated: true,
+      },
+      {
+        label:
+          "leading whitespace is significant and not treated as configured",
+        initial: "  .loomcode/\n",
+        expected: "  .loomcode/\n.loomcode/\n",
+        updated: true,
+      },
+      {
+        label: "unescaped trailing spaces are ignored per gitignore(5)",
+        initial: ".loomcode/   \n",
+        expected: ".loomcode/   \n",
+        updated: false,
+      },
+      {
+        label:
+          "escaped trailing space is significant and not treated as configured",
+        initial: ".loomcode/\\ \n",
+        expected: ".loomcode/\\ \n.loomcode/\n",
+        updated: true,
+      },
+      {
+        label: "leading-space negation does not negate .loomcode/",
+        initial: ".loomcode/\n  !.loomcode/\n",
+        expected: ".loomcode/\n  !.loomcode/\n",
+        updated: false,
       },
       {
         label: "similar prefix is not treated as configured",
@@ -562,7 +588,7 @@ describe("initializeProject", () => {
     }
   });
 
-  it("fails clearly when writing existing config or gitignore fails", async () => {
+  it("fails clearly when writing config or gitignore fails", async () => {
     const unwritableConfig = await freshRepo();
     unwritableConfig.fs.writeFailure = new Error("ENOSPC: no space left");
 

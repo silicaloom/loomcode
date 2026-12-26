@@ -51,10 +51,25 @@ const LOOMCODE_IGNORE_PATTERNS: ReadonlySet<string> = new Set([
   "/.loomcode",
 ]);
 
+function stripUnescapedTrailingSpaces(line: string): string {
+  let end = line.length;
+  while (end > 0 && line[end - 1] === " ") {
+    let backslashes = 0;
+    for (let i = end - 2; i >= 0 && line[i] === "\\"; i -= 1) {
+      backslashes += 1;
+    }
+    if (backslashes % 2 === 1) {
+      break;
+    }
+    end -= 1;
+  }
+  return line.slice(0, end);
+}
+
 function isLoomcodeIgnored(content: string): boolean {
   let ignored = false;
   for (const rawLine of content.split(/\r?\n/)) {
-    const line = rawLine.trim();
+    const line = stripUnescapedTrailingSpaces(rawLine);
     if (LOOMCODE_IGNORE_PATTERNS.has(line)) {
       ignored = true;
     } else if (

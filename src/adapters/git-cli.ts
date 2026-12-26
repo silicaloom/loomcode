@@ -51,9 +51,16 @@ export function createGitCliAdapter(): GitPort {
       }
       const urls = new Set<string>();
       for (const line of stdout.split("\n")) {
-        const columns = line.trim().split(/\s+/);
-        if (columns.length >= 2 && columns[1] !== undefined) {
-          urls.add(columns[1]);
+        const tabIndex = line.indexOf("\t");
+        if (tabIndex === -1) {
+          continue;
+        }
+        const rawUrl = line
+          .slice(tabIndex + 1)
+          .trim()
+          .replace(/\s+\((?:fetch|push)\)$/, "");
+        if (rawUrl.length > 0) {
+          urls.add(rawUrl);
         }
       }
       return [...urls];
