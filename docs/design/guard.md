@@ -14,8 +14,9 @@ layered architecture defined in `docs/architecture.md`.
   `<(...)`, `>(...)`), variable-expansion detection (`$...`), leading shell
   keywords (`!`, `if`, `then`, `else`, `elif`, `while`, `until`, `do`, `fi`,
   `done`, `esac`), `KEY=VALUE` env assignments, and common wrapper executables
-  (`env` including `-S`/`--split-string`, short-flag clusters, `-C`/`--chdir`,
-  `-a`, `-P`, `command`, `exec`, `nohup`, `time`, `sudo` including `-D`).
+  (`env` including `-`, `-S`/`--split-string` with split strings re-parsed as
+  `env` invocations, short-flag clusters, `-C`/`--chdir`, `-a`, `-P`,
+  `command`, `exec`, `nohup`, `time`, `sudo` including `-D`).
   Unclosed quotes or dangling escapes fail closed.
 - `src/core/guard/index.ts` — Pure `main`-protection policy (`inspectShellCommand`
   and `evaluateShellCommand`). Parses `git` global flags before extracting the
@@ -60,30 +61,39 @@ Story 1 guards `main` only (protected paths, `release/*`, raw `gh pr merge`,
 raw non-`main` `git push`, and nested `claude` arrive in Stories 4 and 9):
 
 - **`push`:** denies `--all`, `--branches`, `--mirror`, dynamic `$` refspecs,
-  and any refspec or `--delete`/`-d` targeting `main` or `refs/heads/main`
-  (including `:main` deletions and `+src:dst` force refspecs). Handles
-  `--repo` / `--repo=` so positional `main` is never dropped as the remote.
-  Bare `git push`, `git push <remote>`, matching `:`, and `HEAD`/`@` depend on
-  the effective branch.
+  and any refspec or `--delete`/`-d` targeting `main`, `refs/heads/main`, or
+  `heads/main` (including `:main` deletions and `+src:dst` force refspecs).
+  Handles `--repo` / `--repo=` so positional `main` is never dropped as the
+  remote. Bare `git push`, `git push <remote>`, matching `:`, and `HEAD`/`@`
+  depend on the effective branch.
 - **`branch`:** parses both exact flags and short flag clusters (`-Df`, `-fM`,
-  etc.) for `d`/`D`/`f`/`m`/`M`/`c`/`C`; denies mutations targeting `main` or
-  `refs/heads/main` (or dynamic `$` targets). Single-arg `-m`/`-M`/`-c`/`-C`
+  etc.) for `d`/`D`/`f`/`m`/`M`/`c`/`C`; denies mutations targeting `main`,
+  `refs/heads/main`, or `heads/main` (or dynamic `$` targets). Single-arg
+  `-m`/`-M`/`-c`/`-C` depends on the effective branch.
+- **`update-ref`:** denies `--stdin`, any argument targeting `main`,
+  `refs/heads/main`, or `heads/main`, or dynamic `$` expansion; `HEAD`/`@`
   depends on the effective branch.
-- **`update-ref`:** denies `--stdin`, any argument targeting `main` /
-  `refs/heads/main`, or dynamic `$` expansion; `HEAD`/`@` depends on the
-  effective branch.
 - **`merge`:** branch-dependent; denied when effective branch is `main` or
   unknown, or when `-C`/`--git-dir`/`--work-tree` overrides the repository.
 - **`tag`:** read-only invocations (no positional args and no mutating flags, or
   `-l`/`--list`/`-v`/`--verify`) are allowed. Mutating invocations with an
-  explicit `main` / `refs/heads/main` or dynamic `$` target are always denied;
-  otherwise branch-dependent (denied when effective branch is `main`, unknown,
-  or overridden via `-C`/`--git-dir`/`--work-tree`).
+  explicit `main`, `refs/heads/main`, or `heads/main`, or dynamic `$` target
+  are always denied; otherwise branch-dependent (denied when effective branch
+  is `main`, unknown, or overridden via `-C`/`--git-dir`/`--work-tree`).
 - **Chained branch switching:** `git checkout main && git merge feat` and
   `git checkout main; git merge feat` mark `main` as possible so subsequent
   branch-dependent mutations are denied. Non-`main` switches are only trusted
   across `&&` chains with literal targets (never `-`, dynamic `$`, or across
-  `;`/`||`/`|`/`&`).
+  `;`/`||`/`|`/`&`). `eval` (stripping a single leading `--`) and `env -S`
+  (re-parsing split strings through `env` option handling) propagate branch and
+  cwd state across `&&`, and conservatively reset branch trust across non-`&&`
+  separators (`;`, `||`, `|`, `&`, newlines), including empty `eval`. Nested
+  `sh`/`bash`/`zsh -c` scripts and command substitutions propagate
+  `main`/unknown branch switches conservatively to later segments, while
+  child-shell `cd`/`pushd` does not alter the parent shell's cwd or branch.
+  Any branch switch (including an unknown switch such as `git checkout -`)
+  invalidates trust across later non-`&&` separators even if a chained `&&`
+  switches back to the initial branch.
 
 ## Hook Failure Policy
 

@@ -327,6 +327,62 @@ describe("evaluateShellCommand — main branch guard", () => {
       label: "eval checkout main propagates to subsequent merge",
     },
     {
+      cmd: 'env -S "git checkout main" && git merge feat',
+      label: "env -S checkout main propagates to subsequent merge",
+    },
+    {
+      cmd: 'eval "cd /path/to/repo" && git merge feat',
+      label: "eval cd propagates cwd override to subsequent merge",
+    },
+    {
+      cmd: 'env -S "-i git push origin main"',
+      label: "env -S leading -i option before push main",
+    },
+    {
+      cmd: 'env -S "-- git push origin main"',
+      label: "env -S leading -- option terminator before push main",
+    },
+    {
+      cmd: 'env -S "-C /tmp/other git merge feat"',
+      label: "env -S leading -C cwd override before merge",
+    },
+    {
+      cmd: 'env -S "- git push origin main"',
+      label: "env -S leading standalone - before push main",
+    },
+    {
+      cmd: "env - git push origin main",
+      label: "env standalone - before push main",
+    },
+    {
+      cmd: "eval -- git push origin main",
+      label: "eval -- option terminator before push main",
+    },
+    {
+      cmd: "eval -- git checkout main && git merge feat",
+      label: "eval -- checkout main then merge",
+    },
+    {
+      cmd: 'env -S "-i git checkout main"; git merge feat',
+      label: "env -S -i checkout main before ; merge",
+    },
+    {
+      cmd: 'env -S "-- git checkout main"; git merge feat',
+      label: "env -S -- checkout main before ; merge",
+    },
+    {
+      cmd: "eval -- git checkout main; git merge feat",
+      label: "eval -- checkout main before ; merge",
+    },
+    {
+      cmd: `env -S '-S "git push origin main"'`,
+      label: "nested env -S split string push main",
+    },
+    {
+      cmd: "git checkout - && git checkout task/1-walking-skeleton && echo ok; git merge feat",
+      label: "unknown checkout - invalidates trust across later ;",
+    },
+    {
       cmd: "git switch main && git tag v0.1.0",
       label: "switch main then tag",
     },
@@ -492,6 +548,7 @@ describe("evaluateShellCommand — main branch guard", () => {
       "git checkout nonexistent; git merge feat",
       "git checkout task/1-foo || git merge feat",
       "git checkout task/1-foo && echo ok; git merge feat",
+      "git checkout task/1-walking-skeleton && git checkout -- file.txt; git merge feat",
     ]) {
       const onMain = evaluateShellCommand(cmd, { currentBranch: "main" });
       assert.equal(onMain.decision, "deny", `expected deny for: ${cmd}`);
@@ -502,5 +559,143 @@ describe("evaluateShellCommand — main branch guard", () => {
         `expected deny (unknown) for: ${cmd}`,
       );
     }
+  });
+
+  it("fails closed across non-&& separators after eval/env -S while allowing && chains on a task branch", () => {
+    for (const cmd of [
+      'eval "echo ok"; git merge feat',
+      'eval "echo ok" || git merge feat',
+      'eval "echo ok" | git merge feat',
+      'eval "echo ok" & git merge feat',
+      'eval "echo ok"\ngit merge feat',
+      "eval; git merge feat",
+      'eval ""; git merge feat',
+      "eval --; git merge feat",
+      'env -S "echo ok"; git merge feat',
+      'env -S "echo ok" || git merge feat',
+      'env -S "echo ok" | git merge feat',
+      'env -S "echo ok" & git merge feat',
+      'env -S "echo ok"\ngit merge feat',
+    ]) {
+      const onTask = evaluateShellCommand(cmd, {
+        currentBranch: "task/1-walking-skeleton",
+      });
+      assert.equal(onTask.decision, "deny", `expected deny for: ${cmd}`);
+      const onMain = evaluateShellCommand(cmd, { currentBranch: "main" });
+      assert.equal(
+        onMain.decision,
+        "deny",
+        `expected deny on main for: ${cmd}`,
+      );
+    }
+
+    for (const cmd of [
+      'eval "echo ok" && git merge feat',
+      'env -S "echo ok" && git merge feat',
+    ]) {
+      const onTask = evaluateShellCommand(cmd, {
+        currentBranch: "task/1-walking-skeleton",
+      });
+      assert.equal(onTask.decision, "allow", `expected allow for: ${cmd}`);
+      const onMain = evaluateShellCommand(cmd, { currentBranch: "main" });
+      assert.equal(
+        onMain.decision,
+        "deny",
+        `expected deny on main for: ${cmd}`,
+      );
+    }
+  });
+
+  it("does not trust branch switches inside eval/env -S across a non-&& separator", () => {
+    for (const cmd of [
+      'env -S "git checkout other"; git merge feat',
+      'eval "git checkout other"; git merge feat',
+      `eval "git checkout other" || git merge feat`,
+      `eval "git checkout other" | git merge feat`,
+      `eval "git checkout other" & git merge feat`,
+      `eval "git checkout other"\ngit merge feat`,
+      `env -S "git checkout other" || git merge feat`,
+      `env -S "git checkout other" | git merge feat`,
+      `env -S "git checkout other" & git merge feat`,
+      `env -S "git checkout other"\ngit merge feat`,
+    ]) {
+      const onTask = evaluateShellCommand(cmd, {
+        currentBranch: "task/1-walking-skeleton",
+      });
+      assert.equal(onTask.decision, "deny", `expected deny for: ${cmd}`);
+    }
+  });
+
+  it("does not preserve the initial branch when eval/env -S hides a branch switch in a nested command", () => {
+    for (const cmd of [
+      `eval "sh -c 'git checkout main'"; git merge feat`,
+      `env -S "sh -c 'git checkout main'"; git merge feat`,
+      `eval "bash -c 'git switch main'"; git merge feat`,
+      `eval "sh -c 'git checkout other'"; git merge feat`,
+      `env -S "sh -c 'git checkout main'" && git merge feat`,
+      `env -S "git checkout other && git status"; git merge feat`,
+    ]) {
+      const onTask = evaluateShellCommand(cmd, {
+        currentBranch: "task/1-walking-skeleton",
+      });
+      assert.equal(onTask.decision, "deny", `expected deny for: ${cmd}`);
+    }
+  });
+
+  it("propagates branch switches hidden in nested shell -c and command substitutions", () => {
+    for (const cmd of [
+      'sh -c "git checkout main"; git merge feat',
+      'bash -c "git switch main"; git merge feat',
+      "echo $(git checkout main); git merge feat",
+      "echo `git checkout main`; git merge feat",
+      'git checkout other && sh -c "git checkout main"; git merge feat',
+      "echo $(git checkout other); git merge feat",
+    ]) {
+      const onTask = evaluateShellCommand(cmd, {
+        currentBranch: "task/1-walking-skeleton",
+      });
+      assert.equal(onTask.decision, "deny", `expected deny for: ${cmd}`);
+    }
+  });
+
+  it("isolates child-shell cd from the parent shell while denying repo-override mutations inside the child", () => {
+    for (const cmd of [
+      'sh -c "cd /tmp" && git merge feat',
+      'sh -c "cd /tmp"; git merge feat',
+      "echo $(cd /tmp && pwd) && git merge feat",
+    ]) {
+      const onTask = evaluateShellCommand(cmd, {
+        currentBranch: "task/1-walking-skeleton",
+      });
+      assert.equal(onTask.decision, "allow", `expected allow for: ${cmd}`);
+      const onMain = evaluateShellCommand(cmd, { currentBranch: "main" });
+      assert.equal(
+        onMain.decision,
+        "deny",
+        `expected deny on main for: ${cmd}`,
+      );
+    }
+
+    for (const cmd of [
+      'sh -c "cd /tmp && git merge feat"',
+      'sh -c "cd /tmp && git checkout main"; git merge feat',
+    ]) {
+      const onTask = evaluateShellCommand(cmd, {
+        currentBranch: "task/1-walking-skeleton",
+      });
+      assert.equal(onTask.decision, "deny", `expected deny for: ${cmd}`);
+    }
+  });
+
+  it("fails closed when nested shell inspection depth is exceeded", () => {
+    let cmd = "echo ok";
+    for (let i = 0; i < 20; i++) {
+      cmd = `eval "${cmd.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+    }
+    const result = evaluateShellCommand(cmd, {
+      currentBranch: "task/1-walking-skeleton",
+    });
+    assert.equal(result.decision, "deny");
+    assert.match(result.reason, /depth/i);
   });
 });

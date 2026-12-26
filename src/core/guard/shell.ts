@@ -211,9 +211,9 @@ function unwrapCommand(
       };
     }
     const tail = rawTokens.slice(restStart).map(formatTokenForResplit);
-    envSplitCommands.push(
-      tail.length > 0 ? `${splitVal} ${tail.join(" ")}` : splitVal,
-    );
+    const combined =
+      tail.length > 0 ? `${splitVal} ${tail.join(" ")}` : splitVal;
+    envSplitCommands.push(`env ${combined}`);
     return {
       executable: "env",
       args: [],
@@ -244,6 +244,10 @@ function unwrapCommand(
         break;
       }
       if (base === "env") {
+        if (arg === "-") {
+          idx += 1;
+          continue;
+        }
         if (ENV_ASSIGN_RE.test(arg)) {
           idx += 1;
           continue;
