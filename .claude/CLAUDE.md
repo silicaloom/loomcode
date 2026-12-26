@@ -17,7 +17,10 @@ LoomCode is a Claude Code plugin and self-hosted marketplace written in TypeScri
   icon.png               512x512 plugin directory icon
 hooks/
   hooks.json             Claude Code hook registrations
+commands/
+  init.md                /loomcode:init command instructions
 src/
+  cli.ts                 single CLI entrypoint for agent-invoked commands
   core/                  pure domain rules (no I/O, no process reads)
   ports/                 narrow interfaces (core types only)
   adapters/              concrete implementations (git CLI, etc.)

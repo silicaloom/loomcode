@@ -15,6 +15,12 @@ function fakeGit(impl: (cwd: string) => Promise<string | undefined>): {
         calls.push(cwd);
         return impl(cwd);
       },
+      async findRepositoryRoot(): Promise<string | undefined> {
+        return undefined;
+      },
+      async getRemoteUrls(): Promise<string[] | undefined> {
+        return undefined;
+      },
     },
   };
 }

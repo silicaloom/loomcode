@@ -42,7 +42,7 @@ When self-hosting LoomCode (developing LoomCode with its own hooks active), poin
 | `/loomcode:story`   | Run the next backlog story on a `task/*` branch with TDD, verification, review, and exact merge      |
 | `/loomcode:release` | Developer-only release automation: changelog, version bump, merge to `main`, tag, and branch cleanup |
 
-> **Status:** Story 1 (Walking Skeleton) provides the loadable plugin/marketplace manifests, repository docs, license, dev toolchain, layer boundary checks, and the fail-closed `PreToolUse` guard protecting `main`. Remaining commands are delivered in subsequent stories listed in `docs/backlog.md`.
+> **Status:** Story 1 (Walking Skeleton) provides the loadable plugin/marketplace manifests, repository docs, license, dev toolchain, layer boundary checks, and the fail-closed `PreToolUse` guard protecting `main`. Story 2 adds `/loomcode:init` (project config, `.loomcode/` layout, idempotent `.gitignore`) via `src/cli.ts`. Remaining commands are delivered in subsequent stories listed in `docs/backlog.md`.
 
 ## Development
 

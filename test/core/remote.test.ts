@@ -1,0 +1,44 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { isGitHubRemoteUrl } from "../../src/core/remote/index.ts";
+
+describe("isGitHubRemoteUrl", () => {
+  const githubUrls = [
+    "https://github.com/owner/repo.git",
+    "https://github.com/owner/repo",
+    "http://github.com/owner/repo.git",
+    "git@github.com:owner/repo.git",
+    "ssh://git@github.com/owner/repo.git",
+    "ssh://git@github.com:22/owner/repo.git",
+    "git://github.com/owner/repo.git",
+    "https://www.github.com/owner/repo.git",
+    "https://GitHub.com/owner/repo.git",
+    "  https://github.com/owner/repo.git  ",
+  ];
+
+  for (const url of githubUrls) {
+    it(`recognizes GitHub remote ${url.trim()}`, () => {
+      assert.equal(isGitHubRemoteUrl(url), true);
+    });
+  }
+
+  const nonGithubUrls = [
+    "https://gitlab.com/owner/repo.git",
+    "git@gitlab.com:owner/repo.git",
+    "https://github.example.com/owner/repo.git",
+    "https://notgithub.com/owner/repo.git",
+    "https://github.com.evil.example/owner/repo.git",
+    "git@github.com:",
+    "https://github.com/",
+    "/tmp/local-repo",
+    "file:///tmp/local-repo",
+    "github.com:owner/repo.git",
+    "",
+  ];
+
+  for (const url of nonGithubUrls) {
+    it(`rejects non-GitHub remote ${JSON.stringify(url)}`, () => {
+      assert.equal(isGitHubRemoteUrl(url), false);
+    });
+  }
+});

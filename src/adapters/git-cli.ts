@@ -3,24 +3,60 @@ import { promisify } from "node:util";
 import type { GitPort } from "../ports/git.ts";
 
 const execFileAsync = promisify(execFile);
+const GIT_TIMEOUT_MS = 3000;
+
+async function runGit(
+  args: readonly string[],
+  cwd: string,
+): Promise<string | undefined> {
+  try {
+    const { stdout } = await execFileAsync("git", [...args], {
+      cwd,
+      timeout: GIT_TIMEOUT_MS,
+      encoding: "utf8",
+    });
+    return stdout;
+  } catch {
+    return undefined;
+  }
+}
 
 export function createGitCliAdapter(): GitPort {
   return {
     async getCurrentBranch(cwd: string): Promise<string | undefined> {
-      try {
-        const { stdout } = await execFileAsync(
-          "git",
-          ["rev-parse", "--abbrev-ref", "HEAD"],
-          { cwd, timeout: 3000, encoding: "utf8" },
-        );
-        const branch = stdout.trim();
-        if (branch === "" || branch === "HEAD") {
-          return undefined;
-        }
-        return branch;
-      } catch {
+      const stdout = await runGit(["rev-parse", "--abbrev-ref", "HEAD"], cwd);
+      if (stdout === undefined) {
         return undefined;
       }
+      const branch = stdout.trim();
+      if (branch === "" || branch === "HEAD") {
+        return undefined;
+      }
+      return branch;
+    },
+
+    async findRepositoryRoot(cwd: string): Promise<string | undefined> {
+      const stdout = await runGit(["rev-parse", "--show-toplevel"], cwd);
+      if (stdout === undefined) {
+        return undefined;
+      }
+      const root = stdout.trim();
+      return root === "" ? undefined : root;
+    },
+
+    async getRemoteUrls(cwd: string): Promise<string[] | undefined> {
+      const stdout = await runGit(["remote", "-v"], cwd);
+      if (stdout === undefined) {
+        return undefined;
+      }
+      const urls = new Set<string>();
+      for (const line of stdout.split("\n")) {
+        const columns = line.trim().split(/\s+/);
+        if (columns.length >= 2 && columns[1] !== undefined) {
+          urls.add(columns[1]);
+        }
+      }
+      return [...urls];
     },
   };
 }
