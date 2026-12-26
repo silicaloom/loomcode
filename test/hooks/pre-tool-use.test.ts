@@ -18,6 +18,12 @@ const stubGit: GitPort = {
   async getCurrentBranch() {
     return "task/1-walking-skeleton";
   },
+  async findRepositoryRoot() {
+    return undefined;
+  },
+  async getRemoteUrls() {
+    return undefined;
+  },
 };
 
 function runHookProcess(stdin: string): {
