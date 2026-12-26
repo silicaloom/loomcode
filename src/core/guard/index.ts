@@ -1,8 +1,4 @@
-import {
-  parseShellCommand,
-  type ParsedSegment,
-  type ShellToken,
-} from "./shell.ts";
+import { parseShellCommand, type ShellToken } from "./shell.ts";
 
 export type GuardDecision =
   | { readonly decision: "allow" }
@@ -538,46 +534,48 @@ function findShellScriptArg(
   return undefined;
 }
 
+const MAX_INSPECT_DEPTH = 16;
+
 interface InspectState {
   readonly evaluation: ShellEvaluation;
   readonly effectiveBranch: string | undefined;
   readonly sawPossibleMain: boolean;
+  readonly sawBranchSwitch: boolean;
   readonly hasCwdChange: boolean;
-}
-
-function branchAfterNestedCommand(
-  followedBy: ParsedSegment["followedBy"],
-  sub: InspectState,
-  initialBranch: string | undefined,
-  // Callers pass sawPossibleMain after merging sub.sawPossibleMain.
-  sawPossibleMain: boolean,
-): string | undefined {
-  if (followedBy === "and" || followedBy === "end") {
-    return sub.effectiveBranch;
-  }
-  if (sawPossibleMain) {
-    return "main";
-  }
-  return sub.effectiveBranch === initialBranch ? initialBranch : undefined;
 }
 
 function inspectState(
   command: string,
   initialBranch: string | undefined,
   initialRepoOverride = false,
+  depth = 0,
 ): InspectState {
+  if (depth > MAX_INSPECT_DEPTH) {
+    return {
+      evaluation: deny(
+        "Nested shell command depth exceeded; cannot verify safe for main.",
+      ),
+      effectiveBranch: undefined,
+      sawPossibleMain: true,
+      sawBranchSwitch: true,
+      hasCwdChange: initialRepoOverride,
+    };
+  }
+
   const parsed = parseShellCommand(command);
   if (!parsed.ok) {
     return {
       evaluation: deny(parsed.reason),
       effectiveBranch: initialBranch,
       sawPossibleMain: initialBranch !== undefined && isMainRef(initialBranch),
+      sawBranchSwitch: false,
       hasCwdChange: initialRepoOverride,
     };
   }
 
   let effectiveBranch = initialBranch;
   let sawPossibleMain = initialBranch !== undefined && isMainRef(initialBranch);
+  let sawBranchSwitch = false;
   let hasCwdChange = initialRepoOverride;
   let pendingBranchReason: string | undefined;
 
@@ -593,6 +591,7 @@ function inspectState(
     evaluation: reason,
     effectiveBranch,
     sawPossibleMain,
+    sawBranchSwitch,
     hasCwdChange,
   });
 
@@ -604,6 +603,9 @@ function inspectState(
     added: InspectState,
     enteredBranch: string | undefined,
   ): void => {
+    if (added.sawBranchSwitch) {
+      sawBranchSwitch = true;
+    }
     if (added.sawPossibleMain || added.effectiveBranch === "main") {
       sawPossibleMain = true;
       effectiveBranch = "main";
@@ -621,7 +623,12 @@ function inspectState(
     // Inspect isolated nested substitutions at this segment's point in execution.
     for (const nested of seg.nestedCommands) {
       const enteredBranch = effectiveBranch;
-      const sub = inspectState(nested, enteredBranch, segRepoOverride);
+      const sub = inspectState(
+        nested,
+        enteredBranch,
+        segRepoOverride,
+        depth + 1,
+      );
       mergeNestedBranchState(sub, enteredBranch);
       const denied = mergeResult(sub.evaluation);
       if (denied) return makeDeny(denied);
@@ -629,41 +636,58 @@ function inspectState(
 
     // Inspect env -S scripts in-place, propagating branch/cwd state changes.
     for (const splitCmd of seg.envSplitCommands) {
-      const sub = inspectState(splitCmd, effectiveBranch, segRepoOverride);
+      const sub = inspectState(
+        splitCmd,
+        effectiveBranch,
+        segRepoOverride,
+        depth + 1,
+      );
       if (sub.sawPossibleMain) sawPossibleMain = true;
+      if (sub.sawBranchSwitch) sawBranchSwitch = true;
       if (sub.hasCwdChange) hasCwdChange = true;
       if (sub.evaluation.decision === "deny") return makeDeny(sub.evaluation);
       mergeResult(sub.evaluation);
-      effectiveBranch = branchAfterNestedCommand(
-        seg.followedBy,
-        sub,
-        initialBranch,
-        sawPossibleMain,
-      );
+      effectiveBranch =
+        seg.followedBy === "and" || seg.followedBy === "end"
+          ? sub.effectiveBranch
+          : sawPossibleMain
+            ? "main"
+            : undefined;
     }
 
     if (seg.executable === "cd" || seg.executable === "pushd") {
       hasCwdChange = true;
-      effectiveBranch = sawPossibleMain ? "main" : undefined;
     } else if (seg.executable === "eval") {
-      if (seg.args.length > 0) {
-        if (seg.args.some((arg) => arg.hasExpansion)) {
+      const evalArgs =
+        seg.args[0]?.value === "--" && !seg.args[0].hasExpansion
+          ? seg.args.slice(1)
+          : seg.args;
+      if (evalArgs.length > 0) {
+        if (evalArgs.some((arg) => arg.hasExpansion)) {
           return makeDeny(
             deny("Dynamic eval invocation cannot be verified safe for main."),
           );
         }
-        const script = seg.args.map((arg) => arg.value).join(" ");
-        const sub = inspectState(script, effectiveBranch, segRepoOverride);
+        const script = evalArgs.map((arg) => arg.value).join(" ");
+        const sub = inspectState(
+          script,
+          effectiveBranch,
+          segRepoOverride,
+          depth + 1,
+        );
         if (sub.sawPossibleMain) sawPossibleMain = true;
+        if (sub.sawBranchSwitch) sawBranchSwitch = true;
         if (sub.hasCwdChange) hasCwdChange = true;
         if (sub.evaluation.decision === "deny") return makeDeny(sub.evaluation);
         mergeResult(sub.evaluation);
-        effectiveBranch = branchAfterNestedCommand(
-          seg.followedBy,
-          sub,
-          initialBranch,
-          sawPossibleMain,
-        );
+        effectiveBranch =
+          seg.followedBy === "and" || seg.followedBy === "end"
+            ? sub.effectiveBranch
+            : sawPossibleMain
+              ? "main"
+              : undefined;
+      } else if (seg.followedBy !== "and" && seg.followedBy !== "end") {
+        effectiveBranch = sawPossibleMain ? "main" : undefined;
       }
     } else if (SHELL_EXECUTABLES.has(seg.executable)) {
       const scriptTok = findShellScriptArg(seg.args);
@@ -680,6 +704,7 @@ function inspectState(
           scriptTok.value,
           enteredBranch,
           segRepoOverride,
+          depth + 1,
         );
         mergeNestedBranchState(sub, enteredBranch);
         const denied = mergeResult(sub.evaluation);
@@ -697,6 +722,9 @@ function inspectState(
         const { subcommand, subArgs, hasRepoOverride } = invocation;
         if (subcommand === "checkout" || subcommand === "switch") {
           const sw = resolveBranchSwitch(subcommand, subArgs);
+          if (sw.kind !== "none") {
+            sawBranchSwitch = true;
+          }
           if (sw.kind === "unknown") {
             effectiveBranch = undefined;
           } else if (sw.kind === "branch") {
@@ -713,10 +741,7 @@ function inspectState(
           if (seg.followedBy !== "and" && sw.kind !== "none") {
             effectiveBranch = sawPossibleMain ? "main" : undefined;
           }
-          continue;
-        }
-
-        if (subcommand === "push") {
+        } else if (subcommand === "push") {
           const denied = mergeResult(
             evaluatePush(subArgs, effectiveBranch, hasRepoOverride),
           );
@@ -753,7 +778,7 @@ function inspectState(
     if (seg.followedBy !== "and" && seg.followedBy !== "end") {
       if (sawPossibleMain) {
         effectiveBranch = "main";
-      } else if (effectiveBranch !== initialBranch) {
+      } else if (sawBranchSwitch || effectiveBranch !== initialBranch) {
         effectiveBranch = undefined;
       }
     }
@@ -766,6 +791,7 @@ function inspectState(
         : { decision: "allow" },
     effectiveBranch,
     sawPossibleMain,
+    sawBranchSwitch,
     hasCwdChange,
   };
 }

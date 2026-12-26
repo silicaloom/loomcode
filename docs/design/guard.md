@@ -14,8 +14,9 @@ layered architecture defined in `docs/architecture.md`.
   `<(...)`, `>(...)`), variable-expansion detection (`$...`), leading shell
   keywords (`!`, `if`, `then`, `else`, `elif`, `while`, `until`, `do`, `fi`,
   `done`, `esac`), `KEY=VALUE` env assignments, and common wrapper executables
-  (`env` including `-S`/`--split-string`, short-flag clusters, `-C`/`--chdir`,
-  `-a`, `-P`, `command`, `exec`, `nohup`, `time`, `sudo` including `-D`).
+  (`env` including `-`, `-S`/`--split-string` with split strings re-parsed as
+  `env` invocations, short-flag clusters, `-C`/`--chdir`, `-a`, `-P`,
+  `command`, `exec`, `nohup`, `time`, `sudo` including `-D`).
   Unclosed quotes or dangling escapes fail closed.
 - `src/core/guard/index.ts` — Pure `main`-protection policy (`inspectShellCommand`
   and `evaluateShellCommand`). Parses `git` global flags before extracting the
@@ -83,12 +84,16 @@ raw non-`main` `git push`, and nested `claude` arrive in Stories 4 and 9):
   `git checkout main; git merge feat` mark `main` as possible so subsequent
   branch-dependent mutations are denied. Non-`main` switches are only trusted
   across `&&` chains with literal targets (never `-`, dynamic `$`, or across
-  `;`/`||`/`|`/`&`). `eval` and `env -S` scripts that leave the branch
-  unchanged preserve a trusted initial non-`main` branch across non-`&&`
-  separators, while branch switches inside them (including switches hidden in
-  nested `sh`/`bash`/`zsh -c` scripts or command substitutions) remain
-  untrusted across those separators. Nested `shell -c` and command
-  substitutions propagate `main`/unknown branch effects to later segments.
+  `;`/`||`/`|`/`&`). `eval` (stripping a single leading `--`) and `env -S`
+  (re-parsing split strings through `env` option handling) propagate branch and
+  cwd state across `&&`, and conservatively reset branch trust across non-`&&`
+  separators (`;`, `||`, `|`, `&`, newlines), including empty `eval`. Nested
+  `sh`/`bash`/`zsh -c` scripts and command substitutions propagate
+  `main`/unknown branch switches conservatively to later segments, while
+  child-shell `cd`/`pushd` does not alter the parent shell's cwd or branch.
+  Any branch switch (including an unknown switch such as `git checkout -`)
+  invalidates trust across later non-`&&` separators even if a chained `&&`
+  switches back to the initial branch.
 
 ## Hook Failure Policy
 
