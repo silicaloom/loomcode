@@ -1,0 +1,360 @@
+# LoomCode v0.1.0 Backlog
+
+Status: Approved
+
+Stories are ordered, vertical, and each delivers one observable result the
+developer can verify right after its PR merges. Every story targets
+`release/v0.1.0`. Requirement references map to `docs/requirements.md`;
+"[plugin]" and "[target]" echo the requirement scope defined there (plugin =
+LoomCode itself, target = any project LoomCode is used on).
+
+| # | Story | Type | Scope | Requirements |
+| --- | --- | --- | --- | --- |
+| 1 | Walking Skeleton: loadable plugin, repo foundation, and `/loomcode:init` layout | behavior | `[plugin]`, `[target]` | R1.1–R1.5, R2.1, R2.3, R2.4, R9.1 |
+| 2 | `/loomcode:init`: language-agnostic confirmed checks and secret-scan default | behavior | `[target]` | R2.2, R2.5, R5.7 |
+| 3 | `/loomcode:plan`: clarified requirements, thin architecture, and vertical backlog | behavior | `[target]` | R3.1–R3.3 |
+| 4 | `/loomcode:approve`: content-hash approval and drift invalidation | behavior | `[target]` | R4.1–R4.3, R8.1 |
+| 5 | `/loomcode:story`: `task/*` branch lifecycle, clean-tree gate, and Git-derived progress | behavior | `[target]` | R5.1, R7.4, R8.2 |
+| 6 | Plugin verification (`loomcode verify`) and SHA/config-hash evidence | behavior | `[target]` | R5.6, R8.2, R8.3 |
+| 7 | Story TDD loop: red-test evidence, just-in-time design, and mandatory refactor | behavior | `[target]` | R5.2–R5.5, R8.3 |
+| 8 | Pre-push secret scan (`loomcode push`) | behavior | `[target]` | R5.7 |
+| 9 | Idempotent story PR open/update with implementation notes and evidence | behavior | `[target]` | R5.8, R8.2, R8.3 |
+| 10 | Docs-only PR flow (`loomcode pr --docs`) | behavior | `[target]` | R5.9 |
+| 11 | Independent read-only reviewer, review packet, and `SubagentStop` verdict binding | behavior | `[target]` | R6.1–R6.3, R8.3 |
+| 12 | PR review comments, multi-round review loop, and escalation recovery | behavior | `[target]` | R6.3, R6.4, R8.2 |
+| 13 | Exact-SHA story merge, cleanup, release-branch sync, and per-story stop | behavior | `[target]` | R6.4, R6.5, R8.2, R8.3 |
+| 14 | `/loomcode:release`: readiness gate, changelog, `versionFiles`, and release PR | behavior | `[target]` | R7.1–R7.3, R8.2 |
+| 15 | `/loomcode:release`: merge to `main`, tag verification, `main` sync, branch cleanup, and idempotent retry | behavior | `[target]` | R7.2–R7.5, R8.2 |
+
+*Note:* R9.1 (`[plugin]`) applies as self-hosting across all stories starting
+from Story 1.
+
+## Story 1 — Walking Skeleton: loadable plugin, repo foundation, and `/loomcode:init` layout
+
+**Scenario:** The developer loads the plugin locally with `claude --plugin-dir .`
+and runs `/loomcode:init` in a Git repository with a GitHub remote; LoomCode
+creates `loomcode.config.json` and `.loomcode/`, updates `.gitignore`
+idempotently, and reports the created layout.
+
+**Acceptance criteria:**
+
+- The repository exposes itself as a plugin and a marketplace
+  (`.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, 512x512
+  `.claude-plugin/icon.png`), valid under
+  `claude plugin validate --strict --profile directory .`, and loadable with
+  `claude --plugin-dir .`.
+- The repository contains `README.md` (what LoomCode is, install, command
+  overview) and an MIT `LICENSE` at the root, plus `.claude/CLAUDE.md`
+  (repository layout, conventions, verification commands).
+- LoomCode's own dev toolchain (`package.json`, `tsconfig.json` with
+  `erasableSyntaxOnly`, ESLint, Prettier) is configured, and `npm run verify`
+  runs `typecheck`, `lint`, `format`, `test`, `coverage`, and
+  `claude plugin validate --strict --profile directory`.
+- An automated AST import-scanning test mechanically enforces the layer
+  dependency rules in `docs/architecture.md` section 2.1 (`core` has no outer
+  or I/O imports, `ports` only `core` types, no inward violations, and zero
+  runtime dependencies).
+- End-to-end `/loomcode:init` via `src/cli.ts` (`commands/init.md` →
+  `app/init` → `core/config` + `ports/{fs,git}` →
+  `adapters/{fs-node,git-cli}`) creates `loomcode.config.json` with defaults
+  (`coverageTarget: 90`, `secretScan: true`, `checks: []` populated in Story 2,
+  `versionFiles: []`, `initialVersion: "v0.1.0"`), creates `.loomcode/` local
+  runtime state and evidence directories, idempotently adds `.loomcode/` to
+  `.gitignore` while leaving `loomcode.config.json` tracked, never overwrites
+  existing config or evidence on re-run, and fails clearly when not a Git
+  repository or lacking a GitHub remote.
+- Automated tests run with `node --test` on Node >= 24 with no build step and
+  zero runtime dependencies.
+
+**Bootstrap note:** Stories 4, 6, 7, and 11 automate approval and evidence
+recording; until those stories exist, this story's own gate evidence is recorded
+manually per R9.1.
+
+## Story 2 — `/loomcode:init`: language-agnostic confirmed checks and secret-scan default
+
+**Scenario:** After init in a fresh repository, the developer can run the
+configured test check and see it pass, and the config lists at least one test
+check.
+
+**Acceptance criteria:**
+
+- During `/loomcode:init`, the agent inspects the repository (manifests, task
+  runners, CI workflows, layout) and proposes at least one working test check
+  plus matching lint/format/typecheck (and `coverage` when appropriate, using
+  the configured coverage target) checks for developer confirmation, with no
+  hardcoded stack recipe table and no toolchain dependency in LoomCode.
+- The CLI validates and records the confirmed check commands in
+  `loomcode.config.json` as uniquely named shell commands with a kind (requiring
+  at least one `test` check when creating a new config); each runs with a
+  non-zero exit on failure. Any test or static-analysis framework is accepted;
+  checks are not tied to `node:test` or any LoomCode-specific tooling.
+- Config records the default-on pre-push secret-scan setting.
+- Tests use fixture target projects in at least one non-JavaScript language
+  (for example a Rust and a Swift fixture, plus a custom toolchain) to prove no
+  Node/TypeScript assumption in the init path.
+
+## Story 3 — `/loomcode:plan`: clarified requirements, thin architecture, and vertical backlog
+
+**Scenario:** The developer runs `/loomcode:plan` with an idea; the AI inspects
+the repo, asks prerequisite-first questions with recommendations, and writes
+draft `docs/requirements.md`, `docs/architecture.md`, and `docs/backlog.md`.
+
+**Acceptance criteria:**
+
+- Skill guides prerequisite-first, recommendation-per-item clarification.
+- Drafts follow the structure in the plugin's document templates: requirements
+  with observable acceptance criteria, thin architecture fixing only
+  hard-to-reverse constraints, backlog starting with a Walking Skeleton.
+- Planning never approves its own output.
+
+## Story 4 — `/loomcode:approve`: content-hash approval and drift invalidation
+
+**Scenario:** The developer runs `/loomcode:approve`; the plugin records the
+hashes of the planning docs and config. Editing any approved file blocks
+starting a new story until re-approval.
+
+**Acceptance criteria:**
+
+- Approval is developer-only (`disable-model-invocation: true` on
+  `commands/approve.md`), so the model cannot invoke it during an autonomous
+  turn.
+- Records content hashes (e.g. SHA-256) of `docs/requirements.md`,
+  `docs/architecture.md`, `docs/backlog.md`, and `loomcode.config.json` in the
+  tracked `loomcode.approvals.json`, and commits and pushes it to the active
+  base branch (`release/vX.Y.Z` when present, otherwise `main`), so approval
+  survives a clone.
+- A gate check used by story start reports invalidation when any approved file
+  drifts; a fresh clone still sees the recorded hashes.
+- Re-approving over a changed file replaces the recorded hashes.
+
+## Story 5 — `/loomcode:story`: `task/*` branch lifecycle, clean-tree gate, and Git-derived progress
+
+**Scenario:** The developer runs `/loomcode:story`; the next uncompleted
+backlog story starts in the main working copy on a dedicated `task/*` branch
+targeting `release/vX.Y.Z`, and only one story runs at a time.
+
+**Acceptance criteria:**
+
+- Creates/updates `release/vX.Y.Z` and switches the main working copy to a
+  `task/<id>-<slug>` branch. When no release branch exists yet, creates it
+  from the synced/updated `main` after syncing/fetching remote tags (clearing
+  or replacing any prior completed release run record in
+  `.loomcode/state.json`): when no `vX.Y.Z` tag exists yet (first release
+  cycle), uses the configured `initialVersion`; when at least one `vX.Y.Z` tag
+  exists (later cycle), requires a developer-supplied valid `vX.Y.Z` greater
+  than the highest-semver existing `vX.Y.Z` tag.
+- Refuses to start when approval is invalid, the working tree has uncommitted
+  changes, a story is already in progress, an incomplete release run is present
+  in `.loomcode/state.json`, or `docs/backlog.md` cannot be parsed.
+- Records the active story and branch in `.loomcode/` state. Story completion
+  is derived from `LoomCode-Story: <id>` trailers on merged story PR merge
+  commits in Git history after syncing/fetching remote tags, since the
+  highest-semver `vX.Y.Z` tag reachable from the release branch (scanning all
+  history on the release branch only when no `vX.Y.Z` tag exists at all, and
+  failing closed per R8.2 if one or more `vX.Y.Z` tags exist on `main`/remote
+  but none is reachable from the release branch), so story IDs in a later
+  release cycle do not collide with prior release history on `main`, never from
+  local `.loomcode/` alone and never by editing the approval-locked
+  `docs/backlog.md`. Commands resolve the repository root via Git and read
+  `.loomcode/`, `loomcode.config.json`, and `loomcode.approvals.json` there.
+
+## Story 6 — Plugin verification (`loomcode verify`) and SHA/config-hash evidence
+
+**Scenario:** After implementing changes on a clean working tree, the plugin
+runs all configured checks from `loomcode.config.json` and records structured
+verification evidence bound to the commit SHA and config hash.
+
+**Acceptance criteria:**
+
+- Introduces `ProcessPort`, `ClockPort` (with Node/system adapters),
+  `core/evidence`, and `app/verify` (`src/cli.ts verify`).
+- Refuses to verify when the working tree has uncommitted changes.
+- Runs the configured checks through plugin code (not AI-reported) and records
+  structured verification evidence in `.loomcode/evidence/<story-id>/` bound to
+  commit SHA, config hash, timestamps, and check results (exit codes and output
+  digests).
+- Missing checks, failed checks, or corrupted/mismatched evidence fail closed
+  and stop the story.
+
+## Story 7 — Story TDD loop: red-test evidence, just-in-time design, and mandatory refactor
+
+**Scenario:** Inside a story, the AI documents just-in-time module decisions,
+records a failing test check before implementation, implements until green, and
+completes a mandatory refactor pass before opening a PR.
+
+**Acceptance criteria:**
+
+- Skill enforces just-in-time story design (recording non-obvious module-level
+  decisions in `docs/design/<module>.md`), red → green → mandatory refactor
+  before opening a PR.
+- `behavior` stories require at least one recorded failing-test check before
+  implementation (executed and recorded by plugin CLI code, not AI file
+  writes); `refactor` and planned `docs` backlog stories are exempt (R5.3).
+- Verification (`app/verify`) checks that required red-test evidence exists and
+  is uncorrupted for `behavior` stories, failing closed otherwise.
+
+## Story 8 — Pre-push secret scan (`loomcode push`)
+
+**Scenario:** Before pushing a story branch, the plugin scans the diff for
+secrets; when one is found the push is blocked.
+
+**Acceptance criteria:**
+
+- Default on; disabling is possible in `loomcode.config.json`.
+- Scans added lines for common secret patterns and reports file/line without
+  echoing the full secret.
+- Pushes go through `src/cli.ts push` (`app/push`), running the default-on
+  configurable scan.
+- Non-zero exit / blocked push on detection; clean diff passes.
+
+## Story 9 — Idempotent story PR open/update with implementation notes and evidence
+
+**Scenario:** After verification and scan pass, the plugin opens or updates the
+story PR targeting `release/vX.Y.Z` with concise implementation notes and
+inlined verification evidence.
+
+**Acceptance criteria:**
+
+- Introduces `GitHubPort` and `adapters/gh-cli`, plus `app/pr` (`src/cli.ts
+  pr`).
+- Creates the PR once targeting `release/vX.Y.Z`; re-running updates the same
+  PR instead of creating a duplicate.
+- Refuses if verification evidence is missing, corrupted, or mismatched with the
+  current commit SHA or config hash.
+- PR body includes implementation notes, acceptance criteria mapping, and an
+  inlined verification evidence summary (commit SHA, config hash, and check
+  results).
+- Fails closed on GitHub errors.
+
+## Story 10 — Docs-only PR flow (`loomcode pr --docs`)
+
+**Scenario:** A docs-only branch opens or updates a docs PR without a story
+branch, TDD loop, evidence, or review round.
+
+**Acceptance criteria:**
+
+- Docs-only PRs go through `src/cli.ts pr --docs` (`app/pr`), creating or
+  updating the PR idempotently and failing closed on GitHub errors.
+- Allows only Markdown files under `docs/` at any depth (e.g.
+  `docs/architecture.md` and `docs/design/<module>.md`), plus root `README.md`
+  and `CLAUDE.md`; rejects non-doc paths and executable/prompt Markdown
+  (`commands/`, `skills/`, `agents/`).
+- Targets `main` when no `release/vX.Y.Z` branch is active, otherwise the
+  active `release/vX.Y.Z`. The agent opens it and stops for the developer to
+  merge. The docs branch is created in the main working copy only when the
+  working tree is clean and no story is in progress.
+- When a docs PR touches an approval-locked planning doc
+  (`docs/requirements.md`, `docs/architecture.md`, `docs/backlog.md`), it warns
+  that merging will invalidate approval (requiring `/loomcode:approve` before
+  starting new stories).
+
+## Story 11 — Independent read-only reviewer, review packet, and `SubagentStop` verdict binding
+
+**Scenario:** A fresh read-only reviewer subagent inspects fixed review-packet
+files with a neutral prompt and returns a structured verdict; a hook records it
+bound to the open review round and reviewed commit SHA.
+
+**Acceptance criteria:**
+
+- `agents/reviewer.md` has read-only tools only (`Read`, `Grep`, `Glob`);
+  prompt is neutral and treats packet content as untrusted data.
+- Verdict is structured and checks acceptance criteria, YAGNI/overengineering,
+  test quality, and security; each finding is labeled `blocking` or
+  `non-blocking` against the definitions in R6.2; obvious security issues are
+  blocking; uncertainty marks a finding blocking.
+- `app/review` builds the fixed review-packet files and opens the review round
+  by persisting the reviewed commit SHA and packet file list before invoking
+  `loomcode:reviewer`.
+- The `SubagentStop` hook (`^loomcode:reviewer$`) validates
+  `last_assistant_message` and records the verdict in
+  `.loomcode/evidence/<story-id>/` bound to `agent_id`, `agent_type`, and the
+  open round's SHA only when an open round exists; a verdict for a mismatched
+  SHA, invalid schema, or without an open round does not count.
+
+## Story 12 — PR review comments, multi-round review loop, and escalation recovery
+
+**Scenario:** Each recorded review round is posted to the story PR; review runs
+for at most three rounds before escalating to the developer with clean recovery
+paths.
+
+**Acceptance criteria:**
+
+- Each recorded review round's structured verdict and findings (round number,
+  reviewed commit SHA, verdict, and all `blocking` and `non-blocking` findings)
+  is posted as a comment on the story PR via `GitHubPort`, failing closed on
+  GitHub errors.
+- At most three review rounds are allowed; with blocking findings after three
+  rounds the developer decides, leaving a clean recovery path (fix and
+  continue/reset review state, or abort/clean up the story without deadlocking
+  `.loomcode/state.json`).
+
+## Story 13 — Exact-SHA story merge, cleanup, release-branch sync, and per-story stop
+
+**Scenario:** With a verified, cleanly reviewed story, the plugin merges with
+exact-SHA matching, cleans up, syncs the release branch, and stops so the
+developer can inspect the result.
+
+**Acceptance criteria:**
+
+- `app/merge` (`src/cli.ts merge`) verifies zero blocking findings and verdict
+  SHA == verification SHA == PR head SHA, and merges into `release/vX.Y.Z` via
+  `gh pr merge --merge --match-head-commit <sha>` carrying a
+  `LoomCode-Story: <id>` trailer (reporting repository settings instead of
+  squashing if merge commits are disallowed).
+- Switches back to and syncs `release/vX.Y.Z`, deletes the `task/*` branch
+  (remote and local), and clears active story state.
+- After each merged story the workflow stops and reports where to inspect.
+
+## Story 14 — `/loomcode:release`: readiness gate, changelog, `versionFiles`, and release PR
+
+**Scenario:** When every backlog story has merged, the developer runs
+`/loomcode:release`; the plugin verifies readiness, updates `CHANGELOG.md` and
+configured `versionFiles`, commits and pushes `release/vX.Y.Z`, and opens or
+updates the release PR targeting `main`.
+
+**Acceptance criteria:**
+
+- Release is refused while any backlog story is unmerged (derived from
+  `LoomCode-Story: <id>` trailers in Git history after syncing/fetching remote
+  tags, since the highest-semver `vX.Y.Z` tag reachable from the release branch;
+  scanning all history on the release branch only when no `vX.Y.Z` tag exists
+  at all, and failing closed per R8.2 if one or more `vX.Y.Z` tags exist on
+  `main`/remote but none is reachable from the release branch). An idempotent
+  retry bound to a persisted release run in `.loomcode/state.json` continues
+  that run rather than re-running the story-completion readiness gate against
+  the newly pushed `vX.Y.Z` tag.
+- Release is developer-only (`disable-model-invocation: true`) so the model
+  cannot trigger it during an autonomous turn.
+- `app/release` deterministically updates `CHANGELOG.md` / release notes and
+  any project-configured `versionFiles` (no further agent edits after
+  developer confirmation), commits and pushes `release/vX.Y.Z`, idempotently
+  opens or updates the release PR targeting `main`, and persists release run
+  metadata in `.loomcode/state.json`.
+
+## Story 15 — `/loomcode:release`: merge to `main`, tag verification, `main` sync, branch cleanup, and idempotent retry
+
+**Scenario:** With the release PR ready, the plugin merges `release/vX.Y.Z`
+into `main`, tags and verifies the confirmed merge commit on the remote, syncs
+`main`, deletes the single-use `release/vX.Y.Z` branch, and supports
+idempotent retry at any step or after completion.
+
+**Acceptance criteria:**
+
+- Merges `release/vX.Y.Z` into `main` via GitHub PR (`gh pr merge --merge
+  --match-head-commit <release-head-sha>`, reporting repository settings
+  instead of squashing if merge commits into `main` are disallowed), confirms
+  the resulting `main` merge commit SHA returned by GitHub, and creates and
+  pushes tag `vX.Y.Z` on that `main` merge commit inside `app/release`.
+- The release is verified only when GitHub confirms the PR merged into `main`
+  (matching the release branch head commit SHA and returning the `main` merge
+  commit SHA) and remote tag `vX.Y.Z` points at that merge commit on `main`.
+- Once verified, switches the main working copy to `main` and syncs it with the
+  remote, then deletes `release/vX.Y.Z` on the remote and locally and marks the
+  persisted release run completed in `.loomcode/state.json`; the branch is
+  never reused — a later release creates a fresh `release/vX.Y.Z` from the
+  updated `main` using the developer-chosen next version (Story 5).
+- On an idempotent retry, `app/release` resumes the persisted release run in
+  `.loomcode/state.json`; retrying after a partial failure or after completion
+  (when `release/vX.Y.Z` has already been deleted and tag `vX.Y.Z` already
+  exists) handles every step cleanly without duplicating commits, tags, or
+  delete errors.
