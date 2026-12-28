@@ -1,0 +1,119 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { readFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+
+const root = resolve(import.meta.dirname, "../..");
+
+async function read(path: string): Promise<string> {
+  return readFile(join(root, path), "utf8");
+}
+
+describe("plan command and skill", () => {
+  it("exposes /loomcode:plan as a command wired to the plan skill", async () => {
+    const command = await read("commands/plan.md");
+    assert.match(command, /^---\ndescription: .+\n---\n/);
+    assert.match(command, /loomcode:plan/);
+    assert.doesNotMatch(command, /disable-model-invocation:\s*true/);
+
+    const skill = await read("skills/plan/SKILL.md");
+    assert.match(skill, /^---\nname: plan\ndescription: .+\n---\n/);
+  });
+
+  it("guides brainstorming and grill-me-style clarification before drafting", async () => {
+    const skill = await read("skills/plan/SKILL.md");
+    assert.match(skill, /brainstorm/i);
+    assert.match(skill, /functional/i);
+    assert.match(skill, /non-functional/i);
+    assert.match(skill, /alternative/i);
+    assert.match(skill, /tradeoff|trade-off/i);
+    assert.match(skill, /out-of-scope|out of scope/i);
+    assert.match(skill, /lean/i);
+    assert.match(skill, /prerequisite/i);
+    assert.match(skill, /recommend/i);
+    assert.match(skill, /grill-me/i);
+    assert.match(skill, /design reference only/i);
+    assert.match(skill, /dependency/i);
+    assert.match(skill, /confirm/i);
+    assert.match(skill, /inspect/i);
+  });
+
+  it("reuses the idempotent init flow when the layout is missing", async () => {
+    const plan = await read("skills/plan/SKILL.md");
+    assert.match(plan, /loomcode\.config\.json/);
+    assert.match(plan, /init/i);
+    assert.match(plan, /idempotent/i);
+    assert.match(plan, /loomcode:init/);
+    assert.match(plan, /preserv|untouched/i);
+
+    const initSkill = await read("skills/init/SKILL.md");
+    assert.match(initSkill, /^---\nname: init\ndescription: .+\n---\n/);
+
+    const command = await read("commands/init.md");
+    assert.match(command, /^---\ndescription: .+\n---\n/);
+    assert.match(command, /loomcode:init/);
+  });
+
+  it("ships requirements, thin architecture, and vertical backlog templates", async () => {
+    const requirements = await read("skills/plan/references/requirements-template.md");
+    assert.match(requirements, /acceptance criteria/i);
+    assert.match(requirements, /functional/i);
+    assert.match(requirements, /non-functional/i);
+    assert.match(requirements, /in scope/i);
+    assert.match(requirements, /out of scope/i);
+    assert.match(requirements, /requirement id/i);
+    assert.doesNotMatch(requirements, /^\s*Status\s*:/im);
+
+    const architecture = await read("skills/plan/references/architecture-template.md");
+    assert.match(architecture, /thin architecture/i);
+    assert.match(architecture, /hard-to-reverse|hard to reverse/i);
+    assert.match(architecture, /runtime and stack/i);
+    assert.match(architecture, /module skeleton|layered design/i);
+    assert.match(architecture, /state location/i);
+    assert.match(architecture, /packaging/i);
+    assert.match(architecture, /security/i);
+    assert.match(architecture, /docs\/design\/<module>\.md/);
+    assert.match(architecture, /not (?:their )?internals/i);
+    assert.doesNotMatch(architecture, /^\s*Status\s*:/im);
+
+    const backlog = await read("skills/plan/references/backlog-template.md");
+    assert.match(backlog, /vertical/i);
+    assert.match(backlog, /Walking Skeleton/i);
+    assert.match(backlog, /Scenario:/);
+    assert.match(backlog, /Acceptance criteria:/);
+    assert.match(backlog, /requirements? i|requirement references/i);
+    assert.match(backlog, /focused PR|one PR/i);
+    assert.match(backlog, /behavior/i);
+    assert.match(backlog, /refactor/i);
+    assert.match(backlog, /docs/i);
+    assert.match(backlog, /greenfield/i);
+    assert.match(backlog, /toolchain/i);
+    assert.match(backlog, /confirmed check commands/i);
+    assert.match(backlog, /red-test/i);
+    assert.doesNotMatch(backlog, /^\s*Status\s*:/im);
+  });
+
+  it("never approves its own output and keeps status out of documents", async () => {
+    const skill = await read("skills/plan/SKILL.md");
+    assert.doesNotMatch(skill, /src\/cli\.ts"?\s+approve\b/);
+    assert.match(skill, /never (?:call|invoke)[^\n]*approve/i);
+    assert.match(skill, /loomcode\.approvals\.json/);
+    assert.match(skill, /status field/i);
+    assert.match(skill, /derived/i);
+    assert.match(skill, /hash/i);
+    assert.match(skill, /draft/i);
+    assert.match(skill, /stale/i);
+  });
+
+  it("handles unapproved revisions and approved requirements changes", async () => {
+    const skill = await read("skills/plan/SKILL.md");
+    assert.match(skill, /re-run|re-running/i);
+    assert.match(skill, /proposed changes/i);
+    assert.match(skill, /never silently overwrite|silently overwrite/i);
+    assert.match(skill, /requirements change/i);
+    assert.match(skill, /impact/i);
+    assert.match(skill, /\/loomcode:approve/);
+    assert.match(skill, /story is in progress/i);
+    assert.match(skill, /working tree is dirty/i);
+  });
+});
