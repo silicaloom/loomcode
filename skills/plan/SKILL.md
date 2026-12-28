@@ -57,7 +57,16 @@ Keep these rules:
 ## 5. Approval and document status
 
 - Planning never approves its own output. Never call or invoke the approve CLI subcommand or `/loomcode:approve`, never write or modify `loomcode.approvals.json`, and do not commit or push an approval.
-- Planning documents carry no embedded status field (`Status:` or similar). Approval state is derived from content hashes in `loomcode.approvals.json` compared with current document contents: no record means draft, all recorded hashes match means approved, and any mismatch means stale/needs re-approval. When deterministic hash comparison is available, use that derived state; until then, conservatively treat the presence of an approval record as an approved baseline.
+- Planning documents carry no embedded status field (`Status:` or similar). Derive approval state deterministically from `loomcode.approvals.json` hashes versus current document contents by running the read-only check from the repository root:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/src/cli.ts" approval-status
+```
+
+- `Approval state: draft` (or no record) means the documents are unapproved drafts;
+- `Approval state: approved` means all recorded hashes match current contents;
+- `Approval state: stale` means at least one approved file changed or is missing; list the drifted files and follow the requirements-change flow below.
+  This read-only command never edits approval state; never call the developer-only `approve` CLI subcommand.
 - Stop after writing or updating drafts: summarize the files, open questions, and in/out-of-scope decisions, and wait for developer review. Do not commit or push docs unless the developer asks.
 
 ## 6. Re-running plan

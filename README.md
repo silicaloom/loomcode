@@ -35,9 +35,35 @@ claude --plugin-dir .
 | ------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `/loomcode:init`    | Available          | Create `loomcode.config.json` and `.loomcode/`, update `.gitignore` idempotently, and record developer-confirmed project checks (greenfield repositories keep `checks: []`).           |
 | `/loomcode:plan`    | Available          | Brainstorm and clarify an idea, ensure the layout is initialized idempotently, and draft `docs/requirements.md`, `docs/architecture.md`, and `docs/backlog.md` without approving them. |
-| `/loomcode:approve` | Planned for v0.1.0 | Developer-only: record content-hash approval of the planning docs and config.                                                                                                          |
+| `/loomcode:approve` | Available          | Developer-only: record content-hash approval of the planning docs and config, commit and push `loomcode.approvals.json` to the active base branch, and invalidate approval on drift.   |
 | `/loomcode:story`   | Planned for v0.1.0 | Start the next backlog story on a `task/*` branch and run the story loop.                                                                                                              |
 | `/loomcode:release` | Planned for v0.1.0 | Developer-only: verify all stories merged and release `vX.Y.Z`.                                                                                                                        |
+
+## Recommended Claude Code permission rules
+
+LoomCode keeps its developer-only CLI subcommands out of autonomous AI turns
+while leaving the developer-invoked `/loomcode:approve` and `/loomcode:release`
+commands usable. Add explicit confirmation (`ask`) rules for their Bash
+invocations to your Claude Code `settings.json`:
+
+```json
+{
+  "permissions": {
+    "ask": ["Bash(node *src/cli.ts*approve*)", "Bash(node *src/cli.ts*release*)"]
+  }
+}
+```
+
+The wildcards absorb the plugin install path and shell quoting because
+`${CLAUDE_PLUGIN_ROOT}` is not expanded in `settings.json` permission rules.
+These rules prompt for confirmation before an autonomous turn can invoke the
+developer-only subcommands and also prompt once when the developer-invoked
+command runs the CLI; the read-only `approval-status` check does not match
+these rules and remains usable for validation. LoomCode also registers a
+path-based `PreToolUse` hook that blocks AI file-tool writes to
+`loomcode.approvals.json` and `.loomcode/` without inspecting shell commands;
+shell-level protection remains delegated to Claude Code permissions and
+sandboxing.
 
 ## Development
 

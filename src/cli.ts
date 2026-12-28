@@ -1,5 +1,6 @@
 import { FsNode } from "./adapters/fs-node.ts";
 import { GitCli } from "./adapters/git-cli.ts";
+import { approveProject, checkApproval } from "./app/approve.ts";
 import { initProject } from "./app/init.ts";
 import type { CheckInput } from "./core/config.ts";
 
@@ -7,7 +8,9 @@ const USAGE = [
   "Usage: loomcode <command> [options]",
   "",
   "Commands:",
-  "  init    Initialize LoomCode in the current repository",
+  "  init             Initialize LoomCode in the current repository",
+  "  approve          Record content-hash approval (developer-only)",
+  "  approval-status  Report derived approval state (read-only)",
   "",
   "Init options:",
   "  --check <kind>:<name>=<shell command>    Record a confirmed check (repeatable)",
@@ -66,49 +69,117 @@ function parseInitArgs(
   return { ok: true, checks };
 }
 
-async function main(argv: string[]): Promise<number> {
-  const [command, ...args] = argv;
-  if (command !== "init") {
-    process.stderr.write(`${USAGE}\n`);
-    return 1;
+function rejectOptions(args: string[]): string | null {
+  const first = args[0];
+  if (first !== undefined) {
+    return `Unknown option: ${first}`;
   }
+  return null;
+}
 
+async function runInit(args: string[]): Promise<number> {
   const parsedArgs = parseInitArgs(args);
   if (!parsedArgs.ok) {
     process.stderr.write(`Error: ${parsedArgs.error}\n${USAGE}\n`);
     return 1;
   }
 
-  try {
-    const result = await initProject({ fs: new FsNode(), git: new GitCli() }, process.cwd(), {
-      checks: parsedArgs.checks,
-    });
-    if (!result.ok) {
-      process.stderr.write(`Error: ${result.message}\n`);
-      return 1;
-    }
-
-    const lines = [`Initialized LoomCode at ${result.root}`];
-    for (const path of result.created) {
-      lines.push(`  created ${path}`);
-    }
-    for (const path of result.preserved) {
-      lines.push(`  preserved ${path}`);
-    }
-    for (const path of result.updated) {
-      lines.push(`  updated ${path}`);
-    }
-    for (const check of result.recordedChecks) {
-      lines.push(`  recorded check ${check.name} (${check.kind}): ${check.command}`);
-    }
-    lines.push(`  ${result.gitignoreUpdated ? "updated" : "unchanged"} .gitignore`);
-    process.stdout.write(`${lines.join("\n")}\n`);
-    return 0;
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    process.stderr.write(`Error: ${detail}\n`);
+  const result = await initProject({ fs: new FsNode(), git: new GitCli() }, process.cwd(), {
+    checks: parsedArgs.checks,
+  });
+  if (!result.ok) {
+    process.stderr.write(`Error: ${result.message}\n`);
     return 1;
   }
+
+  const lines = [`Initialized LoomCode at ${result.root}`];
+  for (const path of result.created) {
+    lines.push(`  created ${path}`);
+  }
+  for (const path of result.preserved) {
+    lines.push(`  preserved ${path}`);
+  }
+  for (const path of result.updated) {
+    lines.push(`  updated ${path}`);
+  }
+  for (const check of result.recordedChecks) {
+    lines.push(`  recorded check ${check.name} (${check.kind}): ${check.command}`);
+  }
+  lines.push(`  ${result.gitignoreUpdated ? "updated" : "unchanged"} .gitignore`);
+  process.stdout.write(`${lines.join("\n")}\n`);
+  return 0;
 }
 
-process.exitCode = await main(process.argv.slice(2));
+async function runApprove(args: string[]): Promise<number> {
+  const optionError = rejectOptions(args);
+  if (optionError !== null) {
+    process.stderr.write(`Error: ${optionError}\n${USAGE}\n`);
+    return 1;
+  }
+
+  const result = await approveProject({ fs: new FsNode(), git: new GitCli() }, process.cwd());
+  if (!result.ok) {
+    process.stderr.write(`Error: ${result.message}\n`);
+    return 1;
+  }
+
+  const lines = [
+    `Approval recorded at ${result.root}`,
+    `  base branch ${result.baseBranch}`,
+    ...Object.entries(result.files).map(([path, hash]) => `  ${path} ${hash}`),
+    `  ${result.recordPath} ${result.committed ? "committed" : "already up to date"}`,
+    `  pushed ${result.baseBranch} to origin`,
+  ];
+  process.stdout.write(`${lines.join("\n")}\n`);
+  return 0;
+}
+
+async function runApprovalStatus(args: string[]): Promise<number> {
+  const optionError = rejectOptions(args);
+  if (optionError !== null) {
+    process.stderr.write(`Error: ${optionError}\n${USAGE}\n`);
+    return 1;
+  }
+
+  const result = await checkApproval({ fs: new FsNode(), git: new GitCli() }, process.cwd());
+  if (!result.ok) {
+    process.stderr.write(`Error: ${result.message}\n`);
+    return 1;
+  }
+
+  const lines = [`Approval state: ${result.status}`];
+  if (result.status === "draft") {
+    lines.push("  no approval record at loomcode.approvals.json");
+  }
+  for (const path of result.drifted) {
+    lines.push(`  drifted ${path}`);
+  }
+  if (result.status === "approved") {
+    lines.push("  all approved files match recorded hashes");
+  }
+  process.stdout.write(`${lines.join("\n")}\n`);
+  return result.status === "approved" ? 0 : 1;
+}
+
+async function main(argv: string[]): Promise<number> {
+  const [command, ...args] = argv;
+  if (command === "init") {
+    return runInit(args);
+  }
+  if (command === "approve") {
+    return runApprove(args);
+  }
+  if (command === "approval-status") {
+    return runApprovalStatus(args);
+  }
+  process.stderr.write(`${USAGE}\n`);
+  return 1;
+}
+
+try {
+  process.exitCode = await main(process.argv.slice(2));
+} catch (error) {
+  const detail = error instanceof Error ? error.message : String(error);
+  process.stderr.write(`Error: ${detail}\n`);
+  process.exitCode = 1;
+}

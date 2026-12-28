@@ -43,10 +43,10 @@ deterministic changes still belong to the stories that introduce them.
 - Planning templates carry no status field. Approval state is derived from
   `loomcode.approvals.json` hashes versus current contents (no record = draft,
   match = approved, mismatch = stale), so approval never edits a document.
-- Story 3 does not introduce hashing or approval code (Story 4 owns
-  `core/approval`). Until that exists, the skill conservatively treats the
-  presence of an approval record as an approved baseline; Story 4 must update
-  this skill to use the deterministic derived state.
+- The plan skill reads the deterministic derived state through the read-only
+  `loomcode approval-status` CLI subcommand and reports draft, approved, stale,
+  or drifted files. It never calls the developer-only `approve` subcommand or
+  writes approval state.
 - LoomCode's own approval-locked planning docs also carry no embedded status
   field; the legacy `Status: Approved` lines were removed in a docs-only
   cleanup matching this rule.

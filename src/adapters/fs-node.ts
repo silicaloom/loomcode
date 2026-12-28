@@ -1,6 +1,7 @@
 import {
   mkdir as fsMkdir,
   readFile as fsReadFile,
+  rm as fsRm,
   stat,
   writeFile as fsWriteFile,
 } from "node:fs/promises";
@@ -29,5 +30,9 @@ export class FsNode implements FsPort {
 
   async mkdir(path: string): Promise<void> {
     await fsMkdir(path, { recursive: true });
+  }
+
+  async remove(path: string): Promise<void> {
+    await fsRm(path, { force: true });
   }
 }
