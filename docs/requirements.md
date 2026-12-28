@@ -99,8 +99,17 @@ whatever its configured check commands are (R2.2).
 ## 3. Planning (`/loomcode:plan`)
 
 - **R3.1** [target] Given an idea in any language, the AI inspects the existing
-  repository before asking questions, settles prerequisite decisions before
-  dependent ones, and recommends an answer for each open item (grill-me style).
+  repository before asking questions, actively expands the idea through
+  brainstorming (functional and non-functional candidates, alternatives,
+  tradeoffs, and explicit in-scope/out-of-scope cuts), settles prerequisite
+  decisions before dependent ones, and recommends an answer for each open item
+  (grill-me style). Every included requirement is confirmed by the developer
+  and brainstorming favors the leanest scope that proves the idea. If the
+  project layout is not initialized, `/loomcode:plan` first runs the same
+  idempotent init flow as `/loomcode:init` (layout creation and, when the
+  repository has a toolchain, the same inspection and developer-confirmed
+  checks); `/loomcode:init` remains available on its own, and re-running init
+  or plan never overwrites existing config, checks, or evidence.
 - **R3.2** [target] Planning produces three drafts under `docs/`:
   - `docs/requirements.md`: every requirement has observable acceptance
     criteria.
@@ -119,6 +128,17 @@ whatever its configured check commands are (R2.2).
     criteria and its requirement references, and fits one focused PR cycle.
 - **R3.3** [target] Planning stops for developer review. It never approves its
   own output.
+- **R3.4** [target] Re-running `/loomcode:plan` is safe and state-aware. On
+  unapproved/draft planning documents it revises the drafts after showing the
+  proposed changes and developer confirmation, without silently overwriting
+  developer edits. On approved planning documents (recorded hashes match
+  current contents, R4.2) it behaves as a requirements change: it clarifies
+  the change and its impact on requirements, architecture and backlog, updates
+  the documents only after confirmation, and leaves approval stale so
+  `/loomcode:approve` is required before new stories start (R8.1). Planning
+  never writes or approves `loomcode.approvals.json` itself, and does not
+  modify already-approved planning documents in place while a story is in
+  progress or the working tree is dirty.
 
 ## 4. Single approval (`/loomcode:approve`)
 
@@ -131,6 +151,10 @@ whatever its configured check commands are (R2.2).
   a clone and is visible in Git history. Any later edit to an approved file
   invalidates approval and blocks starting new stories until re-approval. On a
   fresh clone, existing approval is still checked against the recorded hashes.
+  Approval status is derived from this comparison rather than embedded in the
+  planning documents—no record means draft, all recorded hashes matching means
+  approved, and any mismatch means stale/needs re-approval—so recording
+  approval never edits a planning document.
   For a greenfield project whose config was approved with `checks: []`, the
   Walking Skeleton story may record confirmed checks into
   `loomcode.config.json` as part of its deliverable; this makes the prior

@@ -226,6 +226,10 @@ loomcode.approvals.json     tracked approval record: content hashes of the
   therefore still carries the approval hashes; a docs PR that edits a planning
   file leaves them stale, which blocks new stories until the developer
   re-approves.
+- **Planning documents carry no approval status field:** draft/approved/stale
+  state is derived by comparing `loomcode.approvals.json` hashes with current
+  planning-document contents, so recording approval never edits a planning
+  document.
 - `loomcode.config.json` includes optional `versionFiles` (default `[]`; set
   to `[".claude-plugin/plugin.json"]` in LoomCode's own config) for
   deterministic release version bumping.
@@ -277,6 +281,10 @@ loomcode.approvals.json     tracked approval record: content hashes of the
   edited by the developer, and populated with confirmed checks by the Walking
   Skeleton story in a greenfield project; `loomcode.approvals.json` is written
   by `/loomcode:approve`.
+- `/loomcode:init` remains a standalone command. `/loomcode:plan` reuses the
+  same idempotent init flow when `loomcode.config.json` is absent and never
+  overwrites an existing layout; re-planning approved documents is a
+  requirements change that leaves approval stale until re-approval.
 - Verification and review verdicts are produced by plugin code
   (`loomcode verify` and the `SubagentStop` hook) and bound to the commit SHA
   and config hash they observed. Red-test evidence is recorded by

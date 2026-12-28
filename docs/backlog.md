@@ -12,7 +12,7 @@ LoomCode itself, target = any project LoomCode is used on).
 | --- | --- | --- | --- | --- |
 | 1 | Walking Skeleton: loadable plugin, repo foundation, and `/loomcode:init` layout | behavior | `[plugin]`, `[target]` | R1.1–R1.5, R2.1, R2.3, R2.4, R9.1 |
 | 2 | `/loomcode:init`: language-agnostic confirmed checks and secret-scan default | behavior | `[target]` | R2.2–R2.4, R2.5, R5.7 |
-| 3 | `/loomcode:plan`: clarified requirements, thin architecture, and vertical backlog | behavior | `[target]` | R2.2, R3.1–R3.3 |
+| 3 | `/loomcode:plan`: clarified requirements, thin architecture, and vertical backlog | behavior | `[target]` | R2.2, R3.1–R3.4 |
 | 4 | `/loomcode:approve`: content-hash approval and drift invalidation | behavior | `[target]` | R4.1–R4.3, R8.1, R8.4 |
 | 5 | `/loomcode:story`: `task/*` branch lifecycle, clean-tree gate, and Git-derived progress | behavior | `[target]` | R5.1, R7.4, R8.2 |
 | 6 | Plugin verification (`loomcode verify`) and SHA/config-hash evidence | behavior | `[target]` | R5.6, R8.2, R8.3 |
@@ -112,20 +112,40 @@ toolchain and records the confirmed checks.
 
 ## Story 3 — `/loomcode:plan`: clarified requirements, thin architecture, and vertical backlog
 
-**Scenario:** The developer runs `/loomcode:plan` with an idea; the AI inspects
-the repo, asks prerequisite-first questions with recommendations, and writes
-draft `docs/requirements.md`, `docs/architecture.md`, and `docs/backlog.md`.
+**Scenario:** The developer runs `/loomcode:plan` with an idea; if the project
+is not initialized it first creates the layout idempotently through the same
+flow as `/loomcode:init`, then the AI inspects the repo, brainstorms and
+expands the idea, asks prerequisite-first questions with recommendations, and
+writes draft `docs/requirements.md`, `docs/architecture.md`, and
+`docs/backlog.md`.
 
 **Acceptance criteria:**
 
-- Skill guides prerequisite-first, recommendation-per-item clarification.
+- Skill guides brainstorming and expansion of the developer's idea into
+  functional and non-functional requirement candidates, alternatives,
+  tradeoffs, and explicit in-scope/out-of-scope cuts, then prerequisite-first,
+  grill-me-style questioning (design reference only, no external skill
+  dependency) with one recommendation per open item; included requirements are
+  developer-confirmed and scope stays lean.
 - Drafts follow the structure in the plugin's document templates: requirements
   with observable acceptance criteria, thin architecture fixing only
   hard-to-reverse constraints, backlog starting with a Walking Skeleton.
 - For a greenfield project, the drafted backlog's Walking Skeleton story
   explicitly includes scaffolding the minimal toolchain and recording confirmed
   check commands (R2.2).
-- Planning never approves its own output.
+- If `loomcode.config.json` is missing, `/loomcode:plan` first runs the
+  idempotent init flow (same layout creation and, in repositories with a
+  toolchain, the same check inspection and developer confirmation as
+  `/loomcode:init`); an existing layout, config, checks and evidence are
+  preserved untouched and `/loomcode:init` remains available independently.
+- Planning never approves its own output: it does not call the approve CLI or
+  write `loomcode.approvals.json`; documents carry no embedded status field
+  and draft/approved/stale state is derived from the approval record's content
+  hashes. Re-running plan revises unapproved drafts after showing proposed
+  changes and confirmation; on approved documents it behaves as a requirements
+  change (clarify impact, update only after confirmation, leave approval stale
+  for `/loomcode:approve`, and do not edit approved documents in place while a
+  story is in progress or the working tree is dirty).
 
 ## Story 4 — `/loomcode:approve`: content-hash approval and drift invalidation
 
@@ -143,6 +163,10 @@ starting a new story until re-approval.
   tracked `loomcode.approvals.json`, and commits and pushes it to the active
   base branch (`release/vX.Y.Z` when present, otherwise `main`), so approval
   survives a clone.
+- Approval state is derived by comparing the recorded hashes with current file
+  contents (no record = draft, all match = approved, any mismatch =
+  stale/needs re-approval); planning documents carry no embedded status field,
+  so recording approval never edits them.
 - A gate check used by story start reports invalidation when any approved file
   drifts; a fresh clone still sees the recorded hashes.
 - Re-approving over a changed file replaces the recorded hashes.
