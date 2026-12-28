@@ -381,8 +381,9 @@ developer can inspect the result.
 **Acceptance criteria:**
 
 - `app/merge` (`src/cli.ts merge`) verifies zero blocking findings, a complete
-  non-blocking disposition record for the current round (R6.5), and verdict
-  SHA == verification SHA == PR head SHA, and merges into `release/vX.Y.Z` via
+  non-blocking disposition record for the current round with no
+  `reclassified-blocking` disposition (R6.5), and verdict SHA == verification
+  SHA == PR head SHA, and merges into `release/vX.Y.Z` via
   `gh pr merge --merge --match-head-commit <sha>` carrying a
   `LoomCode-Story: <id>` trailer (reporting repository settings instead of
   squashing if merge commits are disallowed).

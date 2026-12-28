@@ -136,7 +136,7 @@ listed are chosen by the story that first needs them.
 | `app/push` | App | Run pre-push secret scan and push via `GitPort`. |
 | `app/pr` | App | Idempotent story PR open/update with inlined evidence summaries, and `docs/*` PR open/update via `loomcode pr --docs`. |
 | `app/review` | App | Build the fixed review packet, open a review round bound to the reviewed commit SHA; record, validate, and post a reviewer verdict to the story PR; record and post the authoring agent's per-finding non-blocking triage dispositions. |
-| `app/merge` | App | Exact-SHA merge (explicit merge commit with `LoomCode-Story` trailer), verify the verdict and complete non-blocking disposition record, cleanup, release-branch sync, per-story stop. |
+| `app/merge` | App | Exact-SHA merge (explicit merge commit with `LoomCode-Story` trailer), verify the verdict, zero blocking findings, and a complete non-blocking disposition record with no `reclassified-blocking` disposition, cleanup, release-branch sync, per-story stop. |
 | `app/release` | App | Changelog, merge to `main`, tag, delete release branch, idempotent retry. |
 | `hooks/claude-code` | Entrypoint | Claude Code hook stdin/stdout mapping, simple path-based `PreToolUse` guard against AI tool writes to approval/state/evidence paths (no shell parsing), and verdict capture at `SubagentStop`. |
 | `cli` | Entrypoint | `loomcode <command>` dispatch. |
@@ -340,7 +340,7 @@ loomcode.approvals.json     tracked approval record: content hashes of the
   `deferred`, or `reclassified-blocking`) in evidence and on the story PR.
   `app/merge` verifies verdict SHA == verification SHA == PR head SHA, zero
   blocking findings, and a disposition record covering every non-blocking
-  finding of the current round.
+  finding of the current round with no `reclassified-blocking` disposition.
 - **Secret scan:** default on inside `loomcode push` (configurable); scans
   added diff lines with pattern matching; findings report file/line and never
   echo full secret values.
