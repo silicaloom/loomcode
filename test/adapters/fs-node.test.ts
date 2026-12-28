@@ -37,4 +37,15 @@ describe("adapters/fs-node", () => {
     const fs = new FsNode();
     await assert.rejects(fs.readFile(join(dir, "missing.txt")));
   });
+
+  it("removes existing and missing files without failing", async () => {
+    const dir = await makeTempDir();
+    dirs.push(dir);
+    const fs = new FsNode();
+    const file = join(dir, "temporary.txt");
+    await fs.writeFile(file, "bye\n");
+    await fs.remove(file);
+    assert.equal(await fs.exists(file), false);
+    await fs.remove(file);
+  });
 });

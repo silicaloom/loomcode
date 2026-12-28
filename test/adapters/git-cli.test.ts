@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
-import { mkdir } from "node:fs/promises";
+import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { GitCli } from "../../src/adapters/git-cli.ts";
 import { initGitRepo, makeTempDir, removeTempDir, runGit } from "../helpers/temp.ts";
@@ -10,7 +10,103 @@ afterEach(async () => {
   await Promise.all(dirs.splice(0).map(removeTempDir));
 });
 
+async function makeCommittedRepo(branch = "main"): Promise<string> {
+  const dir = await makeTempDir();
+  dirs.push(dir);
+  assert.equal((await runGit(["init", "-q", "-b", branch], dir)).code, 0);
+  assert.equal((await runGit(["config", "user.email", "test@example.com"], dir)).code, 0);
+  assert.equal((await runGit(["config", "user.name", "Test Developer"], dir)).code, 0);
+  assert.equal((await runGit(["config", "commit.gpgsign", "false"], dir)).code, 0);
+  await writeFile(join(dir, "file.txt"), "initial\n");
+  assert.equal((await runGit(["add", "."], dir)).code, 0);
+  assert.equal((await runGit(["commit", "-q", "-m", "initial"], dir)).code, 0);
+  return dir;
+}
+
 describe("adapters/git-cli", () => {
+  it("reports the current branch, branches, and detached HEAD", async () => {
+    const dir = await makeCommittedRepo();
+    const git = new GitCli();
+    assert.equal(await git.getCurrentBranch(dir), "main");
+    assert.deepEqual(await git.getBranchNames(dir), ["main"]);
+
+    const detached = await runGit(["checkout", "-q", "--detach", "HEAD"], dir);
+    assert.equal(detached.code, 0, detached.stderr);
+    assert.equal(await git.getCurrentBranch(dir), null);
+
+    const branch = await runGit(["checkout", "-q", "-b", "release/v0.1.0"], dir);
+    assert.equal(branch.code, 0, branch.stderr);
+    assert.deepEqual(await git.getBranchNames(dir), ["main", "release/v0.1.0"]);
+    assert.equal(await git.getCurrentBranch(dir), "release/v0.1.0");
+  });
+
+  it("includes remote branch names without origin/HEAD", async () => {
+    const origin = await makeTempDir();
+    dirs.push(origin);
+    assert.equal((await runGit(["init", "--bare", "-q"], origin)).code, 0);
+    const dir = await makeCommittedRepo();
+    assert.equal((await runGit(["remote", "add", "origin", origin], dir)).code, 0);
+    assert.equal((await runGit(["push", "-q", "-u", "origin", "main"], dir)).code, 0);
+    assert.equal((await runGit(["checkout", "-q", "-b", "release/v0.1.0"], dir)).code, 0);
+    assert.equal((await runGit(["push", "-q", "-u", "origin", "release/v0.1.0"], dir)).code, 0);
+    const names = await new GitCli().getBranchNames(dir);
+    assert.deepEqual(names, ["main", "release/v0.1.0"]);
+  });
+
+  it("detects dirty and clean working trees", async () => {
+    const dir = await makeCommittedRepo();
+    const git = new GitCli();
+    assert.equal(await git.isWorkingTreeClean(dir), true);
+    await writeFile(join(dir, "untracked.txt"), "dirty\n");
+    assert.equal(await git.isWorkingTreeClean(dir), false);
+  });
+
+  it("commits only the requested path and fails without leaving it staged", async () => {
+    const dir = await makeCommittedRepo();
+    const git = new GitCli();
+    await writeFile(join(dir, "loomcode.approvals.json"), "{}\n");
+    await writeFile(join(dir, "unrelated.txt"), "keep me uncommitted\n");
+    await git.commitFile(dir, "loomcode.approvals.json", "chore: record approval");
+    const log = await runGit(["log", "-1", "--name-only", "--format=%s"], dir);
+    assert.match(log.stdout, /chore: record approval/);
+    assert.match(log.stdout, /loomcode\.approvals\.json/);
+    assert.doesNotMatch(log.stdout, /unrelated\.txt/);
+    assert.equal(await git.isWorkingTreeClean(dir), false);
+    assert.equal((await runGit(["status", "--porcelain"], dir)).stdout.trim(), "?? unrelated.txt");
+
+    const hook = join(dir, ".git", "hooks", "pre-commit");
+    await writeFile(hook, "#!/bin/sh\nexit 1\n");
+    await chmod(hook, 0o755);
+    await writeFile(join(dir, "loomcode.approvals.json"), '{"changed":true}\n');
+    await assert.rejects(git.commitFile(dir, "loomcode.approvals.json", "chore: fail"));
+    const status = (await runGit(["status", "--porcelain"], dir)).stdout;
+    assert.doesNotMatch(status, /^A |^M /m);
+    assert.match(status, /loomcode\.approvals\.json/);
+  });
+
+  it("pushes a branch to a remote and rejects failures", async () => {
+    const origin = await makeTempDir();
+    dirs.push(origin);
+    assert.equal((await runGit(["init", "--bare", "-q"], origin)).code, 0);
+    const dir = await makeCommittedRepo();
+    assert.equal((await runGit(["remote", "add", "origin", origin], dir)).code, 0);
+    const git = new GitCli();
+    await git.pushBranch(dir, "origin", "main");
+    const refs = await runGit(["branch", "--list"], origin);
+    assert.match(refs.stdout, /main/);
+    await assert.rejects(git.pushBranch(dir, "missing", "main"));
+  });
+
+  it("rejects branch and status queries outside a repository", async () => {
+    const dir = await makeTempDir();
+    dirs.push(dir);
+    const git = new GitCli();
+    assert.equal(await git.getCurrentBranch(dir), null);
+    await assert.rejects(git.getBranchNames(dir));
+    await assert.rejects(git.isWorkingTreeClean(dir));
+    await assert.rejects(git.commitFile(dir, "file.txt", "message"));
+    await assert.rejects(git.pushBranch(dir, "origin", "main"));
+  });
   it("returns null repository root outside a Git repository", async () => {
     const dir = await makeTempDir();
     dirs.push(dir);

@@ -15,6 +15,10 @@ export class InMemoryFs implements FsPort {
     this.seedDir(stripTrailingSlash(path).split("/").slice(0, -1).join("/") || "/");
   }
 
+  removeFile(path: string): void {
+    this.files.delete(stripTrailingSlash(path));
+  }
+
   seedDir(path: string): void {
     let current = stripTrailingSlash(path);
     while (current.length > 0) {
@@ -49,27 +53,55 @@ export class InMemoryFs implements FsPort {
     this.seedDir(path);
   }
 
+  async remove(path: string): Promise<void> {
+    this.removeFile(path);
+  }
+
   file(path: string): string | undefined {
     return this.files.get(stripTrailingSlash(path));
   }
 }
 
+export interface InMemoryGitOptions {
+  currentBranch?: string | null;
+  branchNames?: string[];
+  workingTreeClean?: boolean;
+}
+
+export interface InMemoryGitCalls {
+  getRepositoryRoot: string[];
+  getRemoteUrls: string[];
+  getCurrentBranch: string[];
+  getBranchNames: string[];
+  isWorkingTreeClean: string[];
+  commitFile: Array<{ cwd: string; path: string; message: string }>;
+  pushBranch: Array<{ cwd: string; remote: string; branch: string }>;
+}
+
 export class InMemoryGit implements GitPort {
   readonly root: string | null;
   readonly remoteUrls: string[];
-  readonly calls: { getRepositoryRoot: string[]; getRemoteUrls: string[] };
+  currentBranch: string | null;
+  branchNames: string[];
+  workingTreeClean: boolean;
+  commitError: string | null = null;
+  pushError: string | null = null;
+  readonly calls: InMemoryGitCalls = {
+    getRepositoryRoot: [],
+    getRemoteUrls: [],
+    getCurrentBranch: [],
+    getBranchNames: [],
+    isWorkingTreeClean: [],
+    commitFile: [],
+    pushBranch: [],
+  };
 
-  constructor(
-    root: string | null,
-    remoteUrls: string[],
-    calls: { getRepositoryRoot: string[]; getRemoteUrls: string[] } = {
-      getRepositoryRoot: [],
-      getRemoteUrls: [],
-    },
-  ) {
+  constructor(root: string | null, remoteUrls: string[], options: InMemoryGitOptions = {}) {
     this.root = root;
     this.remoteUrls = remoteUrls;
-    this.calls = calls;
+    this.currentBranch = options.currentBranch === undefined ? "main" : options.currentBranch;
+    this.branchNames = options.branchNames ?? ["main"];
+    this.workingTreeClean = options.workingTreeClean ?? true;
   }
 
   async getRepositoryRoot(cwd: string): Promise<string | null> {
@@ -80,5 +112,34 @@ export class InMemoryGit implements GitPort {
   async getRemoteUrls(cwd: string): Promise<string[]> {
     this.calls.getRemoteUrls.push(cwd);
     return [...this.remoteUrls];
+  }
+
+  async getCurrentBranch(cwd: string): Promise<string | null> {
+    this.calls.getCurrentBranch.push(cwd);
+    return this.currentBranch;
+  }
+
+  async getBranchNames(cwd: string): Promise<string[]> {
+    this.calls.getBranchNames.push(cwd);
+    return [...this.branchNames];
+  }
+
+  async isWorkingTreeClean(cwd: string): Promise<boolean> {
+    this.calls.isWorkingTreeClean.push(cwd);
+    return this.workingTreeClean;
+  }
+
+  async commitFile(cwd: string, relativePath: string, message: string): Promise<void> {
+    this.calls.commitFile.push({ cwd, path: relativePath, message });
+    if (this.commitError !== null) {
+      throw new Error(this.commitError);
+    }
+  }
+
+  async pushBranch(cwd: string, remote: string, branch: string): Promise<void> {
+    this.calls.pushBranch.push({ cwd, remote, branch });
+    if (this.pushError !== null) {
+      throw new Error(this.pushError);
+    }
   }
 }
