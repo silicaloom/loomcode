@@ -36,7 +36,7 @@ later stories are deliberately absent (for example the check-entry schema and
 
 1. Resolve the repository root via `GitPort.getRepositoryRoot(cwd)`. Not being
    in a Git repository fails immediately.
-2. Read all remote URLs via `GitPort.getRemoteUrls(cwd)` and require at least one
+2. Read all remote URLs via `GitPort.getRemoteUrls(root)` and require at least one
    GitHub remote. Online unreachable remotes are not checked in this story.
 3. If `loomcode.config.json` already exists, validate it; invalid JSON or schema
    fails closed before any filesystem writes.

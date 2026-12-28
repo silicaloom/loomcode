@@ -1,0 +1,15 @@
+{
+  "name": "loomcode",
+  "owner": {
+    "name": "SilicaLoom"
+  },
+  "plugins": [
+    {
+      "name": "loomcode",
+      "source": "./",
+      "description": "AI-driven, gate-enforced development workflow plugin for solo developers.",
+      "version": "0.1.0"
+    }
+  ],
+  "description": "LoomCode plugin marketplace: AI-driven, gate-enforced development workflow for solo developers."
+}

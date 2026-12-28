@@ -25,9 +25,13 @@ describe("core/config", () => {
   it("creates fresh default config values", () => {
     const first = createDefaultConfig();
     const second = createDefaultConfig();
-    assert.deepEqual(first, validConfig);
     first.checks.push("changed");
     first.versionFiles.push("package.json");
+    assert.deepEqual(first, {
+      ...validConfig,
+      checks: ["changed"],
+      versionFiles: ["package.json"],
+    });
     assert.deepEqual(second, validConfig);
   });
 

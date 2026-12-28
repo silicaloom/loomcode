@@ -16,12 +16,11 @@ export class InMemoryFs implements FsPort {
   }
 
   seedDir(path: string): void {
-    const normalized = stripTrailingSlash(path);
-    let current = normalized;
+    let current = stripTrailingSlash(path);
     while (current.length > 0) {
       this.dirs.add(current);
       if (current === "/") break;
-      current = current.split("/").slice(0, -1).join("/") || "/";
+      current = current.split("/").slice(0, -1).join("/");
     }
   }
 
@@ -56,14 +55,22 @@ export class InMemoryFs implements FsPort {
 }
 
 export class InMemoryGit implements GitPort {
+  readonly root: string | null;
+  readonly remoteUrls: string[];
+  readonly calls: { getRepositoryRoot: string[]; getRemoteUrls: string[] };
+
   constructor(
-    readonly root: string | null,
-    readonly remoteUrls: string[],
-    readonly calls: { getRepositoryRoot: string[]; getRemoteUrls: string[] } = {
+    root: string | null,
+    remoteUrls: string[],
+    calls: { getRepositoryRoot: string[]; getRemoteUrls: string[] } = {
       getRepositoryRoot: [],
       getRemoteUrls: [],
     },
-  ) {}
+  ) {
+    this.root = root;
+    this.remoteUrls = remoteUrls;
+    this.calls = calls;
+  }
 
   async getRepositoryRoot(cwd: string): Promise<string | null> {
     this.calls.getRepositoryRoot.push(cwd);

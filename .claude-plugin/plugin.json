@@ -1,0 +1,10 @@
+{
+  "name": "loomcode",
+  "version": "0.1.0",
+  "description": "AI-driven, gate-enforced development workflow plugin for solo developers.",
+  "author": {
+    "name": "SilicaLoom"
+  },
+  "license": "MIT",
+  "keywords": ["workflow", "tdd", "verification"]
+}

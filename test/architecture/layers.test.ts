@@ -48,7 +48,7 @@ describe("architecture layer rules", () => {
   });
 
   it("rejects outward and layer-violating imports", () => {
-    const cases: Array<[Record<string, string>, RegExp]> = [
+    const cases: Array<[Record<string, string>, RegExp | "ok"]> = [
       [{ "src/core/a.ts": 'import { x } from "../ports/fs.ts";' }, /layer-dependency/],
       [{ "src/core/a.ts": 'import fs from "node:fs";' }, /node-builtin/],
       [{ "src/core/a.ts": "export const x = process.env.FOO;" }, /process-usage/],
