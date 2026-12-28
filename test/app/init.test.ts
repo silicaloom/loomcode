@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { initProject } from "../../src/app/init.ts";
-import { serializeConfig, createDefaultConfig } from "../../src/core/config.ts";
+import {
+  serializeConfig,
+  createDefaultConfig,
+  parseConfig,
+  type LoomCodeConfig,
+} from "../../src/core/config.ts";
 import { InMemoryFs, InMemoryGit } from "../helpers/memory-deps.ts";
 
 const ROOT = "/repo";
@@ -13,7 +18,7 @@ const customConfig = {
   secretScan: false,
   versionFiles: ["package.json"],
   initialVersion: "v1.2.3",
-};
+} satisfies LoomCodeConfig;
 
 function setup(remotes: string[] = [GITHUB_URL]) {
   const fs = new InMemoryFs();
@@ -138,7 +143,11 @@ describe("app/init", () => {
   });
 
   it("fails closed on an invalid existing config before writing anything", async () => {
-    for (const bad of ["{ not json", JSON.stringify({ checks: [] })]) {
+    for (const bad of [
+      "{ not json",
+      JSON.stringify({ checks: [] }),
+      JSON.stringify({ ...customConfig, checks: [{ name: "lint", kind: "lint", command: "x" }] }),
+    ]) {
       const { fs, git } = setup();
       fs.seedFile(`${ROOT}/loomcode.config.json`, bad);
       const result = await initProject({ fs, git }, ROOT);
@@ -149,5 +158,125 @@ describe("app/init", () => {
       assert.equal(fs.file(`${ROOT}/.gitignore`), undefined);
       assert.equal(fs.dirs.has(`${ROOT}/.loomcode`), false);
     }
+  });
+
+  it("records confirmed checks in a fresh config", async () => {
+    const { fs, git } = setup();
+    const result = await initProject({ fs, git }, ROOT, {
+      checks: [
+        { name: "unit", kind: "test", command: "  cargo test  " },
+        { name: "clippy", kind: "lint", command: "cargo clippy --all-targets" },
+      ],
+    });
+
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    assert.deepEqual(result.recordedChecks, [
+      { name: "unit", kind: "test", command: "cargo test" },
+      { name: "clippy", kind: "lint", command: "cargo clippy --all-targets" },
+    ]);
+    assert.deepEqual(result.updated, []);
+    assert.equal(
+      fs.file(`${ROOT}/loomcode.config.json`),
+      serializeConfig({
+        ...createDefaultConfig(),
+        checks: [
+          { name: "unit", kind: "test", command: "cargo test" },
+          { name: "clippy", kind: "lint", command: "cargo clippy --all-targets" },
+        ],
+      }),
+    );
+  });
+
+  it("populates empty checks on re-run while preserving other settings and evidence", async () => {
+    const { fs, git } = setup();
+    const existing = {
+      checks: [],
+      coverageTarget: 85,
+      secretScan: false,
+      versionFiles: ["Cargo.toml"],
+      initialVersion: "v2.0.0",
+    };
+    fs.seedFile(`${ROOT}/loomcode.config.json`, JSON.stringify(existing, null, 4) + "\n");
+    fs.seedFile(`${ROOT}/.gitignore`, ".loomcode/\n");
+    fs.seedFile(`${ROOT}/.loomcode/evidence/2/note.json`, '{"kept":true}\n');
+
+    const result = await initProject({ fs, git }, ROOT, {
+      checks: [{ name: "test", kind: "test", command: "cargo test" }],
+    });
+
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    assert.deepEqual(result.updated, ["loomcode.config.json"]);
+    assert.deepEqual(result.recordedChecks, [
+      { name: "test", kind: "test", command: "cargo test" },
+    ]);
+    assert.equal(
+      fs.file(`${ROOT}/loomcode.config.json`),
+      serializeConfig({
+        ...existing,
+        checks: [{ name: "test", kind: "test", command: "cargo test" }],
+      }),
+    );
+    const updated = parseConfig(fs.file(`${ROOT}/loomcode.config.json`) ?? "");
+    assert.equal(updated.ok, true);
+    if (!updated.ok) return;
+    assert.equal(updated.config.coverageTarget, 85);
+    assert.equal(updated.config.secretScan, false);
+    assert.deepEqual(updated.config.versionFiles, ["Cargo.toml"]);
+    assert.equal(updated.config.initialVersion, "v2.0.0");
+    assert.equal(fs.file(`${ROOT}/.loomcode/evidence/2/note.json`), '{"kept":true}\n');
+  });
+
+  it("never replaces existing non-empty checks", async () => {
+    const { fs, git } = setup();
+    const configText = serializeConfig(customConfig);
+    fs.seedFile(`${ROOT}/loomcode.config.json`, configText);
+
+    const result = await initProject({ fs, git }, ROOT, {
+      checks: [{ name: "test", kind: "test", command: "cargo test" }],
+    });
+
+    assert.equal(result.ok, false);
+    if (result.ok) return;
+    assert.match(result.message, /already has checks/i);
+    assert.equal(fs.file(`${ROOT}/loomcode.config.json`), configText);
+    assert.equal(fs.file(`${ROOT}/.gitignore`), undefined);
+    assert.equal(fs.dirs.has(`${ROOT}/.loomcode`), false);
+  });
+
+  it("fails closed on invalid incoming checks without writing anything", async () => {
+    const cases = [
+      [{ name: "lint", kind: "lint", command: "cargo clippy" }],
+      [{ name: "test", kind: "bogus", command: "cargo test" }],
+      [
+        { name: "test", kind: "test", command: "cargo test" },
+        { name: "test", kind: "lint", command: "cargo clippy" },
+      ],
+    ];
+    for (const checks of cases) {
+      const { fs, git } = setup();
+      const result = await initProject({ fs, git }, ROOT, { checks });
+      assert.equal(result.ok, false);
+      assert.equal(fs.file(`${ROOT}/loomcode.config.json`), undefined);
+      assert.equal(fs.file(`${ROOT}/.gitignore`), undefined);
+      assert.equal(fs.dirs.has(`${ROOT}/.loomcode`), false);
+    }
+  });
+
+  it("leaves an existing empty-checks config byte-identical when no checks are supplied", async () => {
+    const { fs, git } = setup();
+    const configText = JSON.stringify({ ...customConfig, checks: [] }, null, 4) + "\n";
+    fs.seedFile(`${ROOT}/loomcode.config.json`, configText);
+    const writesBefore = fs.writeLog.length;
+
+    const result = await initProject({ fs, git }, ROOT);
+
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    assert.deepEqual(result.recordedChecks, []);
+    assert.deepEqual(result.updated, []);
+    assert.equal(fs.file(`${ROOT}/loomcode.config.json`), configText);
+    assert.deepEqual(fs.writeLog.slice(writesBefore), [`${ROOT}/.gitignore`]);
   });
 });

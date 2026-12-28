@@ -40,6 +40,17 @@ describe("plugin packaging", () => {
     assert.match(command, /\binit\b/);
   });
 
+  it("guides init through repository inspection and developer confirmation", async () => {
+    const command = await read("commands/init.md");
+    assert.match(command, /--check/);
+    assert.match(command, /manifest/i);
+    assert.match(command, /CI\b/);
+    assert.match(command, /confirm/i);
+    assert.match(command, /greenfield|empty/i);
+    assert.match(command, /test/);
+    assert.match(command, /do not (?:edit|write)/i);
+  });
+
   it("contains repository foundation docs and license", async () => {
     const readme = await read("README.md");
     assert.match(readme, /loomcode/i);
