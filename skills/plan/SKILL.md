@@ -16,20 +16,22 @@ Turn the developer's idea into three draft planning documents under `docs/`: `do
 
 Inspect the repository before asking anything: manifests, task runners, CI workflows, source layout, README, existing `docs/`, `loomcode.config.json`, and any existing planning documents or approval record. Use these facts to avoid asking questions already answered by the repository.
 
-## 3. Brainstorm and clarify (grill-me style)
+## 3. Brainstorm and grill the idea (grill-me method)
 
-Use a prerequisite-first, grill-me-style clarification process. The grill-me skill is a design reference only, not an installed dependency; do not install it or depend on it—implement the behavior in this skill.
+Apply the grill-me clarification method directly through this procedure:
 
-- Restate the idea in your own words: goal, users, primary workflow, and observable success.
-- Expect the idea to be incomplete. Brainstorm and expand it before locking requirements:
-  - functional candidates: main path, edge cases, failure paths, data lifecycle, permissions, integrations, and other relevant capabilities;
-  - non-functional candidates: performance, reliability, security and privacy, compatibility, operability, accessibility, and maintainability when relevant;
-  - alternatives and tradeoffs, plus implicit assumptions and risks, challenging the idea where useful;
-  - explicit in-scope and out-of-scope cuts. Favor the leanest scope that proves the idea; do not inflate features.
-- Order open items prerequisite-first: settle decisions that constrain later ones before asking dependent questions. Skip any item the repository or previous answers already settle.
-- For every open item, give one recommended answer with a short rationale and let the developer accept, change, or reject it. Ask one open item at a time (or a small prerequisite group) and wait for the developer's answer.
-- Every requirement included in the drafts must be explicitly confirmed by the developer. Record every rejected or deferred candidate as out of scope or deferred.
-- Continue until every included requirement has observable acceptance criteria and all prerequisite decisions are settled.
+1. Restate the idea in your own words: goal, users, primary workflow, and observable success.
+2. Expect the idea to be incomplete. Brainstorm and expand it before locking requirements:
+   - functional candidates: main path, edge cases, failure paths, data lifecycle, permissions, integrations, and other relevant capabilities;
+   - non-functional candidates: performance, reliability, security and privacy, compatibility, operability, accessibility, and maintainability when relevant;
+   - alternatives and tradeoffs, plus implicit assumptions and risks; challenge the idea where useful;
+   - explicit in-scope and out-of-scope cuts. Favor the leanest scope that proves the idea; do not inflate features.
+3. Build the decision list: collect every open decision and sort it so prerequisite decisions come before the decisions that depend on them. Skip items the repository or earlier answers already settle.
+4. Ask one open question at a time (or one small prerequisite group), starting with the most constraining prerequisite. Never batch unrelated questions into a wall of text.
+5. For every open item, state your recommended answer with a short rationale, then let the developer accept, change, or reject it. Do not ask open-ended questions without a recommendation.
+6. Push back on vagueness: when an answer is ambiguous or hand-wavy, ask a sharper follow-up until the decision is concrete and can be written as a requirement with observable acceptance criteria.
+7. Every requirement included in the drafts must be explicitly confirmed by the developer. Record every rejected or deferred candidate as out of scope or deferred.
+8. Continue until every included requirement has observable acceptance criteria and all prerequisite decisions are settled.
 
 ## 4. Draft the planning documents
 

@@ -23,13 +23,15 @@ deterministic changes still belong to the stories that introduce them.
 
 ## Brainstorming and clarification
 
-- The `plan` skill explicitly expands an incomplete idea before locking
-  requirements: functional and non-functional candidates, alternatives,
-  tradeoffs and explicit in-scope/out-of-scope cuts. Included requirements
-  require developer confirmation and the recommendation favors the leanest
-  scope that proves the idea.
-- grill-me is cited as a style reference only, with no external skill
-  dependency; the behavior lives in the plugin's own skill.
+- The `plan` skill explicitly writes out the grill-me method as concrete
+  steps—restate, expand functional/non-functional candidates with alternatives
+  and tradeoffs, build a prerequisite-ordered decision list, ask one question
+  at a time, give a recommended answer with rationale for each item, push back
+  on vague answers, and record scope cuts. Included requirements require
+  developer confirmation and the recommendation favors the leanest scope that
+  proves the idea.
+- No external skill or dependency is referenced; the behavior lives wholly in
+  the plugin's own skill.
 
 ## Status and approval
 
@@ -38,7 +40,11 @@ deterministic changes still belong to the stories that introduce them.
   match = approved, mismatch = stale), so approval never edits a document.
 - Story 3 does not introduce hashing or approval code (Story 4 owns
   `core/approval`). Until that exists, the skill conservatively treats the
-  presence of an approval record as an approved baseline.
+  presence of an approval record as an approved baseline; Story 4 must update
+  this skill to use the deterministic derived state.
+- Legacy `Status: Approved` lines remain in LoomCode's own approval-locked
+  planning docs; removing them is a separate docs-only change once this story
+  is complete.
 - Planning never calls the approve CLI or writes approval/evidence state.
 
 ## Re-running plan
@@ -64,3 +70,6 @@ deterministic changes still belong to the stories that introduce them.
 - `test/plugin/packaging.test.ts` now verifies init behavior through the shared
   `skills/init/SKILL.md` while still checking the thin `commands/init.md`
   wrapper.
+- The template-path assertion in `test/plugin/plan.test.ts` was added during
+  the green/refactor step; the recorded red-test commit already contains the
+  Story 3 acceptance tests and remains the red evidence.

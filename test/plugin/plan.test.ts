@@ -14,13 +14,15 @@ describe("plan command and skill", () => {
     const command = await read("commands/plan.md");
     assert.match(command, /^---\ndescription: .+\n---\n/);
     assert.match(command, /loomcode:plan/);
+    assert.match(command, /\$ARGUMENTS/);
+    assert.match(command, /ask the developer for the idea/i);
     assert.doesNotMatch(command, /disable-model-invocation:\s*true/);
 
     const skill = await read("skills/plan/SKILL.md");
     assert.match(skill, /^---\nname: plan\ndescription: .+\n---\n/);
   });
 
-  it("guides brainstorming and grill-me-style clarification before drafting", async () => {
+  it("writes out the grill-me clarification method directly", async () => {
     const skill = await read("skills/plan/SKILL.md");
     assert.match(skill, /brainstorm/i);
     assert.match(skill, /functional/i);
@@ -30,12 +32,15 @@ describe("plan command and skill", () => {
     assert.match(skill, /out-of-scope|out of scope/i);
     assert.match(skill, /lean/i);
     assert.match(skill, /prerequisite/i);
-    assert.match(skill, /recommend/i);
+    assert.match(skill, /one (?:open )?(?:question|item) at a time/i);
+    assert.match(skill, /recommended answer/i);
+    assert.match(skill, /challenge/i);
+    assert.match(skill, /assumption/i);
+    assert.match(skill, /observable acceptance criteria/i);
     assert.match(skill, /grill-me/i);
-    assert.match(skill, /design reference only/i);
-    assert.match(skill, /dependency/i);
     assert.match(skill, /confirm/i);
     assert.match(skill, /inspect/i);
+    assert.doesNotMatch(skill, /design reference only/i);
   });
 
   it("reuses the idempotent init flow when the layout is missing", async () => {
@@ -78,6 +83,7 @@ describe("plan command and skill", () => {
     assert.match(architecture, /hard-to-reverse|hard to reverse/i);
     assert.match(architecture, /runtime and stack/i);
     assert.match(architecture, /module skeleton|layered design/i);
+    assert.match(architecture, /## System boundaries/);
     assert.match(architecture, /state location/i);
     assert.match(architecture, /packaging/i);
     assert.match(architecture, /security/i);
