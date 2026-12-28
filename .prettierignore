@@ -1,0 +1,5 @@
+node_modules/
+.loomcode/
+package-lock.json
+.claude-plugin/icon.png
+docs/*.md
