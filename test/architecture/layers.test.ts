@@ -1,0 +1,116 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { readdir, readFile } from "node:fs/promises";
+import { join, relative, resolve, sep } from "node:path";
+import { layerOf, validateSourceFiles } from "../helpers/architecture.ts";
+
+const root = resolve(import.meta.dirname, "../..");
+
+async function collectSourceFiles(): Promise<Map<string, string>> {
+  const files = new Map<string, string>();
+  async function walk(dir: string): Promise<void> {
+    const entries = await readdir(dir, { withFileTypes: true });
+    for (const entry of entries) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        await walk(path);
+      } else if (entry.name.endsWith(".ts")) {
+        const key = relative(root, path).split(sep).join("/");
+        files.set(key, await readFile(path, "utf8"));
+      }
+    }
+  }
+  await walk(join(root, "src"));
+  return files;
+}
+
+function single(entries: Record<string, string>): Map<string, string> {
+  return new Map(Object.entries(entries));
+}
+
+describe("architecture layer rules", () => {
+  it("scans the Story 1 source modules and finds zero violations", async () => {
+    const files = await collectSourceFiles();
+    for (const required of [
+      "src/core/config.ts",
+      "src/core/github-remote.ts",
+      "src/ports/fs.ts",
+      "src/ports/git.ts",
+      "src/adapters/fs-node.ts",
+      "src/adapters/git-cli.ts",
+      "src/app/init.ts",
+      "src/cli.ts",
+    ]) {
+      assert.ok(files.has(required), `expected ${required} to exist`);
+    }
+    assert.notEqual(layerOf("src/cli.ts"), null);
+    assert.deepEqual(validateSourceFiles(files), []);
+  });
+
+  it("rejects outward and layer-violating imports", () => {
+    const cases: Array<[Record<string, string>, RegExp]> = [
+      [{ "src/core/a.ts": 'import { x } from "../ports/fs.ts";' }, /layer-dependency/],
+      [{ "src/core/a.ts": 'import fs from "node:fs";' }, /node-builtin/],
+      [{ "src/core/a.ts": "export const x = process.env.FOO;" }, /process-usage/],
+      [
+        {
+          "src/ports/a.ts": 'import { Config } from "../core/config.ts";\nexport type X = Config;',
+        },
+        /ports-type-only/,
+      ],
+      [
+        {
+          "src/ports/a.ts":
+            'import type { Config } from "../core/config.ts";\nexport type X = Config;',
+        },
+        "ok",
+      ],
+      [{ "src/adapters/a.ts": 'import { app } from "../app/init.ts";' }, /layer-dependency/],
+      [{ "src/app/a.ts": 'import { FsNode } from "../adapters/fs-node.ts";' }, /layer-dependency/],
+      [{ "src/app/a.ts": 'import { exec } from "node:child_process";' }, /node-builtin/],
+      [{ "src/core/a.ts": 'import lodash from "lodash";' }, /runtime-dependency/],
+      [{ "src/core/a.ts": 'import { b } from "./b";\nexport const x = b;' }, /explicit-extension/],
+      [{ "src/entry/a.ts": "export const x = 1;" }, /unknown-layer/],
+      [
+        {
+          "src/core/a.ts": 'import { x } from "../b.ts";',
+          "src/b.ts": "export const x = 1;",
+        },
+        /unknown-layer/,
+      ],
+    ];
+
+    for (const [files, pattern] of cases) {
+      const violations = validateSourceFiles(single(files));
+      if (pattern === "ok") {
+        assert.deepEqual(violations, []);
+      } else {
+        assert.ok(
+          violations.some((violation) => pattern.test(`${violation.rule} ${violation.detail}`)),
+          `expected ${String(pattern)} in ${JSON.stringify(violations)}`,
+        );
+      }
+    }
+  });
+
+  it("allows entrypoints to import inward layers, adapters, and Node built-ins", () => {
+    const violations = validateSourceFiles(
+      single({
+        "src/cli.ts":
+          'import { initProject } from "./app/init.ts";\n' +
+          'import { FsNode } from "./adapters/fs-node.ts";\n' +
+          'import type { FsPort } from "./ports/fs.ts";\n' +
+          'import { createDefaultConfig } from "./core/config.ts";\n' +
+          'import { readFile } from "node:fs/promises";\n' +
+          "export const x = [initProject, FsNode, createDefaultConfig, readFile, process.argv];\n" +
+          "export type P = FsPort;\n",
+      }),
+    );
+    assert.deepEqual(violations, []);
+  });
+
+  it("keeps the package free of runtime dependencies", async () => {
+    const pkg = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
+    assert.ok(pkg.dependencies === undefined || Object.keys(pkg.dependencies).length === 0);
+  });
+});
