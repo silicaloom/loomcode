@@ -63,7 +63,7 @@ Keep these rules:
 node "${CLAUDE_PLUGIN_ROOT}/src/cli.ts" approval-status
 ```
 
-The command exits 1 for `draft` or `stale` (0 only for `approved`); read stdout and treat that exit code as normal state reporting rather than a command failure.
+The command exits 1 for `draft` or `stale` (0 only for `approved`); read stdout and treat that exit code as normal state reporting rather than a command failure. Non-state errors (such as an uncommitted or invalid approval record, not being in a Git repository, or a Git failure) also exit 1, but print an `Error:` message on stderr with empty stdout; treat those as failures rather than normal state.
 
 - `Approval state: draft` (or no record) means the documents are unapproved drafts;
 - `Approval state: approved` means all recorded hashes match current contents;

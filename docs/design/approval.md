@@ -71,9 +71,12 @@ approval, the story-start approval gate, and the simple AI write guard.
   new file is removed) before failing, and `adapters/git-cli` unstages the path
   so the clean-tree precondition holds for the retry.
 - `checkApproval` is the read-only gate used by story start (Story 5) and by
-  the plan skill. When a record exists it must be tracked and match `HEAD`
-  (committed clean), otherwise the check fails closed so a local-only record
-  cannot report approval that clones would not see. It is exposed as
+  the plan skill. When a record exists it must be tracked and its worktree blob
+  hash must equal the `HEAD` blob hash (`rev-parse --verify HEAD:<path>` versus
+  `hash-object --path=<path>`, which applies checkout filters and ignores
+  `assume-unchanged`/`skip-worktree` index flags), otherwise the check fails
+  closed so a local-only record cannot report approval that clones would not
+  see. It is exposed as
   `loomcode approval-status`: it prints the derived state and drifted files and
   exits 0 only for `approved`. It is kept separate from the developer-only
   `loomcode approve` subcommand so agent flows can call it without triggering
@@ -152,8 +155,9 @@ approval, the story-start approval gate, and the simple AI write guard.
   per remote across config scopes), `git fetch --prune <remote>
 +refs/heads/*:refs/remotes/<remote>/*`, `for-each-ref` scoped to the
   selected remote, `status --porcelain --untracked-files=all`,
-  `ls-files --error-unmatch`, `ls-files` + `diff --quiet HEAD` for
-  `isFileCommittedClean`, `add` + `commit -- <path>`, and
+  `ls-files --error-unmatch`, `ls-files` + `rev-parse HEAD:<path>` +
+  `hash-object --path=<path>` for `isFileCommittedClean`, `add` +
+  `commit -- <path>`, and
   `push <remote> <branch>`. `ports/fs` gains
   `entryKind` (via `lstat`, so symlinks are reported without being followed)
   and atomic writes via a unique temporary file and rename, so writing never

@@ -204,14 +204,21 @@ export class GitCli implements GitPort {
     if (!(await this.isFileTracked(cwd, relativePath))) {
       return false;
     }
-    const result = await runGit(["diff", "--quiet", "HEAD", "--", relativePath], cwd);
-    if (result.code === 0) {
-      return true;
-    }
-    if (result.code === 1) {
+    const committed = await runGit(
+      ["rev-parse", "--verify", "--quiet", `HEAD:${relativePath}`],
+      cwd,
+    );
+    if (committed.code !== 0) {
       return false;
     }
-    throw new Error(`git diff failed: ${failureDetail(result)}`);
+    const worktree = await runGit(
+      ["hash-object", `--path=${relativePath}`, "--", relativePath],
+      cwd,
+    );
+    if (worktree.code !== 0) {
+      return false;
+    }
+    return committed.stdout.trim() === worktree.stdout.trim();
   }
 
   async commitFile(cwd: string, relativePath: string, message: string): Promise<void> {

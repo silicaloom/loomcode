@@ -144,7 +144,17 @@ describe("adapters/git-cli", () => {
     await git.commitFile(dir, "loomcode.approvals.json", "chore: add record");
     assert.equal(await git.isFileCommittedClean(dir, "loomcode.approvals.json"), true);
 
+    assert.equal((await runGit(["config", "core.autocrlf", "true"], dir)).code, 0);
+    await writeFile(join(dir, "loomcode.approvals.json"), "{}\r\n");
+    assert.equal(await git.isFileCommittedClean(dir, "loomcode.approvals.json"), true);
+    assert.equal((await runGit(["config", "core.autocrlf", "false"], dir)).code, 0);
+
     await writeFile(join(dir, "loomcode.approvals.json"), '{"changed":true}\n');
+    assert.equal(await git.isFileCommittedClean(dir, "loomcode.approvals.json"), false);
+    assert.equal(
+      (await runGit(["update-index", "--assume-unchanged", "loomcode.approvals.json"], dir)).code,
+      0,
+    );
     assert.equal(await git.isFileCommittedClean(dir, "loomcode.approvals.json"), false);
   });
 
