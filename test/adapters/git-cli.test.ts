@@ -235,4 +235,42 @@ describe("adapters/git-cli", () => {
       pushUrls: ["git@github.com:acme/demo.git", "git@github.com:acme/other.git"],
     });
   });
+
+  it("reads remote URLs from included and global config", async () => {
+    const dir = await makeCommittedRepo();
+    const git = new GitCli();
+    assert.equal(
+      (await runGit(["remote", "add", "origin", "https://github.com/acme/demo.git"], dir)).code,
+      0,
+    );
+    const included = join(dir, "included.gitconfig");
+    await writeFile(included, '[remote "origin"]\n\tpushurl = /tmp/from-include.git\n');
+    assert.equal((await runGit(["config", "--local", "include.path", included], dir)).code, 0);
+    const globalConfig = join(dir, "global.gitconfig");
+    await writeFile(globalConfig, '[remote "upstream"]\n\turl = /tmp/from-global.git\n');
+
+    const previous = process.env.GIT_CONFIG_GLOBAL;
+    process.env.GIT_CONFIG_GLOBAL = globalConfig;
+    try {
+      const remotes = (await git.getRemotes(dir)).sort((a, b) => a.name.localeCompare(b.name));
+      assert.deepEqual(remotes, [
+        {
+          name: "origin",
+          fetchUrls: ["https://github.com/acme/demo.git"],
+          pushUrls: ["/tmp/from-include.git"],
+        },
+        {
+          name: "upstream",
+          fetchUrls: ["/tmp/from-global.git"],
+          pushUrls: ["/tmp/from-global.git"],
+        },
+      ]);
+    } finally {
+      if (previous === undefined) {
+        delete process.env.GIT_CONFIG_GLOBAL;
+      } else {
+        process.env.GIT_CONFIG_GLOBAL = previous;
+      }
+    }
+  });
 });

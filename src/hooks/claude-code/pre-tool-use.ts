@@ -1,4 +1,4 @@
-import { realpath } from "node:fs/promises";
+import { lstat, readlink, realpath } from "node:fs/promises";
 import { basename, dirname, resolve } from "node:path";
 import { GitCli } from "../../adapters/git-cli.ts";
 import {
@@ -6,7 +6,6 @@ import {
   extractWritePaths,
   guardDenyDecision,
   isProtectedGuardTarget,
-  resolveGuardRelativePath,
   type GuardDecision,
 } from "../../core/approval-guard.ts";
 
@@ -41,11 +40,28 @@ async function canonicalExisting(path: string): Promise<string | null> {
   }
 }
 
-async function canonicalizeTarget(target: string): Promise<string> {
+async function canonicalizeTarget(target: string, depth = 0): Promise<string> {
+  if (depth > 16) {
+    throw new Error("Too many levels of symbolic links");
+  }
   const absolute = resolve(target);
   const existing = await canonicalExisting(absolute);
   if (existing !== null) {
     return existing;
+  }
+  let danglingLinkTarget: string | null = null;
+  try {
+    const stats = await lstat(absolute);
+    if (stats.isSymbolicLink()) {
+      danglingLinkTarget = await readlink(absolute);
+    }
+  } catch (error) {
+    if (!isMissingPathError(error)) {
+      throw error;
+    }
+  }
+  if (danglingLinkTarget !== null) {
+    return await canonicalizeTarget(resolve(dirname(absolute), danglingLinkTarget), depth + 1);
   }
   let parent = dirname(absolute);
   const tail = [basename(absolute)];
@@ -148,32 +164,26 @@ async function main(): Promise<number> {
       emitDecision(guardDenyDecision());
       return 0;
     }
-    const insideGuardRoot =
-      resolveGuardRelativePath(canonicalTarget, {
-        cwd: canonicalRoot,
-        repoRoot: canonicalRoot,
-      }) !== null;
-    if (repoRoot === null || !insideGuardRoot) {
-      const targetRoot = await nearestExistingDirectory(dirname(canonicalTarget));
-      if (targetRoot !== null) {
-        let nestedRoot: string | null;
-        try {
-          nestedRoot = await git.getRepositoryRoot(targetRoot);
-        } catch {
+    const targetRoot = await nearestExistingDirectory(dirname(canonicalTarget));
+    if (targetRoot !== null) {
+      let nestedRoot: string | null;
+      try {
+        nestedRoot = await git.getRepositoryRoot(targetRoot);
+      } catch {
+        emitDecision(guardDenyDecision());
+        return 0;
+      }
+      if (nestedRoot !== null) {
+        const canonicalNestedRoot = (await canonicalExisting(nestedRoot)) ?? resolve(nestedRoot);
+        if (
+          canonicalNestedRoot !== canonicalRoot &&
+          isProtectedGuardTarget(canonicalTarget, {
+            cwd: canonicalNestedRoot,
+            repoRoot: canonicalNestedRoot,
+          })
+        ) {
           emitDecision(guardDenyDecision());
           return 0;
-        }
-        if (nestedRoot !== null) {
-          const canonicalNestedRoot = (await canonicalExisting(nestedRoot)) ?? resolve(nestedRoot);
-          if (
-            isProtectedGuardTarget(canonicalTarget, {
-              cwd: canonicalNestedRoot,
-              repoRoot: canonicalNestedRoot,
-            })
-          ) {
-            emitDecision(guardDenyDecision());
-            return 0;
-          }
         }
       }
     }

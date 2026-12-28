@@ -256,6 +256,50 @@ describe("PreToolUse hook entrypoint", () => {
     },
   );
 
+  it(
+    "denies writes through dangling final-component symlinks",
+    { skip: process.platform === "win32" },
+    async () => {
+      const dir = await makeTempDir();
+      dirs.push(dir);
+      await initGitRepo(dir);
+      await mkdir(join(dir, ".loomcode"));
+      const stateLink = join(dir, "state-link.json");
+      await symlink(join(dir, ".loomcode", "state.json"), stateLink);
+      const approvalLink = join(dir, "approval-link.json");
+      await symlink(join(dir, "loomcode.approvals.json"), approvalLink);
+      for (const filePath of [stateLink, approvalLink]) {
+        const result = await runHook(
+          dir,
+          JSON.stringify({
+            cwd: dir,
+            tool_name: "Write",
+            tool_input: { file_path: filePath, content: "{}" },
+          }),
+        );
+        assert.equal(result.code, 0);
+        assert.match(result.stdout, /"permissionDecision":"deny"/, filePath);
+      }
+    },
+  );
+
+  it("protects nested repositories when the payload cwd is inside another Git repository", async () => {
+    const outer = await makeTempDir();
+    dirs.push(outer);
+    await initGitRepo(outer);
+    const inner = join(outer, "inner");
+    await mkdir(inner);
+    await initGitRepo(inner);
+    const payload = {
+      cwd: outer,
+      tool_name: "Write",
+      tool_input: { file_path: join(inner, "loomcode.approvals.json"), content: "{}" },
+    };
+    const result = await runHook(outer, JSON.stringify(payload));
+    assert.equal(result.code, 0);
+    assert.match(result.stdout, /"permissionDecision":"deny"/);
+  });
+
   it("emits no decision for allowed writes, non-write tools, and malformed input", async () => {
     const dir = await makeTempDir();
     dirs.push(dir);

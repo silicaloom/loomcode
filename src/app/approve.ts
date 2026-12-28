@@ -11,6 +11,7 @@ import {
   type ApprovalTarget,
 } from "../core/approval.ts";
 import { parseConfig } from "../core/config.ts";
+import { normalizeLineEndings } from "../core/hash.ts";
 import { isGitHubRemoteUrl } from "../core/github-remote.ts";
 import type { FsPort } from "../ports/fs.ts";
 import type { GitPort, GitRemote } from "../ports/git.ts";
@@ -283,7 +284,7 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
       message: `Cannot approve: ${APPROVAL_FILE} exists but is not tracked by Git; commit or remove it before running /loomcode:approve.`,
     };
   }
-  const changed = existing !== serialized;
+  const changed = existing === null || normalizeLineEndings(existing) !== serialized;
   let committed = false;
 
   if (changed) {

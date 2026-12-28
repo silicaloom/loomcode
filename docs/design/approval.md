@@ -21,7 +21,9 @@ approval, the story-start approval gate, and the simple AI write guard.
   verification evidence.
 - Serialization is canonical: fixed target order, two-space indentation, and a
   trailing newline. The record contains no timestamp, so re-running approval
-  on unchanged files produces identical bytes and needs no new commit.
+  on unchanged files produces identical bytes and needs no new commit. The
+  idempotency check compares the existing record after CRLF normalization so a
+  CRLF checkout (such as `core.autocrlf=true`) is also treated as unchanged.
 - Derived state is computed by comparing recorded hashes to current file
   contents: no record means `draft`, all four hashes matching means `approved`,
   and any mismatch or missing target file means `stale` with the drifted paths
@@ -30,15 +32,19 @@ approval, the story-start approval gate, and the simple AI write guard.
 ## `app/approve` and CLI surfaces
 
 - `approveProject` resolves the repository root, then selects the unique GitHub
-  remote from the repository-local Git config: every configured fetch URL and
-  push URL (all repeated `url` and `pushurl` values) must pass
-  `isGitHubRemoteUrl`, and zero or multiple candidates fail closed before
-  writing. Raw configured URLs are read with
-  `git config --local --get-regexp` rather than `git remote -v` so URL rewrites
-  and additional push destinations cannot hide a non-GitHub destination. The
-  selected remote is fetched with `--prune` (fail closed on error) before the
-  base branch is resolved from local branches and pruned remote refs scoped to
-  that remote: a unique `release/vX.Y.Z` branch wins, otherwise `main`;
+  remote from the effective Git config (local, global, and included files;
+  `getRemotes` first verifies the directory is inside a repository): every
+  configured fetch URL and push URL (all repeated `url` and `pushurl` values)
+  must pass `isGitHubRemoteUrl`, and zero or multiple candidates fail closed
+  before writing. Raw configured URLs are read with
+  `git config --includes --get-regexp` rather than `git remote -v` so included
+  or global push destinations cannot hide a non-GitHub destination. Transport
+  time `url.*.insteadOf` rewrites are trusted local Git configuration (the e2e
+  suite uses them to route GitHub URLs to local bare repositories) and are not
+  validated. The selected remote is fetched with `--prune` (fail closed on
+  error) before the base branch is resolved from local branches and pruned
+  remote refs scoped to that remote: a unique `release/vX.Y.Z` branch wins,
+  otherwise `main`;
   multiple release branches fail closed as ambiguous. Approval must run on the
   active base branch (detached HEAD and other branches are rejected) with a
   clean working tree, so approved hashes always correspond to committed
@@ -52,8 +58,9 @@ approval, the story-start approval gate, and the simple AI write guard.
   without following or overwriting them. The record is written, committed alone
   as `chore: record LoomCode approval`, and pushed to
   `<selected remote> <base branch>`.
-- Idempotent retry: if the existing tracked record bytes already equal the
-  desired bytes, no write or commit happens and the push is retried. An
+- Idempotent retry: if the existing tracked record already equals the desired
+  record (ignoring CRLF vs LF line endings), no write or commit happens and
+  the push is retried. An
   existing untracked record (including an ignored one) fails closed before any
   write or push; non-ignored untracked files already fail the clean-tree gate.
   If pushing fails after a commit, the local commit remains and a retry only
@@ -111,12 +118,14 @@ approval, the story-start approval gate, and the simple AI write guard.
   `.loomcode`/`.loomcode/...`.
 - The entrypoint also canonicalizes the repository root, payload cwd, and each
   target through `realpath` (walking up until an existing ancestor for a target
-  that does not exist yet, while preserving the final component) and applies
-  the same rule to the canonical paths, closing symlinked workspace and
-  repository directory aliases. When the payload cwd is not a Git repository
-  or a target lies outside the current repository root, it resolves the
-  target's nearest existing ancestor repository root and applies the same
-  protection to nested repositories. A denial is emitted as one JSON object on
+  that does not exist yet, while preserving the final component; dangling final
+  symlinks are detected with `lstat` and resolved with `readlink`, with a
+  depth limit that fails closed on link cycles) and applies the same rule to
+  the canonical paths, closing symlinked workspace and repository directory
+  aliases. It resolves each target's nearest existing ancestor repository root
+  and applies the same protection to nested repositories whenever that root
+  differs from the current repository root, including when the payload cwd is
+  inside an outer Git repository. A denial is emitted as one JSON object on
   stdout with exit 0: `hookSpecificOutput.permissionDecision = "deny"` and a
   reason naming the protected paths. Allowed paths, non-write tools, missing
   paths, malformed JSON, and non-object payloads produce no decision and exit 0.
@@ -130,8 +139,9 @@ approval, the story-start approval gate, and the simple AI write guard.
 - `ports/git` gains current-branch, remote, fetch/prune, branch-name,
   clean-tree, tracked-file, single-path commit, and branch-push operations;
   `adapters/git-cli` implements them with `git symbolic-ref`,
-  `git config --local --get-regexp` (returning all configured fetch and push
-  URLs per remote), `git fetch --prune <remote>`, `for-each-ref` scoped to the
+  `git config --includes --get-regexp` after a `rev-parse --git-dir` check
+  (returning all configured fetch and push URLs per remote across config
+  scopes), `git fetch --prune <remote>`, `for-each-ref` scoped to the
   selected remote, `status --porcelain --untracked-files=all`,
   `ls-files --error-unmatch`, `add` + `commit -- <path>`, and
   `push <remote> <branch>`. `ports/fs` gains

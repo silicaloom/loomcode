@@ -257,6 +257,21 @@ describe("app/approve", () => {
     assert.equal(git.calls.pushBranch.length, 2);
   });
 
+  it("treats a CRLF-checked-out approval record as unchanged", async () => {
+    const { fs, git, deps } = setup();
+    fs.seedFile(`${ROOT}/${APPROVAL_FILE}`, expectedRecordText().replace(/\n/g, "\r\n"));
+    git.trackedFiles.add(APPROVAL_FILE);
+    const writes = fs.writeLog.length;
+
+    const result = await approveProject(deps, ROOT);
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    assert.equal(result.committed, false);
+    assert.equal(result.pushed, true);
+    assert.equal(fs.writeLog.length, writes);
+    assert.equal(git.calls.commitFile.length, 0);
+  });
+
   it("keeps the local commit after a push failure so a retry only pushes", async () => {
     const { fs, git, deps } = setup();
     git.pushError = "network down";

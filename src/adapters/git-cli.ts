@@ -26,7 +26,11 @@ function runGit(args: string[], cwd: string): Promise<GitRunResult> {
 
 function failureDetail(result: GitRunResult): string {
   const stderr = result.stderr.trim();
-  return stderr.length > 0 ? stderr : `git exited with code ${result.code}`;
+  if (stderr.length > 0) {
+    return stderr;
+  }
+  const stdout = result.stdout.trim();
+  return stdout.length > 0 ? stdout : `git exited with code ${result.code}`;
 }
 
 export class GitCli implements GitPort {
@@ -55,8 +59,12 @@ export class GitCli implements GitPort {
   }
 
   async getRemotes(cwd: string): Promise<GitRemote[]> {
+    const repo = await runGit(["rev-parse", "--git-dir"], cwd);
+    if (repo.code !== 0) {
+      throw new Error(`git config failed: ${failureDetail(repo)}`);
+    }
     const result = await runGit(
-      ["config", "--local", "--get-regexp", "^remote\\..*\\.(url|pushurl)$"],
+      ["config", "--includes", "--get-regexp", "^remote\\..*\\.(url|pushurl)$"],
       cwd,
     );
     if (result.code === 1 && result.stderr.trim().length === 0) {
