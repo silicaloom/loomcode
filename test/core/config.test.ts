@@ -6,6 +6,7 @@ import {
   serializeConfig,
   type ParseConfigResult,
 } from "../../src/core/config.ts";
+import type { Check } from "../../src/core/config.ts";
 
 function expectInvalid(result: ParseConfigResult, pattern: RegExp): void {
   assert.equal(result.ok, false);
@@ -21,15 +22,17 @@ const validConfig = {
   initialVersion: "v0.1.0",
 };
 
+const testCheck: Check = { name: "test", kind: "test", command: "cargo test" };
+
 describe("core/config", () => {
   it("creates fresh default config values", () => {
     const first = createDefaultConfig();
     const second = createDefaultConfig();
-    first.checks.push("changed");
+    first.checks.push({ ...testCheck });
     first.versionFiles.push("package.json");
     assert.deepEqual(first, {
       ...validConfig,
-      checks: ["changed"],
+      checks: [{ ...testCheck }],
       versionFiles: ["package.json"],
     });
     assert.deepEqual(second, validConfig);
@@ -112,6 +115,63 @@ describe("core/config", () => {
     ];
     for (const [value, pattern] of invalidCases) {
       expectInvalid(parseConfig(JSON.stringify(value)), pattern);
+    }
+  });
+
+  it("accepts uniquely named checks of every kind with at least one test check", () => {
+    const checks = [
+      { name: "unit", kind: "test", command: "cargo test" },
+      { name: "clippy", kind: "lint", command: "cargo clippy --all-targets" },
+      { name: "fmt", kind: "format", command: "cargo fmt --check" },
+      { name: "check", kind: "typecheck", command: "cargo check" },
+      { name: "coverage", kind: "coverage", command: "cargo llvm-cov" },
+    ];
+    const parsed = parseConfig(JSON.stringify({ ...validConfig, checks }));
+    assert.equal(parsed.ok, true);
+    if (!parsed.ok) return;
+    assert.deepEqual(parsed.config.checks, checks);
+  });
+
+  it("trims check names and commands", () => {
+    const parsed = parseConfig(
+      JSON.stringify({
+        ...validConfig,
+        checks: [{ name: " test ", kind: "test", command: "  cargo test  " }],
+      }),
+    );
+    assert.equal(parsed.ok, true);
+    if (!parsed.ok) return;
+    assert.deepEqual(parsed.config.checks, [{ name: "test", kind: "test", command: "cargo test" }]);
+  });
+
+  it("rejects invalid check entries", () => {
+    const invalidChecks: Array<[unknown, RegExp]> = [
+      ["cargo test", /checks.*array/i],
+      [["cargo test"], /checks\[0\]/],
+      [[null], /checks\[0\]/],
+      [[{ name: "test", kind: "test" }], /command/i],
+      [[{ name: "test", kind: "test", command: "cargo test", extra: true }], /unknown/i],
+      [[{ name: "", kind: "test", command: "cargo test" }], /name/i],
+      [[{ name: "test", kind: "test", command: "   " }], /command/i],
+      [[{ name: "test", kind: "bogus", command: "cargo test" }], /kind/i],
+      [[{ name: "lint", kind: "lint", command: "cargo clippy" }], /test check/i],
+      [
+        [
+          { name: "test", kind: "test", command: "cargo test" },
+          { name: "test", kind: "lint", command: "cargo clippy" },
+        ],
+        /duplicate/i,
+      ],
+      [
+        [
+          { name: "test", kind: "test", command: "cargo test" },
+          { name: "test ", kind: "format", command: "cargo fmt --check" },
+        ],
+        /duplicate/i,
+      ],
+    ];
+    for (const [checks, pattern] of invalidChecks) {
+      expectInvalid(parseConfig(JSON.stringify({ ...validConfig, checks })), pattern);
     }
   });
 

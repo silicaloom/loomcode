@@ -1,4 +1,12 @@
-import { createDefaultConfig, parseConfig, serializeConfig } from "../core/config.ts";
+import {
+  createDefaultConfig,
+  parseConfig,
+  serializeConfig,
+  validateChecks,
+  type Check,
+  type CheckInput,
+  type LoomCodeConfig,
+} from "../core/config.ts";
 import { isGitHubRemoteUrl } from "../core/github-remote.ts";
 import type { FsPort } from "../ports/fs.ts";
 import type { GitPort } from "../ports/git.ts";
@@ -8,11 +16,17 @@ export interface InitDeps {
   git: GitPort;
 }
 
+export interface InitOptions {
+  checks?: CheckInput[];
+}
+
 export interface InitSuccess {
   ok: true;
   root: string;
   created: string[];
   preserved: string[];
+  updated: string[];
+  recordedChecks: Check[];
   gitignoreUpdated: boolean;
 }
 
@@ -42,7 +56,11 @@ function appendIgnoreEntry(gitignore: string): string {
   return `${gitignore}${separator}${IGNORE_ENTRY}\n`;
 }
 
-export async function initProject(deps: InitDeps, cwd: string): Promise<InitResult> {
+export async function initProject(
+  deps: InitDeps,
+  cwd: string,
+  options: InitOptions = {},
+): Promise<InitResult> {
   const { fs, git } = deps;
 
   const root = await git.getRepositoryRoot(cwd);
@@ -63,23 +81,45 @@ export async function initProject(deps: InitDeps, cwd: string): Promise<InitResu
     };
   }
 
+  const validated = validateChecks(options.checks ?? []);
+  if (!validated.ok) {
+    return { ok: false, message: `Invalid check configuration: ${validated.error}` };
+  }
+  const incomingChecks = validated.checks;
+
   const configPath = `${root}/${CONFIG_FILE}`;
-  const configExists = await fs.exists(configPath);
-  if (configExists) {
+  let existingConfig: LoomCodeConfig | null = null;
+  if (await fs.exists(configPath)) {
     const parsed = parseConfig(await fs.readFile(configPath));
     if (!parsed.ok) {
       return { ok: false, message: `Existing ${CONFIG_FILE} is invalid: ${parsed.error}` };
     }
+    existingConfig = parsed.config;
+  }
+
+  if (existingConfig !== null && incomingChecks.length > 0 && existingConfig.checks.length > 0) {
+    return {
+      ok: false,
+      message: `Existing ${CONFIG_FILE} already has checks; init will not replace existing checks.`,
+    };
   }
 
   const created: string[] = [];
   const preserved: string[] = [];
+  const updated: string[] = [];
+  const recordedChecks: Check[] = [];
 
-  if (configExists) {
-    preserved.push(CONFIG_FILE);
-  } else {
-    await fs.writeFile(configPath, serializeConfig(createDefaultConfig()));
+  if (existingConfig === null) {
+    const config = { ...createDefaultConfig(), checks: incomingChecks };
+    await fs.writeFile(configPath, serializeConfig(config));
     created.push(CONFIG_FILE);
+    recordedChecks.push(...incomingChecks);
+  } else if (incomingChecks.length > 0) {
+    await fs.writeFile(configPath, serializeConfig({ ...existingConfig, checks: incomingChecks }));
+    updated.push(CONFIG_FILE);
+    recordedChecks.push(...incomingChecks);
+  } else {
+    preserved.push(CONFIG_FILE);
   }
 
   const directories: Array<[string, string]> = [
@@ -105,5 +145,13 @@ export async function initProject(deps: InitDeps, cwd: string): Promise<InitResu
     gitignoreUpdated = true;
   }
 
-  return { ok: true, root, created, preserved, gitignoreUpdated };
+  return {
+    ok: true,
+    root,
+    created,
+    preserved,
+    updated,
+    recordedChecks,
+    gitignoreUpdated,
+  };
 }

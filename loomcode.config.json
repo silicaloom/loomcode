@@ -1,0 +1,33 @@
+{
+  "checks": [
+    {
+      "name": "test",
+      "kind": "test",
+      "command": "npm test"
+    },
+    {
+      "name": "lint",
+      "kind": "lint",
+      "command": "npm run lint"
+    },
+    {
+      "name": "format",
+      "kind": "format",
+      "command": "npm run format"
+    },
+    {
+      "name": "typecheck",
+      "kind": "typecheck",
+      "command": "npm run typecheck"
+    },
+    {
+      "name": "coverage",
+      "kind": "coverage",
+      "command": "npm run coverage"
+    }
+  ],
+  "coverageTarget": 90,
+  "secretScan": true,
+  "versionFiles": [".claude-plugin/plugin.json"],
+  "initialVersion": "v0.1.0"
+}

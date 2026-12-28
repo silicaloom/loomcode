@@ -1,5 +1,21 @@
+export const CHECK_KINDS = ["test", "lint", "format", "typecheck", "coverage"] as const;
+
+export type CheckKind = (typeof CHECK_KINDS)[number];
+
+export interface Check {
+  name: string;
+  kind: CheckKind;
+  command: string;
+}
+
+export interface CheckInput {
+  name: string;
+  kind: string;
+  command: string;
+}
+
 export interface LoomCodeConfig {
-  checks: unknown[];
+  checks: Check[];
   coverageTarget: number;
   secretScan: boolean;
   versionFiles: string[];
@@ -7,6 +23,8 @@ export interface LoomCodeConfig {
 }
 
 export type ParseConfigResult = { ok: true; config: LoomCodeConfig } | { ok: false; error: string };
+
+export type ValidateChecksResult = { ok: true; checks: Check[] } | { ok: false; error: string };
 
 const DEFAULT_COVERAGE_TARGET = 90;
 const DEFAULT_INITIAL_VERSION = "v0.1.0";
@@ -18,6 +36,72 @@ const KNOWN_FIELDS = new Set([
   "versionFiles",
   "initialVersion",
 ]);
+const CHECK_FIELDS = new Set(["name", "kind", "command"]);
+const CHECK_KIND_SET = new Set<string>(CHECK_KINDS);
+
+export function validateChecks(entries: unknown): ValidateChecksResult {
+  if (!Array.isArray(entries)) {
+    return { ok: false, error: "checks must be an array" };
+  }
+
+  const errors: string[] = [];
+  const checks: Check[] = [];
+  const seenNames = new Set<string>();
+
+  for (const [index, entry] of entries.entries()) {
+    const prefix = `checks[${index}]`;
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
+      errors.push(`${prefix} must be an object`);
+      continue;
+    }
+
+    const record = entry as Record<string, unknown>;
+    const unknownFields = Object.keys(record).filter((key) => !CHECK_FIELDS.has(key));
+    if (unknownFields.length > 0) {
+      errors.push(`${prefix} has unknown field(s): ${unknownFields.join(", ")}`);
+      continue;
+    }
+
+    const name = record.name;
+    const kind = record.kind;
+    const command = record.command;
+    let valid = true;
+
+    if (typeof name !== "string" || name.trim().length === 0) {
+      errors.push(`${prefix} name must be a non-empty string`);
+      valid = false;
+    }
+    if (typeof kind !== "string" || !CHECK_KIND_SET.has(kind)) {
+      errors.push(`${prefix} kind must be one of ${CHECK_KINDS.join(", ")}`);
+      valid = false;
+    }
+    if (typeof command !== "string" || command.trim().length === 0) {
+      errors.push(`${prefix} command must be a non-empty string`);
+      valid = false;
+    }
+    if (!valid) continue;
+
+    const trimmedName = (name as string).trim();
+    if (seenNames.has(trimmedName)) {
+      errors.push(`${prefix} duplicate check name: ${trimmedName}`);
+      continue;
+    }
+    seenNames.add(trimmedName);
+    checks.push({
+      name: trimmedName,
+      kind: kind as CheckKind,
+      command: (command as string).trim(),
+    });
+  }
+
+  if (errors.length > 0) {
+    return { ok: false, error: errors.join("; ") };
+  }
+  if (checks.length > 0 && !checks.some((check) => check.kind === "test")) {
+    return { ok: false, error: "at least one test check is required when checks are recorded" };
+  }
+  return { ok: true, checks };
+}
 
 export function createDefaultConfig(): LoomCodeConfig {
   return {
@@ -31,7 +115,11 @@ export function createDefaultConfig(): LoomCodeConfig {
 
 export function serializeConfig(config: LoomCodeConfig): string {
   const canonical: LoomCodeConfig = {
-    checks: config.checks,
+    checks: config.checks.map((check) => ({
+      name: check.name,
+      kind: check.kind,
+      command: check.command,
+    })),
     coverageTarget: config.coverageTarget,
     secretScan: config.secretScan,
     versionFiles: config.versionFiles,
@@ -60,10 +148,16 @@ export function parseConfig(text: string): ParseConfigResult {
   }
 
   const errors: string[] = [];
+  let checks: Check[] = [];
   if (!("checks" in record)) {
     errors.push("missing field: checks");
-  } else if (!Array.isArray(record.checks)) {
-    errors.push("checks must be an array");
+  } else {
+    const validated = validateChecks(record.checks);
+    if (validated.ok) {
+      checks = validated.checks;
+    } else {
+      errors.push(validated.error);
+    }
   }
 
   if (!("coverageTarget" in record)) {
@@ -103,7 +197,7 @@ export function parseConfig(text: string): ParseConfigResult {
   return {
     ok: true,
     config: {
-      checks: record.checks as unknown[],
+      checks,
       coverageTarget: record.coverageTarget as number,
       secretScan: record.secretScan as boolean,
       versionFiles: record.versionFiles as string[],

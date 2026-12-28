@@ -1,27 +1,45 @@
-# Design: `/loomcode:init` layout (Story 1)
+# Design: `/loomcode:init` and config checks (Stories 1-2)
 
 This note records the non-obvious module-level decisions made for the Walking
-Skeleton. Everything else follows `docs/architecture.md`; details needed only by
-later stories are deliberately absent (for example the check-entry schema and
-`.loomcode/state.json` are introduced by the stories that first need them).
+Skeleton and the confirmed-check flow. Everything else follows
+`docs/architecture.md`; details needed only by later stories are deliberately
+absent (for example `.loomcode/state.json` is introduced by the first
+state-writing story).
 
 ## `core/config`
 
 - `loomcode.config.json` is a JSON object with exactly these fields in this
   version:
-  - `checks`: array (entries remain opaque until Story 2 introduces the check
-    schema)
+  - `checks`: array of check entries (see below)
   - `coverageTarget`: finite number in `[0, 100]`
   - `secretScan`: boolean
   - `versionFiles`: array of strings
   - `initialVersion`: string matching `vX.Y.Z`
 - Unknown fields and missing fields are rejected so typos fail closed.
-- `createDefaultConfig()` returns fresh arrays and the Story 1 defaults
+- A check entry has exactly `{ name, kind, command }`:
+  - `kind` is one of `test`, `lint`, `format`, `typecheck`, `coverage`;
+  - `name` and `command` are non-empty strings; both are trimmed on validation;
+  - names are unique within `checks`;
+  - unknown fields on an entry are rejected;
+  - `checks: []` is valid only before checks have been provisioned (for
+    example a greenfield repository awaiting its Walking Skeleton);
+  - non-empty `checks` requires at least one `test` entry.
+- `validateChecks(entries)` is exported as a pure validator returning normalized
+  `Check[]` or an error string, so both `parseConfig` and `app/init` enforce the
+  same rules. There is no language/toolchain recipe table and no command is
+  executed or parsed by LoomCode at init; the only contract is that a command
+  exits non-zero on failure.
+- `createDefaultConfig()` returns fresh arrays and the defaults
   (`coverageTarget: 90`, `secretScan: true`, `checks: []`, `versionFiles: []`,
   `initialVersion: "v0.1.0"`).
-- `serializeConfig()` always emits the canonical field order above, two-space
-  indentation and a trailing newline. Existing config files are compared and
-  preserved byte-for-byte, never round-tripped through parse/serialize.
+- `serializeConfig()` always emits the canonical field order above (check
+  entries in `name`, `kind`, `command` order), two-space indentation and a
+  trailing newline.
+- Existing config files that init does not modify are preserved byte-for-byte,
+  never round-tripped through parse/serialize. Populating previously empty
+  `checks` is the one intentional rewrite: it serializes the existing settings
+  values canonically with the new checks, preserving all settings and evidence
+  values.
 - Config hashing is intentionally not introduced until the first story that
   needs it (approval/verification).
 
@@ -39,23 +57,71 @@ later stories are deliberately absent (for example the check-entry schema and
 1. Resolve the repository root via `GitPort.getRepositoryRoot(cwd)`. Not being
    in a Git repository fails immediately.
 2. Read all remote URLs via `GitPort.getRemoteUrls(root)` and require at least one
-   GitHub remote. Online unreachable remotes are not checked in this story.
-3. If `loomcode.config.json` already exists, validate it; invalid JSON or schema
-   fails closed before any filesystem writes.
-4. Create the layout:
-   - write `loomcode.config.json` with defaults only when absent;
+   GitHub remote. Online unreachable remotes are not checked.
+3. Validate incoming confirmed checks (when any are supplied) via
+   `validateChecks`; invalid checks fail closed before any filesystem write.
+4. If `loomcode.config.json` already exists, validate it (including check
+   entries); invalid JSON or schema fails closed before any filesystem writes.
+5. Refuse to record incoming checks when the existing config already has
+   non-empty `checks`; init never clears or replaces existing checks and fails
+   before any filesystem write.
+6. Create or update the layout:
+   - config absent: write `loomcode.config.json` with defaults plus the incoming
+     checks (or `checks: []` for a greenfield init); report it as `created`;
+   - config present with `checks: []` and incoming checks: rewrite the config
+     with the confirmed checks while preserving other settings; report it as
+     `updated`;
+   - config present and no incoming checks: preserve existing config bytes;
    - create `.loomcode/` and `.loomcode/evidence/` directories (recursively,
      idempotently);
    - append `.loomcode/` to `.gitignore` only when no line already ignores it
      (`.loomcode/`, `.loomcode`, `/.loomcode/`, `/.loomcode` count as present),
      preserving existing content and adding a separating newline when needed.
-5. Existing config bytes and existing evidence files/directories are never
-   modified.
-6. The result is plain data: `ok: true` with `root`, `created`/`preserved`
-   layout labels and `gitignoreUpdated`, or `ok: false` with a human-readable
-   `message`.
-7. No `.loomcode/state.json` is created in Story 1; the first state-writing
-   story introduces its schema.
+7. Existing evidence files/directories and other settings are never modified.
+8. The result is plain data: `ok: true` with `root`, `created`/`preserved`/
+   `updated` layout labels, `recordedChecks` and `gitignoreUpdated`, or
+   `ok: false` with a human-readable `message`.
+9. No `.loomcode/state.json` is created; the first state-writing story
+   introduces its schema.
+10. Executing checks is not part of init. `ProcessPort` is introduced by Story 6
+    (`app/verify`); init only validates and records the developer-confirmed
+    commands.
+
+## CLI `--check` flags
+
+- `loomcode init` accepts repeatable
+  `--check <kind>:<name>=<shell command>` arguments.
+- The value is split at the first `=`: the right side is the verbatim shell
+  command (so it may contain `=`, `:`, spaces and shell syntax); the left side
+  is split at the first `:` into kind and name. Malformed values and missing
+  values fail with exit code 1 and create no layout files.
+- Kind/name/command validation, uniqueness and the required-`test` rule are
+  enforced by `core/config`; the CLI only parses the flag syntax into plain
+  `CheckInput` data.
+- The CLI reports `recorded check <name> (<kind>): <command>` lines alongside
+  the layout labels.
+
+## Agent procedure (`commands/init.md`)
+
+- The command markdown instructs the agent to inspect manifests, task runners,
+  CI workflows and source layout, propose concrete checks with one
+  recommendation per item, and wait for explicit developer confirmation before
+  calling the CLI; there is no hardcoded language recipe table.
+- A greenfield/empty repository is initialized without `--check` so config
+  keeps `checks: []` and no non-working commands are fabricated.
+- Re-running with an existing non-empty `checks` does not pass `--check`; an
+  empty `checks` may be populated after confirmation.
+- The agent never edits `loomcode.config.json`, `.gitignore` or `.loomcode/`
+  directly; the CLI owns the layout and the default-on `secretScan` setting.
+
+## LoomCode's own config
+
+- The repository now tracks its own `loomcode.config.json`, created through the
+  CLI with the confirmed `npm` checks (`test`, `lint`, `format`, `typecheck`,
+  `coverage`), defaults `coverageTarget: 90` / `secretScan: true` /
+  `initialVersion: "v0.1.0"`, and `versionFiles: [".claude-plugin/plugin.json"]`
+  per `docs/architecture.md` §5. This removes the Story 1 evidence note that
+  the own config was deferred to Story 2.
 
 ## Ports and adapters
 
@@ -65,6 +131,17 @@ later stories are deliberately absent (for example the check-entry schema and
   out to `git` with `--show-toplevel` and `remote -v`.
 - App use cases take plain paths and never import Node built-ins, so tests use
   in-memory fakes.
+
+## Fixture tests
+
+- `test/fixtures/rust` and `test/fixtures/swift` prove the init/record path
+  accepts non-JavaScript projects; the tests record Rust/Swift commands without
+  requiring `cargo` or `swift` to be installed because init never executes
+  checks.
+- `test/fixtures/custom-toolchain` supplies shell check scripts that are
+  recorded and then executed by the test to demonstrate the pass / non-zero
+  failure contract, including on a greenfield repository populated by a
+  confirmed re-run.
 
 ## Layer dependency test
 

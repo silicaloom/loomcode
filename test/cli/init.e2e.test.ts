@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { initGitRepo, makeTempDir, removeTempDir, runGit, runProcess } from "../helpers/temp.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../..");
 const cliPath = join(repoRoot, "src/cli.ts");
+const fixturesDir = join(repoRoot, "test", "fixtures");
 const GITHUB_URL = "https://github.com/acme/demo.git";
 
 const dirs: string[] = [];
@@ -20,8 +21,27 @@ async function makeRepo(remotes: Record<string, string> = { origin: GITHUB_URL }
   return dir;
 }
 
-function runInit(cwd: string): Promise<Awaited<ReturnType<typeof runProcess>>> {
-  return runProcess(process.execPath, [cliPath, "init"], cwd);
+async function makeFixtureRepo(fixture: string): Promise<string> {
+  const parent = await makeTempDir();
+  dirs.push(parent);
+  const dir = join(parent, "project");
+  await cp(join(fixturesDir, fixture), dir, { recursive: true });
+  await initGitRepo(dir, { origin: GITHUB_URL });
+  return dir;
+}
+
+function runInit(cwd: string, ...args: string[]): Promise<Awaited<ReturnType<typeof runProcess>>> {
+  return runProcess(process.execPath, [cliPath, "init", ...args], cwd);
+}
+
+async function readConfig(dir: string): Promise<Record<string, unknown>> {
+  return JSON.parse(await readFile(join(dir, "loomcode.config.json"), "utf8"));
+}
+
+async function assertLayoutAbsent(dir: string): Promise<void> {
+  await assert.rejects(stat(join(dir, "loomcode.config.json")));
+  await assert.rejects(stat(join(dir, ".loomcode")));
+  await assert.rejects(stat(join(dir, ".gitignore")));
 }
 
 describe("cli init e2e", () => {
@@ -107,5 +127,170 @@ describe("cli init e2e", () => {
       assert.equal(result.code, 1);
       assert.match(result.stderr, /usage/i);
     }
+  });
+
+  it("records confirmed checks passed via --check flags", async () => {
+    const dir = await makeRepo();
+    const result = await runInit(
+      dir,
+      "--check",
+      "test:unit=cargo test",
+      "--check",
+      "lint:clippy=cargo clippy --all-targets -- -D warnings",
+    );
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stdout, /recorded check unit \(test\): cargo test/);
+    assert.match(result.stdout, /recorded check clippy \(lint\): cargo clippy/);
+    const config = await readConfig(dir);
+    assert.deepEqual(config.checks, [
+      { name: "unit", kind: "test", command: "cargo test" },
+      { name: "clippy", kind: "lint", command: "cargo clippy --all-targets -- -D warnings" },
+    ]);
+    assert.equal(config.secretScan, true);
+    assert.equal(config.coverageTarget, 90);
+  });
+
+  it("keeps colons and equals signs inside the recorded shell command", async () => {
+    const dir = await makeRepo();
+    const command = "sh -c 'echo key:value=1; exit 0'";
+    const result = await runInit(dir, "--check", `test:echo=${command}`);
+    assert.equal(result.code, 0, result.stderr);
+    const config = await readConfig(dir);
+    assert.deepEqual(config.checks, [{ name: "echo", kind: "test", command }]);
+  });
+
+  it("populates empty checks on re-run while preserving other config values and evidence", async () => {
+    const dir = await makeRepo();
+    const existing = {
+      checks: [],
+      coverageTarget: 85,
+      secretScan: false,
+      versionFiles: ["Cargo.toml"],
+      initialVersion: "v2.0.0",
+    };
+    await writeFile(join(dir, "loomcode.config.json"), JSON.stringify(existing, null, 4) + "\n");
+    const evidenceDir = join(dir, ".loomcode", "evidence", "2");
+    await mkdir(evidenceDir, { recursive: true });
+    await writeFile(join(evidenceDir, "note.json"), '{"kept":true}\n');
+
+    const result = await runInit(dir, "--check", "test:test=cargo test");
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stdout, /updated loomcode\.config\.json/);
+    assert.deepEqual(await readConfig(dir), {
+      checks: [{ name: "test", kind: "test", command: "cargo test" }],
+      coverageTarget: 85,
+      secretScan: false,
+      versionFiles: ["Cargo.toml"],
+      initialVersion: "v2.0.0",
+    });
+    assert.equal(await readFile(join(evidenceDir, "note.json"), "utf8"), '{"kept":true}\n');
+  });
+
+  it("refuses to replace existing non-empty checks", async () => {
+    const dir = await makeRepo();
+    assert.equal((await runInit(dir, "--check", "test:test=cargo test")).code, 0);
+    const before = await readFile(join(dir, "loomcode.config.json"), "utf8");
+    const result = await runInit(dir, "--check", "test:other=swift test");
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /already has checks/i);
+    assert.equal(await readFile(join(dir, "loomcode.config.json"), "utf8"), before);
+  });
+
+  it("fails closed on invalid or missing test checks without writing", async () => {
+    const cases: Array<[string[], RegExp]> = [
+      [["--check", "lint:lint=sh scripts/lint.sh"], /test check/i],
+      [["--check", "bogus:test=cargo test"], /kind/i],
+      [["--check", "test:dup=cargo test", "--check", "lint:dup=cargo clippy"], /duplicate/i],
+      [["--check", "test:empty="], /command/i],
+      [["--check", "test"], /--check/i],
+      [["--check", "test:name"], /--check/i],
+      [["--check", "unit:cargo test"], /--check/i],
+      [["--check", "clippy=cargo clippy"], /--check/i],
+      [["--check"], /--check/i],
+      [["--unknown", "value"], /--unknown|usage/i],
+    ];
+    for (const [args, pattern] of cases) {
+      const dir = await makeRepo();
+      const result = await runInit(dir, ...args);
+      assert.equal(result.code, 1, `expected failure for ${args.join(" ")}`);
+      assert.match(result.stderr, pattern);
+      await assertLayoutAbsent(dir);
+    }
+  });
+
+  it("records checks for a Rust fixture without requiring cargo", async () => {
+    const dir = await makeFixtureRepo("rust");
+    const result = await runInit(
+      dir,
+      "--check",
+      "test:test=cargo test",
+      "--check",
+      "lint:clippy=cargo clippy --all-targets -- -D warnings",
+      "--check",
+      "format:fmt=cargo fmt --check",
+      "--check",
+      "typecheck:check=cargo check",
+    );
+    assert.equal(result.code, 0, result.stderr);
+    const config = await readConfig(dir);
+    assert.deepEqual(config.checks, [
+      { name: "test", kind: "test", command: "cargo test" },
+      { name: "clippy", kind: "lint", command: "cargo clippy --all-targets -- -D warnings" },
+      { name: "fmt", kind: "format", command: "cargo fmt --check" },
+      { name: "check", kind: "typecheck", command: "cargo check" },
+    ]);
+  });
+
+  it("records checks for a Swift fixture without requiring swift", async () => {
+    const dir = await makeFixtureRepo("swift");
+    const result = await runInit(
+      dir,
+      "--check",
+      "test:test=swift test",
+      "--check",
+      "typecheck:build=swift build",
+    );
+    assert.equal(result.code, 0, result.stderr);
+    const config = await readConfig(dir);
+    assert.deepEqual(config.checks, [
+      { name: "test", kind: "test", command: "swift test" },
+      { name: "build", kind: "typecheck", command: "swift build" },
+    ]);
+  });
+
+  it("records and runs a custom toolchain fixture through a greenfield repository", async () => {
+    const dir = await makeRepo();
+    await mkdir(join(dir, "docs"), { recursive: true });
+    await writeFile(join(dir, "docs", "idea.md"), "# Idea\n");
+
+    const first = await runInit(dir);
+    assert.equal(first.code, 0, first.stderr);
+    const greenfield = await readConfig(dir);
+    assert.deepEqual(greenfield.checks, []);
+
+    const fixture = join(fixturesDir, "custom-toolchain");
+    await cp(fixture, dir, { recursive: true, force: true });
+    const populated = await runInit(
+      dir,
+      "--check",
+      "test:test=sh scripts/test.sh",
+      "--check",
+      "lint:lint=sh scripts/lint.sh",
+    );
+    assert.equal(populated.code, 0, populated.stderr);
+    const config = await readConfig(dir);
+    assert.deepEqual(config.checks, [
+      { name: "test", kind: "test", command: "sh scripts/test.sh" },
+      { name: "lint", kind: "lint", command: "sh scripts/lint.sh" },
+    ]);
+
+    const passing = await runProcess("sh", ["-c", "sh scripts/test.sh"], dir);
+    assert.equal(passing.code, 0, passing.stderr);
+    const lint = await runProcess("sh", ["-c", "sh scripts/lint.sh"], dir);
+    assert.equal(lint.code, 0, lint.stderr);
+
+    await writeFile(join(dir, "app", "main.txt"), "broken\n");
+    const failing = await runProcess("sh", ["-c", "sh scripts/test.sh"], dir);
+    assert.notEqual(failing.code, 0);
   });
 });
