@@ -55,6 +55,15 @@ describe("plan command and skill", () => {
   });
 
   it("ships requirements, thin architecture, and vertical backlog templates", async () => {
+    const skill = await read("skills/plan/SKILL.md");
+    for (const template of [
+      "references/requirements-template.md",
+      "references/architecture-template.md",
+      "references/backlog-template.md",
+    ]) {
+      assert.ok(skill.includes(template), `plan skill should reference ${template}`);
+    }
+
     const requirements = await read("skills/plan/references/requirements-template.md");
     assert.match(requirements, /acceptance criteria/i);
     assert.match(requirements, /functional/i);

@@ -1,0 +1,66 @@
+# Design: `/loomcode:plan` (Story 3)
+
+This note records the non-obvious decisions for planning. Planning is
+judgment work, so Story 3 adds no `src/` modules, ports or CLI subcommands;
+deterministic changes still belong to the stories that introduce them.
+
+## Surfaces and shared init procedure
+
+- `commands/plan.md` is a thin human-facing command: it passes the idea to the
+  `loomcode:plan` skill and stops after drafts for developer review.
+- `skills/plan/SKILL.md` holds the brainstorming, clarification, drafting and
+  re-run procedure; `skills/plan/references/` holds the requirements, thin
+  architecture and vertical backlog templates.
+- The existing init procedure moved from `commands/init.md` into
+  `skills/init/SKILL.md` so `/loomcode:init` and `/loomcode:plan` share one
+  check-inspection and confirmation procedure instead of duplicating it.
+  `commands/init.md` is now a thin wrapper referencing that skill. The
+  packaging tests read the skill for the detailed init behavior.
+- `/loomcode:init` stays a standalone command. `/loomcode:plan` runs the same
+  idempotent init flow only when `loomcode.config.json` is missing; an
+  existing layout, checks and evidence are preserved untouched and the CLI
+  remains the only writer of config/layout.
+
+## Brainstorming and clarification
+
+- The `plan` skill explicitly expands an incomplete idea before locking
+  requirements: functional and non-functional candidates, alternatives,
+  tradeoffs and explicit in-scope/out-of-scope cuts. Included requirements
+  require developer confirmation and the recommendation favors the leanest
+  scope that proves the idea.
+- grill-me is cited as a style reference only, with no external skill
+  dependency; the behavior lives in the plugin's own skill.
+
+## Status and approval
+
+- Planning templates carry no status field. Approval state is derived from
+  `loomcode.approvals.json` hashes versus current contents (no record = draft,
+  match = approved, mismatch = stale), so approval never edits a document.
+- Story 3 does not introduce hashing or approval code (Story 4 owns
+  `core/approval`). Until that exists, the skill conservatively treats the
+  presence of an approval record as an approved baseline.
+- Planning never calls the approve CLI or writes approval/evidence state.
+
+## Re-running plan
+
+- Unapproved drafts are revised after showing proposed changes and developer
+  confirmation, never silently overwriting developer edits.
+- Approved documents enter a requirements-change flow: clarify impact, update
+  only after confirmation, leave approval stale and require
+  `/loomcode:approve` before new stories. Approved docs are not edited in place
+  while a story is in progress or the working tree is dirty.
+- The backlog template includes the `# | Story | Type | Requirements` table
+  and per-story `Scenario` / `Acceptance criteria` sections so later
+  deterministic backlog parsing has a stable shape; story type supports the
+  R5.3 TDD exemptions.
+
+## Verification
+
+- `test/plugin/plan.test.ts` checks the plugin surfaces, templates and required
+  guidance/structure text, including the absence of status fields and approve
+  CLI invocations. These structural checks are the automated limit because the
+  skill's judgment quality cannot be run by `node:test`; a walkthrough against
+  an existing fixture and a greenfield directory is the manual scenario check.
+- `test/plugin/packaging.test.ts` now verifies init behavior through the shared
+  `skills/init/SKILL.md` while still checking the thin `commands/init.md`
+  wrapper.
