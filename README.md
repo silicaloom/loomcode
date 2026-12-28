@@ -31,13 +31,13 @@ claude --plugin-dir .
 
 ## Commands
 
-| Command             | Status             | Purpose                                                                                                                                                                      |
-| ------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/loomcode:init`    | Available          | Create `loomcode.config.json` and `.loomcode/`, update `.gitignore` idempotently, and record developer-confirmed project checks (greenfield repositories keep `checks: []`). |
-| `/loomcode:plan`    | Planned for v0.1.0 | Clarify requirements, draft a thin architecture, and derive a vertical backlog.                                                                                              |
-| `/loomcode:approve` | Planned for v0.1.0 | Developer-only: record content-hash approval of the planning docs and config.                                                                                                |
-| `/loomcode:story`   | Planned for v0.1.0 | Start the next backlog story on a `task/*` branch and run the story loop.                                                                                                    |
-| `/loomcode:release` | Planned for v0.1.0 | Developer-only: verify all stories merged and release `vX.Y.Z`.                                                                                                              |
+| Command             | Status             | Purpose                                                                                                                                                                                |
+| ------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/loomcode:init`    | Available          | Create `loomcode.config.json` and `.loomcode/`, update `.gitignore` idempotently, and record developer-confirmed project checks (greenfield repositories keep `checks: []`).           |
+| `/loomcode:plan`    | Available          | Brainstorm and clarify an idea, ensure the layout is initialized idempotently, and draft `docs/requirements.md`, `docs/architecture.md`, and `docs/backlog.md` without approving them. |
+| `/loomcode:approve` | Planned for v0.1.0 | Developer-only: record content-hash approval of the planning docs and config.                                                                                                          |
+| `/loomcode:story`   | Planned for v0.1.0 | Start the next backlog story on a `task/*` branch and run the story loop.                                                                                                              |
+| `/loomcode:release` | Planned for v0.1.0 | Developer-only: verify all stories merged and release `vX.Y.Z`.                                                                                                                        |
 
 ## Development
 

@@ -36,19 +36,21 @@ describe("plugin packaging", () => {
   it("wires the init command to the plugin CLI", async () => {
     const command = await read("commands/init.md");
     assert.match(command, /^---\ndescription: .+\n---\n/);
-    assert.match(command, /\$\{CLAUDE_PLUGIN_ROOT\}\/src\/cli\.ts/);
-    assert.match(command, /\binit\b/);
+    assert.match(command, /loomcode:init/);
+    const skill = await read("skills/init/SKILL.md");
+    assert.match(skill, /\$\{CLAUDE_PLUGIN_ROOT\}\/src\/cli\.ts/);
+    assert.match(skill, /\binit\b/);
   });
 
   it("guides init through repository inspection and developer confirmation", async () => {
-    const command = await read("commands/init.md");
-    assert.match(command, /--check/);
-    assert.match(command, /manifest/i);
-    assert.match(command, /CI\b/);
-    assert.match(command, /confirm/i);
-    assert.match(command, /greenfield|empty/i);
-    assert.match(command, /test/);
-    assert.match(command, /do not (?:edit|write)/i);
+    const skill = await read("skills/init/SKILL.md");
+    assert.match(skill, /--check/);
+    assert.match(skill, /manifest/i);
+    assert.match(skill, /CI\b/);
+    assert.match(skill, /confirm/i);
+    assert.match(skill, /greenfield|empty/i);
+    assert.match(skill, /test/);
+    assert.match(skill, /do not (?:edit|write)/i);
   });
 
   it("contains repository foundation docs and license", async () => {

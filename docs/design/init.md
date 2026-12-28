@@ -101,12 +101,16 @@ state-writing story).
 - The CLI reports `recorded check <name> (<kind>): <command>` lines alongside
   the layout labels.
 
-## Agent procedure (`commands/init.md`)
+## Agent procedure (`skills/init/SKILL.md`)
 
-- The command markdown instructs the agent to inspect manifests, task runners,
-  CI workflows and source layout, propose concrete checks with one
-  recommendation per item, and wait for explicit developer confirmation before
-  calling the CLI; there is no hardcoded language recipe table.
+- Story 3 moved the shared init procedure from `commands/init.md` into
+  `skills/init/SKILL.md`; `commands/init.md` is now a thin wrapper pointing to
+  the skill, and `/loomcode:plan` reuses the same procedure when
+  `loomcode.config.json` is missing (see `docs/design/plan.md`).
+- The skill instructs the agent to inspect manifests, task runners, CI
+  workflows and source layout, propose concrete checks with one recommendation
+  per item, and wait for explicit developer confirmation before calling the
+  CLI; there is no hardcoded language recipe table.
 - A greenfield/empty repository is initialized without `--check` so config
   keeps `checks: []` and no non-working commands are fabricated.
 - Re-running with an existing non-empty `checks` does not pass `--check`; an
