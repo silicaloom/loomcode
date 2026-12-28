@@ -48,9 +48,16 @@ state and packaging. Module internals are designed just in time in
 - **Target projects are language-agnostic:** nothing in `src/` assumes the
   target project uses Node.js or TypeScript. Target-project checks are opaque
   named shell commands (R2.2); the plugin only runs them and records exit
-  codes and output digests. `/loomcode:init` discovers project checks through
-  agent inspection and developer confirmation and records them via the CLI
-  `--check` flags, with no hardcoded language recipe table or toolchain
+  codes and output digests. For a repository that already contains code or a
+  toolchain, `/loomcode:init` discovers project checks through agent inspection
+  and developer confirmation and records them via the CLI `--check` flags. For
+  an empty/greenfield repository, `/loomcode:init` records the layout with
+  `checks: []` and never fabricates non-working commands; the first Walking
+  Skeleton story scaffolds the minimal toolchain with developer confirmation
+  and records the confirmed checks through the same CLI `--check` flags before
+  its red-test step. Checks are recorded as uniquely named kind-tagged shell
+  commands, requiring at least one `test` check whenever checks are recorded or
+  populated. There is no hardcoded language recipe table or toolchain
   dependency in `src/`.
 
 ## 2. Layered design and module skeleton
@@ -259,9 +266,17 @@ loomcode.approvals.json     tracked approval record: content hashes of the
 - Approval binds SHA-256 content hashes of the planning docs and config in the
   tracked `loomcode.approvals.json`; the story-start gate recomputes and
   compares. The only way a planning doc or the config changes is accepting a
-  different hash — re-approval — so the record stays valid across clones.
-- `loomcode.config.json` is initialized by `/loomcode:init` and edited by the
-  developer; `loomcode.approvals.json` is written by `/loomcode:approve`.
+  different hash — re-approval — so the record stays valid across clones. For a
+  greenfield project whose initial config has `checks: []`, the Walking
+  Skeleton story records confirmed checks into `loomcode.config.json` as part
+  of its deliverable; this makes the prior approval stale and blocks starting
+  the next story until re-approval, without blocking completion of the
+  in-progress Walking Skeleton story.
+- `loomcode.config.json` is initialized by `/loomcode:init` (with confirmed
+  checks when the repository already has a toolchain, otherwise `checks: []`),
+  edited by the developer, and populated with confirmed checks by the Walking
+  Skeleton story in a greenfield project; `loomcode.approvals.json` is written
+  by `/loomcode:approve`.
 - Verification and review verdicts are produced by plugin code
   (`loomcode verify` and the `SubagentStop` hook) and bound to the commit SHA
   and config hash they observed. Red-test evidence is recorded by
