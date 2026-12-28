@@ -53,29 +53,42 @@ whatever its configured check commands are (R2.2).
   LoomCode-managed local runtime state and evidence. It also configures
   `.gitignore` idempotently for `.loomcode/` while `loomcode.config.json`
   remains tracked in Git.
-- **R2.2** [target] Initialization records working standard checks for the
-  target project: at minimum one test check, plus lint/format/typecheck (and
-  coverage, where appropriate) checks tailored to the repository. During
-  `/loomcode:init`, the agent inspects the repository (manifests, task runners,
-  CI workflows, layout) and proposes concrete check commands for developer
-  confirmation; the CLI validates and records the confirmed checks without a
+- **R2.2** [target] Check configuration records working standard checks for
+  the target project: at minimum one test check, plus lint/format/typecheck
+  (and coverage, where appropriate) checks tailored to the repository. When
+  the target repository already contains code or a toolchain,
+  `/loomcode:init` has the agent inspect the repository (manifests, task
+  runners, CI workflows, layout) and propose concrete check commands for
+  developer confirmation. When the repository is empty/greenfield (for example
+  only an idea or planning docs, with no manifests or runnable code),
+  `/loomcode:init` creates the layout and config with `checks: []` and does not
+  invent, guess or record non-working commands; the first Walking Skeleton
+  story scaffolds the minimal toolchain with developer confirmation and
+  records the confirmed checks through the CLI before its red-test step (R3.2,
+  R5.3). The CLI validates and records the confirmed checks without a
   hardcoded language recipe table. Checks are recorded as uniquely named shell
-  commands with a kind (test, lint, format, typecheck, coverage); the only
-  contract is that each command exits non-zero on failure. Any test or
-  static-analysis framework may be used (for example Vitest, Jest, `node:test`,
-  `cargo test`, `swift test`, `pytest`, `go test`; ESLint, `tsc --noEmit`,
-  Clippy, SwiftLint, Ruff). LoomCode imposes no framework and does not wrap
-  check output.
+  commands with a kind (test, lint, format, typecheck, coverage); at least one
+  `test` check is required whenever checks are recorded or populated, not when
+  an empty layout is first created. The only contract is that each command
+  exits non-zero on failure. Any test or static-analysis framework may be used
+  (for example Vitest, Jest, `node:test`, `cargo test`, `swift test`, `pytest`,
+  `go test`; ESLint, `tsc --noEmit`, Clippy, SwiftLint, Ruff). LoomCode imposes
+  no framework and does not wrap check output.
 - **R2.3** [target] Initialization records the default coverage target (90% on
   business logic, adjustable in the config), a default-on secret-scan setting,
   and an optional `versionFiles` list for release version bumping (default
   empty). The coverage target is applied via scaffolded or configured coverage
-  check commands and surfaced to skills and reviewers; LoomCode never parses
-  framework-specific coverage output (R2.2).
+  check commands (during init for repositories that already have a toolchain,
+  or by the Walking Skeleton story for greenfield repositories) and surfaced
+  to skills and reviewers; LoomCode never parses framework-specific coverage
+  output (R2.2).
 - **R2.4** [target] Running init on an already initialized project is safe and
   does not overwrite existing configuration or evidence. It may populate
   missing `checks` after developer confirmation while preserving existing
-  settings, and must never clear or replace existing non-empty checks.
+  settings, and must never clear or replace existing non-empty checks. An
+  empty `checks` list is allowed only before checks have been provisioned (for
+  example a greenfield repository awaiting its Walking Skeleton); recording
+  checks requires at least one `test` check (R2.2).
 - **R2.5** [target] LoomCode supports target projects in any language,
   including Swift, Rust, Python, Go, JavaScript/TypeScript and arbitrary other
   toolchains. Init uses agent-led repository inspection and developer
@@ -100,7 +113,9 @@ whatever its configured check commands are (R2.2).
     design document; module internals are designed just in time per story.
   - `docs/backlog.md`: a vertical, end-to-end ordered list of stories derived
     directly from the requirements. The first story is always a Walking
-    Skeleton. Every story names one primary user scenario, its acceptance
+    Skeleton; for a greenfield project, the Walking Skeleton story includes
+    scaffolding the minimal toolchain and recording confirmed check commands
+    (R2.2). Every story names one primary user scenario, its acceptance
     criteria and its requirement references, and fits one focused PR cycle.
 - **R3.3** [target] Planning stops for developer review. It never approves its
   own output.
@@ -116,6 +131,12 @@ whatever its configured check commands are (R2.2).
   a clone and is visible in Git history. Any later edit to an approved file
   invalidates approval and blocks starting new stories until re-approval. On a
   fresh clone, existing approval is still checked against the recorded hashes.
+  For a greenfield project whose config was approved with `checks: []`, the
+  Walking Skeleton story may record confirmed checks into
+  `loomcode.config.json` as part of its deliverable; this makes the prior
+  approval stale and blocks starting the next story until the developer
+  re-approves the updated config, without blocking the in-progress Walking
+  Skeleton story from completing.
 - **R4.3** [target] `/loomcode:approve` is developer-only
   (`disable-model-invocation: true`) so the model cannot invoke it during an
   autonomous turn; direct AI writes to approval/evidence paths and developer-only
@@ -141,7 +162,10 @@ whatever its configured check commands are (R2.2).
   written and recorded before implementation. `behavior` stories require at
   least one failing test check; `refactor` stories and planned `docs` backlog
   stories (for milestone documentation deliverables, as distinct from ad-hoc
-  Markdown-only edits in R5.9) are exempt.
+  Markdown-only edits in R5.9) are exempt. For a greenfield project with no
+  configured checks, the first Walking Skeleton story scaffolds the minimal
+  toolchain and records at least one working `test` check through the CLI
+  before creating red-test evidence (R2.2).
 - **R5.4** [target] Green: the simplest implementation that passes the tests,
   with no speculative code for future stories.
 - **R5.5** [target] Refactor is mandatory before opening a PR and happens while
@@ -262,7 +286,10 @@ Claude Code (permissions, auto mode, sandboxing) and GitHub (branch protection).
 
 - **R8.1** [target] Content-hash invalidation (R4.2) blocks starting new stories
   when an approval-locked planning file or `loomcode.config.json` has changed
-  since the last `/loomcode:approve`.
+  since the last `/loomcode:approve`. Recording checks during the Walking
+  Skeleton story in a greenfield project intentionally makes the prior
+  approval stale; it blocks the next story until re-approval without blocking
+  the in-progress Walking Skeleton story.
 - **R8.2** [target] Verification gates fail closed: failed checks, failed
   required Git/GitHub queries, or missing, mismatched, or corrupted evidence
   stop workflow progression instead of silently passing.

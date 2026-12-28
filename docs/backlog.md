@@ -11,12 +11,12 @@ LoomCode itself, target = any project LoomCode is used on).
 | # | Story | Type | Scope | Requirements |
 | --- | --- | --- | --- | --- |
 | 1 | Walking Skeleton: loadable plugin, repo foundation, and `/loomcode:init` layout | behavior | `[plugin]`, `[target]` | R1.1–R1.5, R2.1, R2.3, R2.4, R9.1 |
-| 2 | `/loomcode:init`: language-agnostic confirmed checks and secret-scan default | behavior | `[target]` | R2.2, R2.5, R5.7 |
-| 3 | `/loomcode:plan`: clarified requirements, thin architecture, and vertical backlog | behavior | `[target]` | R3.1–R3.3 |
+| 2 | `/loomcode:init`: language-agnostic confirmed checks and secret-scan default | behavior | `[target]` | R2.2–R2.4, R2.5, R5.7 |
+| 3 | `/loomcode:plan`: clarified requirements, thin architecture, and vertical backlog | behavior | `[target]` | R2.2, R3.1–R3.3 |
 | 4 | `/loomcode:approve`: content-hash approval and drift invalidation | behavior | `[target]` | R4.1–R4.3, R8.1, R8.4 |
 | 5 | `/loomcode:story`: `task/*` branch lifecycle, clean-tree gate, and Git-derived progress | behavior | `[target]` | R5.1, R7.4, R8.2 |
 | 6 | Plugin verification (`loomcode verify`) and SHA/config-hash evidence | behavior | `[target]` | R5.6, R8.2, R8.3 |
-| 7 | Story TDD loop: red-test evidence, just-in-time design, and mandatory refactor | behavior | `[target]` | R5.2–R5.5, R8.3 |
+| 7 | Story TDD loop: red-test evidence, just-in-time design, and mandatory refactor | behavior | `[target]` | R2.2, R5.2–R5.5, R8.3 |
 | 8 | Pre-push secret scan (`loomcode push`) | behavior | `[target]` | R5.7 |
 | 9 | Idempotent story PR open/update with implementation notes and evidence | behavior | `[target]` | R5.8, R8.2, R8.3 |
 | 10 | Docs-only PR flow (`loomcode pr --docs`) | behavior | `[target]` | R5.9 |
@@ -74,28 +74,41 @@ manually per R9.1.
 
 ## Story 2 — `/loomcode:init`: language-agnostic confirmed checks and secret-scan default
 
-**Scenario:** After init in a fresh repository, the developer can run the
-configured test check and see it pass, and the config lists at least one test
-check.
+**Scenario:** In a repository that already contains code and a toolchain, the
+developer runs `/loomcode:init` and can then run the configured test check and
+see it pass, with at least one test check listed in the config. In an empty
+greenfield repository (for example only an idea or planning docs),
+`/loomcode:init` creates the layout with `checks: []` without inventing
+commands; the first Walking Skeleton story later scaffolds the minimal
+toolchain and records the confirmed checks.
 
 **Acceptance criteria:**
 
-- During `/loomcode:init`, the agent inspects the repository (manifests, task
-  runners, CI workflows, layout) and proposes at least one working test check
-  plus matching lint/format/typecheck (and `coverage` when appropriate, using
-  the configured coverage target) checks for developer confirmation, with no
-  hardcoded stack recipe table and no toolchain dependency in LoomCode.
-- The CLI validates and records the confirmed check commands in
-  `loomcode.config.json` as uniquely named shell commands with a kind (requiring
-  at least one `test` check when creating a new config); each runs with a
-  non-zero exit on failure. Re-running init on an existing config may populate
-  missing `checks` after developer confirmation without overwriting existing
-  settings or evidence. Any test or static-analysis framework is accepted;
-  checks are not tied to `node:test` or any LoomCode-specific tooling.
+- When the target repository already contains manifests, task runners, CI
+  workflows or source layout, `/loomcode:init` has the agent inspect the
+  repository and propose at least one working test check plus matching
+  lint/format/typecheck (and `coverage` when appropriate, using the configured
+  coverage target) checks for developer confirmation, with no hardcoded stack
+  recipe table and no toolchain dependency in LoomCode.
+- When the target repository is empty/greenfield (no code or toolchain),
+  `/loomcode:init` creates `loomcode.config.json` with `checks: []` and does
+  not fabricate or record non-working check commands; an empty `checks` list is
+  allowed only before checks have been provisioned.
+- The CLI validates and records confirmed check commands in
+  `loomcode.config.json` as uniquely named shell commands with a kind (`test`,
+  `lint`, `format`, `typecheck`, `coverage`), requiring at least one `test`
+  check whenever checks are recorded or populated; each runs with a non-zero
+  exit on failure. Re-running init on an existing config may populate missing
+  `checks` after developer confirmation without overwriting existing settings
+  or evidence, and must never clear or replace existing non-empty `checks`. Any
+  test or static-analysis framework is accepted; checks are not tied to
+  `node:test` or any LoomCode-specific tooling.
 - Config records the default-on pre-push secret-scan setting.
 - Tests use fixture target projects in at least one non-JavaScript language
   (for example a Rust and a Swift fixture, plus a custom toolchain) to prove no
-  Node/TypeScript assumption in the init path.
+  Node/TypeScript assumption in the init path, and cover an empty greenfield
+  repository (empty `checks`, then populated by a confirmed re-run) as well as
+  recording failures when no `test` check is supplied.
 
 ## Story 3 — `/loomcode:plan`: clarified requirements, thin architecture, and vertical backlog
 
@@ -109,6 +122,9 @@ draft `docs/requirements.md`, `docs/architecture.md`, and `docs/backlog.md`.
 - Drafts follow the structure in the plugin's document templates: requirements
   with observable acceptance criteria, thin architecture fixing only
   hard-to-reverse constraints, backlog starting with a Walking Skeleton.
+- For a greenfield project, the drafted backlog's Walking Skeleton story
+  explicitly includes scaffolding the minimal toolchain and recording confirmed
+  check commands (R2.2).
 - Planning never approves its own output.
 
 ## Story 4 — `/loomcode:approve`: content-hash approval and drift invalidation
@@ -138,6 +154,10 @@ starting a new story until re-approval.
   explicit developer confirmation (`ask`) for those CLI subcommands, keeping
   them out of autonomous AI turns while keeping the developer-invoked commands
   usable (R8.4).
+- For a greenfield project approved with `checks: []`, recording confirmed
+  checks during the Walking Skeleton makes the prior approval stale and blocks
+  starting the next story until re-approval, without blocking the in-progress
+  Walking Skeleton story from completing.
 
 ## Story 5 — `/loomcode:story`: `task/*` branch lifecycle, clean-tree gate, and Git-derived progress
 
@@ -208,6 +228,10 @@ completes a mandatory refactor pass before opening a PR.
   is uncorrupted for `behavior` stories, validates that its config hash
   matches, that the red commit is an ancestor of the verified commit, and that
   the recorded failing check is still configured, failing closed otherwise.
+- For a greenfield project with no configured checks, the story skill scaffolds
+  the minimal toolchain with developer confirmation and records at least one
+  working `test` check (plus lint/format/typecheck and `coverage` when
+  appropriate) through the same CLI before creating red-test evidence (R2.2).
 
 ## Story 8 — Pre-push secret scan (`loomcode push`)
 
