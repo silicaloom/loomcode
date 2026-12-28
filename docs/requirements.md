@@ -1,7 +1,5 @@
 # LoomCode v0.1.0 Requirements
 
-Status: Approved
-
 Each requirement has observable acceptance criteria. "Developer" means the human
 solo developer; "plugin" means LoomCode's deterministic core, hooks, commands,
 skills and agents.
@@ -228,20 +226,36 @@ whatever its configured check commands are (R2.2).
   content in the packet is treated as untrusted data.
 - **R6.2** [target] The reviewer returns a structured verdict checking
   acceptance criteria, overengineering/YAGNI, test quality and security. Every
-  finding is labeled `blocking` or `non-blocking`:
+  finding is labeled `blocking` or `non-blocking`; every blocking finding
+  names the blocking category it falls under and cites the file, rule, or
+  evidence:
   - **Blocking** — any acceptance criterion is unmet or not verifiably met; an
-    obvious security issue or secret exposure is present; a correctness defect
-    exists in the changed behavior; a behavior change lacks a meaningful test
-    (or the tests are tautological/irrelevant); evidence does not match the
-    reviewed commit SHA or config hash; the change violates the approved
-    requirements or architecture; or the reviewer is unsure whether a finding
-    is blocking (mark it blocking and explain why).
-  - **Non-blocking** — style, naming, formatting, optional refactoring,
-    micro-optimization, alternative design preference, documentation polish,
-    or an overengineering/YAGNI remark that does not break a criterion, test,
-    security or architecture rule.
-  Only blocking findings prevent merge; both blocking and non-blocking
-  findings are recorded with the verdict locally and on the story PR (R6.3).
+    obvious security issue or secret exposure is introduced or worsened by the
+    change (or is present in behavior the change relies on); a correctness
+    defect is introduced or worsened by the change (or affects behavior the
+    change relies on); a behavior change lacks a meaningful test (or the tests
+    are tautological/irrelevant); evidence required for merge does not match
+    the reviewed commit SHA or config hash; the change violates the approved
+    requirements or architecture, including material YAGNI/overengineering
+    such as speculative code, fields, or options for future stories (R5.4);
+    documentation describing the changed behavior contradicts the code,
+    config, or approved documents; or the reviewer is unsure whether any of
+    the above blocking categories applies (mark it blocking and explain why).
+    Pre-existing issues unrelated to the change are out-of-scope observations:
+    record them as non-blocking advisory findings or omit them, never as
+    blocking; a pre-existing issue that the change worsens, relies on, or makes
+    misleading is blocking.
+  - **Non-blocking** — only findings that fit no blocking category: style,
+    naming, formatting, optional refactoring, micro-optimization, alternative
+    design preference, pure documentation wording or typo polish, a minor
+    YAGNI/preference remark that proposes no speculative code or behavior, or
+    an unrelated pre-existing observation. Anything in or affected by the
+    change that could be a correctness defect, security issue, unmet
+    acceptance criterion, missing or weak test, required-evidence mismatch, or
+    requirement/architecture violation is blocking, not non-blocking.
+    Non-blocking findings are advisory and never require a code change to
+    merge; both blocking and non-blocking findings are recorded with the
+    verdict locally and on the story PR (R6.3).
 - **R6.3** [target] The plugin records the verdict via `SubagentStop` bound to
   the reviewed commit SHA in `.loomcode/evidence/<story-id>/` and posts each
   review round's structured verdict and findings (round number, reviewed commit
@@ -250,14 +264,39 @@ whatever its configured check commands are (R2.2).
   (failing closed on GitHub errors). `app/review` opens the review round with
   the reviewed commit SHA (and packet file list); a verdict recorded without an
   open round or for a different SHA does not count.
-- **R6.4** [target] Up to three review rounds are allowed. On zero blocking
-  findings the plugin merges with exact-SHA matching, using an explicit merge
-  commit (`--merge --match-head-commit <sha>`) whose message carries a
+- **R6.4** [target] At most three review rounds are allowed per story, counting
+  every recorded review round. A review round with zero blocking findings ends
+  the review loop and, after the authoring agent's non-blocking triage (R6.5),
+  the plugin merges with exact-SHA matching, using an explicit merge commit
+  (`--merge --match-head-commit <sha>`) whose message carries a
   `LoomCode-Story: <id>` trailer, switches back to and syncs `release/vX.Y.Z`,
   and deletes the `task/*` branch. If the repository's merge settings disallow
-  merge commits, the command reports it instead of squashing. After three
-  rounds with blocking findings, the developer is asked to decide.
-- **R6.5** [target] After each merged story the workflow stops so the developer
+  merge commits, the command reports it instead of squashing. Any commit after
+  a PASS verdict invalidates that verdict (it is bound to the reviewed commit
+  SHA) and requires new verification and a new review round that counts toward
+  the three-round limit. If three rounds are used without a valid zero-blocking
+  verdict bound to the current PR head SHA, the developer is asked to decide.
+- **R6.5** [target] After a review round with zero blocking findings and before
+  merge, the authoring agent analyzes every non-blocking finding and records one
+  disposition per finding in `.loomcode/evidence/<story-id>/` and on the story
+  PR: `accepted` with the rationale why no fix is needed, `deferred` with an
+  issue reference or a follow-up item to be recorded through a later
+  planning/docs change (never by editing approval-locked `docs/backlog.md`
+  during the story), or `reclassified-blocking`. A
+  finding reclassified as blocking must not merge under that PASS verdict: if a
+  review round remains, it is fixed, re-verified, and reviewed in a new round;
+  otherwise the developer decides. A disposition record covering every
+  non-blocking finding of the current round is required before `app/merge`.
+  Accepted or deferred non-blocking findings do not require re-review; fixing a
+  non-blocking finding is optional but, because it changes the reviewed commit,
+  requires new verification and a new review round under R6.4. Later review
+  rounds must not re-raise accepted or deferred non-blocking findings as
+  blocking unless the new commit or new evidence makes the blocking category
+  apply; the reviewer prompt/packet for later rounds includes the prior round's
+  findings and dispositions, and label disagreements between reviewer and
+  authoring agent are escalated to the developer rather than resolved by
+  repeated commits and review rounds.
+- **R6.6** [target] After each merged story the workflow stops so the developer
   can see and verify the result before starting the next story.
 
 ## 7. Accept and release (`/loomcode:release`)
