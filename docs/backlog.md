@@ -62,8 +62,9 @@ idempotently, and reports the created layout.
   `versionFiles: []`, `initialVersion: "v0.1.0"`), creates `.loomcode/` local
   runtime state and evidence directories, idempotently adds `.loomcode/` to
   `.gitignore` while leaving `loomcode.config.json` tracked, never overwrites
-  existing config or evidence on re-run, and fails clearly when not a Git
-  repository or lacking a GitHub remote.
+  existing config or evidence on re-run (Story 2 may populate missing `checks`
+  after confirmation), and fails clearly when not a Git repository or lacking
+  a GitHub remote.
 - Automated tests run with `node --test` on Node >= 24 with no build step and
   zero runtime dependencies.
 
@@ -87,7 +88,9 @@ check.
 - The CLI validates and records the confirmed check commands in
   `loomcode.config.json` as uniquely named shell commands with a kind (requiring
   at least one `test` check when creating a new config); each runs with a
-  non-zero exit on failure. Any test or static-analysis framework is accepted;
+  non-zero exit on failure. Re-running init on an existing config may populate
+  missing `checks` after developer confirmation without overwriting existing
+  settings or evidence. Any test or static-analysis framework is accepted;
   checks are not tied to `node:test` or any LoomCode-specific tooling.
 - Config records the default-on pre-push secret-scan setting.
 - Tests use fixture target projects in at least one non-JavaScript language
@@ -131,8 +134,10 @@ starting a new story until re-approval.
   to `loomcode.approvals.json` and `.loomcode/` (state/evidence) without
   inspecting or parsing shell commands; agent-invoked skills/commands do not
   call the developer-only `approve`/`release` CLI subcommands, and `README.md`
-  documents recommended Claude Code permission/sandbox rules that keep them out
-  of AI turns (R8.4).
+  documents recommended Claude Code permission/sandbox rules that require
+  explicit developer confirmation (`ask`) for those CLI subcommands, keeping
+  them out of autonomous AI turns while keeping the developer-invoked commands
+  usable (R8.4).
 
 ## Story 5 — `/loomcode:story`: `task/*` branch lifecycle, clean-tree gate, and Git-derived progress
 
@@ -200,7 +205,9 @@ completes a mandatory refactor pass before opening a PR.
   command or module); `refactor` and planned `docs` backlog stories are exempt
   (R5.3).
 - Verification (`app/verify`) checks that required red-test evidence exists and
-  is uncorrupted for `behavior` stories, failing closed otherwise.
+  is uncorrupted for `behavior` stories, validates that its config hash
+  matches, that the red commit is an ancestor of the verified commit, and that
+  the recorded failing check is still configured, failing closed otherwise.
 
 ## Story 8 — Pre-push secret scan (`loomcode push`)
 
@@ -246,7 +253,7 @@ branch, TDD loop, evidence, or review round.
   updating the PR idempotently and failing closed on GitHub errors.
 - Allows only Markdown files under `docs/` at any depth (e.g.
   `docs/architecture.md` and `docs/design/<module>.md`), plus root `README.md`
-  and `CLAUDE.md`; rejects non-doc paths and executable/prompt Markdown
+  and `.claude/CLAUDE.md`; rejects non-doc paths and executable/prompt Markdown
   (`commands/`, `skills/`, `agents/`).
 - Targets `main` when no `release/vX.Y.Z` branch is active, otherwise the
   active `release/vX.Y.Z`. The agent opens it and stops for the developer to

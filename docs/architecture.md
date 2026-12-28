@@ -94,7 +94,8 @@ Rules:
   and exit codes; app use cases are testable with in-memory fakes.
 - Claude Code specifics (`PreToolUse`, `SubagentStop`, hook payload schemas,
   `${CLAUDE_PLUGIN_ROOT}`) live only in `src/hooks/claude-code/`,
-  `hooks/hooks.json`, `.claude-plugin/`, `commands/`, `skills/` and `agents/`.
+  `hooks/hooks.json`, `.claude-plugin/`, `.claude/CLAUDE.md`, `commands/`,
+  `skills/` and `agents/`.
 - The dependency rule is mechanically enforced by a test that scans imports.
 
 ### 2.2 Module skeleton (naming and boundaries only)
@@ -250,18 +251,25 @@ loomcode.approvals.json     tracked approval record: content hashes of the
 - `/loomcode:approve` and `/loomcode:release` are developer-only: their
   command markdown sets `disable-model-invocation: true`, agent-invoked
   skills/commands never call their CLI subcommands, recommended Claude Code
-  permission/sandbox rules are documented, and a simple path-based `PreToolUse`
-  guard blocks AI file-tool writes to `loomcode.approvals.json` and `.loomcode/`
-  without parsing shell commands (section 7).
+  permission/sandbox rules require explicit developer confirmation (`ask`) for
+  those CLI subcommands so the developer-invoked commands stay usable while
+  autonomous actions cannot run them silently, and a simple path-based
+  `PreToolUse` guard blocks AI file-tool writes to `loomcode.approvals.json`
+  and `.loomcode/` without parsing shell commands (section 7).
 - Approval binds SHA-256 content hashes of the planning docs and config in the
   tracked `loomcode.approvals.json`; the story-start gate recomputes and
   compares. The only way a planning doc or the config changes is accepting a
   different hash — re-approval — so the record stays valid across clones.
 - `loomcode.config.json` is initialized by `/loomcode:init` and edited by the
   developer; `loomcode.approvals.json` is written by `/loomcode:approve`.
-- Verification, red-test and review verdicts are produced by plugin code
-  (`loomcode verify`, including red-test recording, and the `SubagentStop`
-  hook) and bound to the commit SHA and config hash they observed.
+- Verification and review verdicts are produced by plugin code
+  (`loomcode verify` and the `SubagentStop` hook) and bound to the commit SHA
+  and config hash they observed. Red-test evidence is recorded by
+  `loomcode verify`'s red-test mode on the commit where the failing check was
+  observed (the red commit), with the config hash; the normal verification
+  gate accepts it only when the config hash matches, the red commit is an
+  ancestor of the verified commit, and the recorded failing check is still
+  configured.
 
 ## 7. Verification integrity, failure policy and scope boundary
 
@@ -281,7 +289,11 @@ loomcode.approvals.json     tracked approval record: content hashes of the
   The reviewer agent's frontmatter limits its tools to read-only
   (`tools: Read, Grep, Glob`). Shell-level protection for developer-only CLI
   subcommands (`approve`, `release`) remains delegated to Claude Code
-  permissions/sandboxing, not implemented by command parsing.
+  permissions/sandboxing, not implemented by command parsing: because the
+  developer-invoked `/loomcode:approve` and `/loomcode:release` commands
+  execute those subcommands, recommended rules use confirmation (`ask`) rather
+  than unconditional deny, while agent-invoked skills and other commands never
+  call them.
 - **Merge mode:** `gh pr merge --match-head-commit <sha>` is always used with
   an explicit merge commit (`--merge`), so the story commits remain in the
   release branch history; if the repository settings forbid that mode the
@@ -350,8 +362,9 @@ loomcode.approvals.json     tracked approval record: content hashes of the
   under `.claude/` to keep `claude plugin validate --strict` clean), and a
   512x512 `.claude-plugin/icon.png` for directory profile validation (R1.5).
   `README.md` documents the recommended Claude Code permission/sandbox rules
-  for keeping the developer-only `approve`/`release` CLI subcommands out of AI
-  turns (R8.4).
+  requiring explicit developer confirmation for the developer-only
+  `approve`/`release` CLI subcommands so they stay out of autonomous AI turns
+  while the developer-invoked commands remain usable (R8.4).
 - Plugin version in `.claude-plugin/plugin.json` follows the released
   `vX.Y.Z` tag; the manifest `version` pins installed users until it changes.
   LoomCode's own `loomcode.config.json` lists `.claude-plugin/plugin.json` in
@@ -369,8 +382,9 @@ loomcode.approvals.json     tracked approval record: content hashes of the
 - Developer-only `/loomcode:approve` and `/loomcode:release` commands
   (`disable-model-invocation: true`), a simple path-based `PreToolUse` guard
   against AI tool writes to approval/state/evidence paths, and documented
-  Claude Code permission/sandbox guidance for their CLI subcommands (R8.4),
-  plus content-hash drift detection (section 6).
+  Claude Code permission/sandbox guidance (explicit developer confirmation,
+  `ask`) for their CLI subcommands (R8.4), plus content-hash drift detection
+  (section 6).
 - SHA/config-hash-bound verification and read-only, neutral, untrusted-data
   review with fail-closed gates (section 7).
 - Default-on pre-push secret scan in `loomcode push` (section 7).

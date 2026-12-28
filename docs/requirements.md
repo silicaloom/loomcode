@@ -73,7 +73,9 @@ whatever its configured check commands are (R2.2).
   check commands and surfaced to skills and reviewers; LoomCode never parses
   framework-specific coverage output (R2.2).
 - **R2.4** [target] Running init on an already initialized project is safe and
-  does not overwrite existing configuration or evidence.
+  does not overwrite existing configuration or evidence. It may populate
+  missing `checks` after developer confirmation while preserving existing
+  settings, and must never clear or replace existing non-empty checks.
 - **R2.5** [target] LoomCode supports target projects in any language,
   including Swift, Rust, Python, Go, JavaScript/TypeScript and arbitrary other
   toolchains. Init uses agent-led repository inspection and developer
@@ -154,8 +156,8 @@ whatever its configured check commands are (R2.2).
   implementation notes and inlined verification evidence summaries (commit SHA,
   config hash, and check results).
 - **R5.9** [target] Documentation-only changes (a diff limited to Markdown docs
-  under `docs/` at any depth, plus root `README.md` and `CLAUDE.md`) are not
-  backlog stories: they need no release branch of their own, `task/*` story
+  under `docs/` at any depth, plus root `README.md` and `.claude/CLAUDE.md`) are
+  not backlog stories: they need no release branch of their own, `task/*` story
   branch, TDD loop, evidence or review round. They use a `docs/*` branch PR
   that the developer merges:
   - when no `release/vX.Y.Z` branch is active, the PR targets `main`;
@@ -267,18 +269,26 @@ Claude Code (permissions, auto mode, sandboxing) and GitHub (branch protection).
 - **R8.3** [target] Verification evidence (R5.6), red-test evidence (R5.3) and
   review verdicts (R6.3) are produced by plugin code (`loomcode verify`,
   including its red-test recording mode, and `SubagentStop`) and bound to the
-  observed commit SHA and config hash; downstream gates (`verify`'s
-  red-evidence check, `pr`, `merge`) validate that binding and refuse stale or
-  mismatched records.
+  observed commit SHA and config hash. Verification evidence and review
+  verdicts must match the verified/PR head commit SHA and config hash.
+  Red-test evidence binds the red commit SHA where the failing check was
+  observed; downstream gates (`verify`'s red-evidence check, `pr`, `merge`)
+  validate that its config hash matches, that the red commit is an ancestor of
+  the verified commit, and that the recorded failing test check is still
+  configured, and refuse stale or mismatched records.
 - **R8.4** [target] Simple AI guardrails: a lightweight path-based `PreToolUse`
   hook blocks AI file-tool writes to `loomcode.approvals.json` and `.loomcode/`
   (state and evidence) without inspecting or parsing shell commands.
   Agent-invoked skills/commands never call the developer-only `approve`/`release`
-  CLI subcommands; recommended Claude Code permission/sandbox rules that keep
-  those CLI subcommands out of AI turns are documented. Shell-level protection
-  remains delegated to Claude Code rather than implemented by LoomCode command
-  parsing; this guard is a practical safeguard for normal tool use, not a
-  sandbox against arbitrary shell access.
+  CLI subcommands. The developer-only `/loomcode:approve` and
+  `/loomcode:release` commands are invoked by the developer and call those CLI
+  subcommands only with explicit developer confirmation; recommended Claude
+  Code permission/sandbox rules require confirmation (`ask`) for them rather
+  than an unconditional deny that would make the developer-invoked commands
+  unusable, while keeping them out of autonomous AI turns. Shell-level
+  protection remains delegated to Claude Code rather than implemented by
+  LoomCode command parsing; this guard is a practical safeguard for normal tool
+  use, not a sandbox against arbitrary shell access.
 
 ## 9. Self-hosting
 
