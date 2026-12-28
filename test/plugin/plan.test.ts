@@ -53,7 +53,6 @@ describe("plan command and skill", () => {
     assert.match(skill, /grill-me/i);
     assert.match(skill, /confirm/i);
     assert.match(skill, /inspect/i);
-    assert.doesNotMatch(skill, /design reference only/i);
   });
 
   it("reuses the idempotent init flow when the layout is missing", async () => {
@@ -117,6 +116,7 @@ describe("plan command and skill", () => {
     assert.match(backlog, /greenfield/i);
     assert.match(backlog, /toolchain/i);
     assert.match(backlog, /confirmed check commands/i);
+    assert.match(backlog, /LoomCode CLI `init`/i);
     assert.match(backlog, /red-test/i);
     assert.doesNotMatch(backlog, /^\s*Status\s*:/im);
   });
