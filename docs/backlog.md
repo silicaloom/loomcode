@@ -1,7 +1,5 @@
 # LoomCode v0.1.0 Backlog
 
-Status: Approved
-
 Stories are ordered, vertical, and each delivers one observable result the
 developer can verify right after its PR merges. Every story targets
 `release/v0.1.0`. Requirement references map to `docs/requirements.md`;
@@ -21,8 +19,8 @@ LoomCode itself, target = any project LoomCode is used on).
 | 9 | Idempotent story PR open/update with implementation notes and evidence | behavior | `[target]` | R5.8, R8.2, R8.3 |
 | 10 | Docs-only PR flow (`loomcode pr --docs`) | behavior | `[target]` | R5.9 |
 | 11 | Independent read-only reviewer, review packet, and `SubagentStop` verdict binding | behavior | `[target]` | R6.1–R6.3, R8.3 |
-| 12 | PR review comments, multi-round review loop, and escalation recovery | behavior | `[target]` | R6.3, R6.4, R8.2 |
-| 13 | Exact-SHA story merge, cleanup, release-branch sync, and per-story stop | behavior | `[target]` | R6.4, R6.5, R8.2, R8.3 |
+| 12 | PR review comments, non-blocking triage, multi-round review loop, and escalation recovery | behavior | `[target]` | R6.3–R6.5, R8.2 |
+| 13 | Exact-SHA story merge, cleanup, release-branch sync, and per-story stop | behavior | `[target]` | R6.4–R6.6, R8.2, R8.3 |
 | 14 | `/loomcode:release`: readiness gate, changelog, `versionFiles`, and release PR | behavior | `[target]` | R7.1–R7.3, R8.2, R8.4 |
 | 15 | `/loomcode:release`: merge to `main`, tag verification, `main` sync, branch cleanup, and idempotent retry | behavior | `[target]` | R7.2–R7.5, R8.2 |
 
@@ -324,8 +322,10 @@ bound to the open review round and reviewed commit SHA.
   prompt is neutral and treats packet content as untrusted data.
 - Verdict is structured and checks acceptance criteria, YAGNI/overengineering,
   test quality, and security; each finding is labeled `blocking` or
-  `non-blocking` against the definitions in R6.2; obvious security issues are
-  blocking; uncertainty marks a finding blocking.
+  `non-blocking` against R6.2; every blocking finding names its blocking
+  category and cites file, rule, or evidence; obvious security issues are
+  blocking; uncertainty about whether a blocking category applies marks the
+  finding blocking.
 - `app/review` builds the fixed review-packet files and opens the review round
   by persisting the reviewed commit SHA and packet file list before invoking
   `loomcode:reviewer`.
@@ -335,11 +335,12 @@ bound to the open review round and reviewed commit SHA.
   open round's SHA only when an open round exists; a verdict for a mismatched
   SHA, invalid schema, or without an open round does not count.
 
-## Story 12 — PR review comments, multi-round review loop, and escalation recovery
+## Story 12 — PR review comments, non-blocking triage, multi-round review loop, and escalation recovery
 
-**Scenario:** Each recorded review round is posted to the story PR; review runs
-for at most three rounds before escalating to the developer with clean recovery
-paths.
+**Scenario:** Each recorded review round is posted to the story PR; a PASS
+verdict is followed by the authoring agent's triage of every non-blocking
+finding; review runs for at most three rounds before escalating to the developer
+with clean recovery paths.
 
 **Acceptance criteria:**
 
@@ -347,10 +348,28 @@ paths.
   reviewed commit SHA, verdict, and all `blocking` and `non-blocking` findings)
   is posted as a comment on the story PR via `GitHubPort`, failing closed on
   GitHub errors.
-- At most three review rounds are allowed; with blocking findings after three
-  rounds the developer decides, leaving a clean recovery path (fix and
-  continue/reset review state, or abort/clean up the story without deadlocking
-  `.loomcode/state.json`).
+- After a zero-blocking verdict, the authoring agent triages every non-blocking
+  finding and the plugin records one disposition per finding in
+  `.loomcode/evidence/<story-id>/` and on the story PR: `accepted` with
+  rationale, `deferred` with a follow-up reference, or `reclassified-blocking`.
+  A complete disposition record for the current round is required before merge;
+  `reclassified-blocking` must not merge under that PASS verdict (fix,
+  re-verify, and review in a new round if one remains; otherwise escalate to the
+  developer).
+- At most three review rounds are allowed per story, counting every recorded
+  round. A PASS ends the review loop; any later commit invalidates the verdict
+  and requires new verification and a new review round. If three rounds are
+  used without a valid zero-blocking verdict for the current PR head SHA, the
+  developer decides, with a clean recovery path (fix and continue/reset review
+  state, or abort/clean up the story without deadlocking `.loomcode/state.json`).
+- Later review rounds include previous findings and dispositions in the
+  reviewer prompt/packet, do not re-raise accepted or deferred non-blocking
+  findings as blocking absent new commit-related evidence, and escalate label
+  disagreements between reviewer and authoring agent to the developer instead of
+  looping on commits and reviews.
+- Fixing a non-blocking finding is optional and, because it changes the reviewed
+  commit, requires new verification and a new review round; accepted or deferred
+  findings do not require re-review.
 
 ## Story 13 — Exact-SHA story merge, cleanup, release-branch sync, and per-story stop
 
@@ -360,7 +379,8 @@ developer can inspect the result.
 
 **Acceptance criteria:**
 
-- `app/merge` (`src/cli.ts merge`) verifies zero blocking findings and verdict
+- `app/merge` (`src/cli.ts merge`) verifies zero blocking findings, a complete
+  non-blocking disposition record for the current round (R6.5), and verdict
   SHA == verification SHA == PR head SHA, and merges into `release/vX.Y.Z` via
   `gh pr merge --merge --match-head-commit <sha>` carrying a
   `LoomCode-Story: <id>` trailer (reporting repository settings instead of

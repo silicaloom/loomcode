@@ -47,9 +47,9 @@ deterministic changes still belong to the stories that introduce them.
   `core/approval`). Until that exists, the skill conservatively treats the
   presence of an approval record as an approved baseline; Story 4 must update
   this skill to use the deterministic derived state.
-- Legacy `Status: Approved` lines remain in LoomCode's own approval-locked
-  planning docs; removing them is a separate docs-only change once this story
-  is complete.
+- LoomCode's own approval-locked planning docs also carry no embedded status
+  field; the legacy `Status: Approved` lines were removed in a docs-only
+  cleanup matching this rule.
 - Planning never calls the approve CLI or writes approval/evidence state.
 
 ## Re-running plan

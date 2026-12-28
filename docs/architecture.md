@@ -1,7 +1,5 @@
 # LoomCode v0.1.0 Thin Architecture
 
-Status: Approved
-
 This document fixes only hard-to-reverse global constraints: the runtime and
 stack, the layered design and module skeleton (module names and boundaries),
 the boundary between agent-tool-independent code and the Claude Code adapter,
@@ -137,8 +135,8 @@ listed are chosen by the story that first needs them.
 | `app/verify` | App | Run checks on a clean working tree and record SHA-bound verification and red-test (TDD) evidence. |
 | `app/push` | App | Run pre-push secret scan and push via `GitPort`. |
 | `app/pr` | App | Idempotent story PR open/update with inlined evidence summaries, and `docs/*` PR open/update via `loomcode pr --docs`. |
-| `app/review` | App | Build the fixed review packet, open a review round bound to the reviewed commit SHA; record, validate, and post a reviewer verdict to the story PR. |
-| `app/merge` | App | Exact-SHA merge (explicit merge commit with `LoomCode-Story` trailer), cleanup, release-branch sync, per-story stop. |
+| `app/review` | App | Build the fixed review packet, open a review round bound to the reviewed commit SHA; record, validate, and post a reviewer verdict to the story PR; record and post the authoring agent's per-finding non-blocking triage dispositions. |
+| `app/merge` | App | Exact-SHA merge (explicit merge commit with `LoomCode-Story` trailer), verify the verdict and complete non-blocking disposition record, cleanup, release-branch sync, per-story stop. |
 | `app/release` | App | Changelog, merge to `main`, tag, delete release branch, idempotent retry. |
 | `hooks/claude-code` | Entrypoint | Claude Code hook stdin/stdout mapping, simple path-based `PreToolUse` guard against AI tool writes to approval/state/evidence paths (no shell parsing), and verdict capture at `SubagentStop`. |
 | `cli` | Entrypoint | `loomcode <command>` dispatch. |
@@ -333,8 +331,14 @@ loomcode.approvals.json     tracked approval record: content hashes of the
   or for a different SHA does not produce a counted verdict. After recording a
   valid verdict in `.loomcode/evidence/<story-id>/`, `app/review` posts the
   round's structured verdict and findings (`blocking` and `non-blocking`) as a
-  comment on the story PR via `GitHubPort` (failing closed on GitHub errors);
-  `app/merge` verifies verdict SHA == verification SHA == PR head SHA.
+  comment on the story PR via `GitHubPort` (failing closed on GitHub errors).
+  Later rounds include prior findings and dispositions in the review packet.
+  After a zero-blocking verdict, the authoring agent triages every non-blocking
+  finding; `app/review` records one disposition per finding (`accepted`,
+  `deferred`, or `reclassified-blocking`) in evidence and on the story PR.
+  `app/merge` verifies verdict SHA == verification SHA == PR head SHA, zero
+  blocking findings, and a disposition record covering every non-blocking
+  finding of the current round.
 - **Secret scan:** default on inside `loomcode push` (configurable); scans
   added diff lines with pattern matching; findings report file/line and never
   echo full secret values.
