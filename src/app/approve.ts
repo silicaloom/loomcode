@@ -159,6 +159,12 @@ export async function checkApproval(deps: ApproveDeps, cwd: string): Promise<App
   if (!loaded.ok) {
     return loaded;
   }
+  if (loaded.record !== null && !(await git.isFileCommittedClean(root, APPROVAL_FILE))) {
+    return {
+      ok: false,
+      message: `${APPROVAL_FILE} is not committed to the current branch; commit it before relying on approval.`,
+    };
+  }
 
   const contents = {} as Record<ApprovalTarget, string | null>;
   for (const target of APPROVAL_TARGETS) {

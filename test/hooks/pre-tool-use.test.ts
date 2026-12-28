@@ -382,4 +382,23 @@ describe("PreToolUse hook entrypoint", () => {
     assert.equal(result.code, 0);
     assert.match(result.stdout, /"permissionDecision":"deny"/);
   });
+
+  it("fails closed when repository metadata is broken", async () => {
+    const parent = await makeTempDir();
+    dirs.push(parent);
+    const repo = join(parent, "repo");
+    const sub = join(repo, "sub");
+    await mkdir(sub, { recursive: true });
+    await writeFile(join(repo, ".git"), "gitdir: /nonexistent/gitdir\n");
+    const result = await runHook(
+      sub,
+      JSON.stringify({
+        cwd: sub,
+        tool_name: "Write",
+        tool_input: { file_path: join(repo, "loomcode.approvals.json"), content: "{}" },
+      }),
+    );
+    assert.equal(result.code, 0);
+    assert.match(result.stdout, /"permissionDecision":"deny"/);
+  });
 });

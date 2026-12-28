@@ -84,6 +84,47 @@ describe("adapters/git-cli", () => {
     await assert.rejects(git.fetchRemote(dir, "missing"));
   });
 
+  it("fetches all remote branches in a single-branch clone", async () => {
+    const origin = await makeTempDir();
+    dirs.push(origin);
+    assert.equal((await runGit(["init", "--bare", "-q"], origin)).code, 0);
+    const source = await makeCommittedRepo();
+    assert.equal((await runGit(["remote", "add", "origin", origin], source)).code, 0);
+    assert.equal((await runGit(["push", "-q", "origin", "main"], source)).code, 0);
+    assert.equal((await runGit(["push", "-q", "origin", "main:release/v0.1.0"], source)).code, 0);
+    const cloneParent = await makeTempDir();
+    dirs.push(cloneParent);
+    const clone = join(cloneParent, "clone");
+    assert.equal(
+      (
+        await runGit(
+          ["clone", "-q", "--single-branch", "--branch", "main", origin, clone],
+          cloneParent,
+        )
+      ).code,
+      0,
+    );
+
+    const git = new GitCli();
+    assert.deepEqual(await git.getBranchNames(clone, "origin"), ["main"]);
+    await git.fetchRemote(clone, "origin");
+    assert.deepEqual(await git.getBranchNames(clone, "origin"), ["main", "release/v0.1.0"]);
+  });
+
+  it("resolves branch names for remotes whose names contain slashes", async () => {
+    const origin = await makeTempDir();
+    dirs.push(origin);
+    assert.equal((await runGit(["init", "--bare", "-q"], origin)).code, 0);
+    const dir = await makeCommittedRepo();
+    assert.equal((await runGit(["remote", "add", "team/origin", origin], dir)).code, 0);
+    assert.equal((await runGit(["push", "-q", "team/origin", "main"], dir)).code, 0);
+    assert.equal((await runGit(["push", "-q", "team/origin", "main:release/v0.1.0"], dir)).code, 0);
+
+    const git = new GitCli();
+    await git.fetchRemote(dir, "team/origin");
+    assert.deepEqual(await git.getBranchNames(dir, "team/origin"), ["main", "release/v0.1.0"]);
+  });
+
   it("detects dirty and clean working trees", async () => {
     const dir = await makeCommittedRepo();
     const git = new GitCli();
@@ -92,6 +133,19 @@ describe("adapters/git-cli", () => {
     assert.equal(await git.isWorkingTreeClean(dir), false);
     assert.equal((await runGit(["config", "status.showUntrackedFiles", "no"], dir)).code, 0);
     assert.equal(await git.isWorkingTreeClean(dir), false);
+  });
+
+  it("checks whether a tracked file matches HEAD", async () => {
+    const dir = await makeCommittedRepo();
+    const git = new GitCli();
+    assert.equal(await git.isFileCommittedClean(dir, "missing.json"), false);
+
+    await writeFile(join(dir, "loomcode.approvals.json"), "{}\n");
+    await git.commitFile(dir, "loomcode.approvals.json", "chore: add record");
+    assert.equal(await git.isFileCommittedClean(dir, "loomcode.approvals.json"), true);
+
+    await writeFile(join(dir, "loomcode.approvals.json"), '{"changed":true}\n');
+    assert.equal(await git.isFileCommittedClean(dir, "loomcode.approvals.json"), false);
   });
 
   it("commits only the requested path and fails without leaving it staged", async () => {
@@ -150,6 +204,16 @@ describe("adapters/git-cli", () => {
     dirs.push(dir);
     const git = new GitCli();
     assert.equal(await git.getRepositoryRoot(dir), null);
+  });
+
+  it("rejects repository root lookup when repository metadata is broken", async () => {
+    const dir = await makeTempDir();
+    dirs.push(dir);
+    const brokenRoot = join(dir, "repo");
+    const sub = join(brokenRoot, "sub");
+    await mkdir(sub, { recursive: true });
+    await writeFile(join(brokenRoot, ".git"), "gitdir: /nonexistent/gitdir\n");
+    await assert.rejects(new GitCli().getRepositoryRoot(sub));
   });
 
   it("returns the repository root from a subdirectory", async () => {

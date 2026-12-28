@@ -13,6 +13,7 @@ export interface GitPort {
   fetchRemote(cwd: string, remote: string): Promise<void>;
   isWorkingTreeClean(cwd: string): Promise<boolean>;
   isFileTracked(cwd: string, relativePath: string): Promise<boolean>;
+  isFileCommittedClean(cwd: string, relativePath: string): Promise<boolean>;
   commitFile(cwd: string, relativePath: string, message: string): Promise<void>;
   pushBranch(cwd: string, remote: string, branch: string): Promise<void>;
 }

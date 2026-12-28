@@ -41,10 +41,13 @@ approval, the story-start approval gate, and the simple AI write guard.
   or global push destinations cannot hide a non-GitHub destination. Transport
   time `url.*.insteadOf` rewrites are trusted local Git configuration (the e2e
   suite uses them to route GitHub URLs to local bare repositories) and are not
-  validated. The selected remote is fetched with `--prune` (fail closed on
-  error) before the base branch is resolved from local branches and pruned
-  remote refs scoped to that remote: a unique `release/vX.Y.Z` branch wins,
-  otherwise `main`;
+  validated. The selected remote is fetched with `--prune` and an explicit
+  `+refs/heads/*:refs/remotes/<remote>/*` refspec (fail closed on error) so
+  single-branch clones and remotes without a wildcard fetch refspec still see
+  every remote branch; remote branch names are parsed by stripping the exact
+  `refs/remotes/<remote>/` prefix so remote names containing `/` work. The base
+  branch is then resolved from local branches and pruned remote refs scoped to
+  that remote: a unique `release/vX.Y.Z` branch wins, otherwise `main`;
   multiple release branches fail closed as ambiguous. Approval must run on the
   active base branch (detached HEAD and other branches are rejected) with a
   clean working tree, so approved hashes always correspond to committed
@@ -68,11 +71,13 @@ approval, the story-start approval gate, and the simple AI write guard.
   new file is removed) before failing, and `adapters/git-cli` unstages the path
   so the clean-tree precondition holds for the retry.
 - `checkApproval` is the read-only gate used by story start (Story 5) and by
-  the plan skill. It is exposed as `loomcode approval-status`: it prints the
-  derived state and drifted files and exits 0 only for `approved`. It is kept
-  separate from the developer-only `loomcode approve` subcommand so agent
-  flows can call it without triggering developer confirmation rules and never
-  call `approve`.
+  the plan skill. When a record exists it must be tracked and match `HEAD`
+  (committed clean), otherwise the check fails closed so a local-only record
+  cannot report approval that clones would not see. It is exposed as
+  `loomcode approval-status`: it prints the derived state and drifted files and
+  exits 0 only for `approved`. It is kept separate from the developer-only
+  `loomcode approve` subcommand so agent flows can call it without triggering
+  developer confirmation rules and never call `approve`.
 - Greenfield exception: whether checks are recorded during the Walking
   Skeleton changes `loomcode.config.json`, so approval becomes `stale` and
   blocks starting the next story until re-approval. Approval is a story-start
@@ -106,7 +111,10 @@ approval, the story-start approval gate, and the simple AI write guard.
   event JSON on stdin (there are no event-derived positional arguments).
 - `src/hooks/claude-code/pre-tool-use.ts` reads stdin, resolves the repository
   root from the payload `cwd` via `GitPort`, and calls the pure path rule in
-  `core/approval-guard.ts`. If the Git root lookup throws, the hook fails
+  `core/approval-guard.ts`. `adapters/git-cli.getRepositoryRoot` returns `null`
+  only when no `.git` marker exists in the directory or its ancestors and
+  throws when Git fails for a directory that has a `.git` marker (such as
+  broken repository metadata); if the Git root lookup throws, the hook fails
   closed with a denial; the whole entrypoint is wrapped so any unexpected
   failure still emits a denial (or exits 2 if even that cannot be emitted).
   The guard collects every non-empty `file_path` and `notebook_path` value
@@ -137,13 +145,15 @@ approval, the story-start approval gate, and the simple AI write guard.
 ## Ports, adapters, and tests
 
 - `ports/git` gains current-branch, remote, fetch/prune, branch-name,
-  clean-tree, tracked-file, single-path commit, and branch-push operations;
-  `adapters/git-cli` implements them with `git symbolic-ref`,
-  `git config --includes --get-regexp` after a `rev-parse --git-dir` check
-  (returning all configured fetch and push URLs per remote across config
-  scopes), `git fetch --prune <remote>`, `for-each-ref` scoped to the
+  clean-tree, tracked-file, committed-clean-file, single-path commit, and
+  branch-push operations; `adapters/git-cli` implements them with
+  `git symbolic-ref`, `git config --includes --get-regexp` after a
+  `rev-parse --git-dir` check (returning all configured fetch and push URLs
+  per remote across config scopes), `git fetch --prune <remote>
++refs/heads/*:refs/remotes/<remote>/*`, `for-each-ref` scoped to the
   selected remote, `status --porcelain --untracked-files=all`,
-  `ls-files --error-unmatch`, `add` + `commit -- <path>`, and
+  `ls-files --error-unmatch`, `ls-files` + `diff --quiet HEAD` for
+  `isFileCommittedClean`, `add` + `commit -- <path>`, and
   `push <remote> <branch>`. `ports/fs` gains
   `entryKind` (via `lstat`, so symlinks are reported without being followed)
   and atomic writes via a unique temporary file and rename, so writing never

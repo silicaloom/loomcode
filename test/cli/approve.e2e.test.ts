@@ -282,6 +282,9 @@ describe("cli approve e2e", () => {
     const result = await runCli(dir, "approve");
     assert.equal(result.code, 1);
     assert.match(result.stderr, /loomcode\.approvals\.json.*not tracked/i);
+    const localStatus = await runCli(dir, "approval-status");
+    assert.equal(localStatus.code, 1);
+    assert.match(localStatus.stderr, /loomcode\.approvals\.json.*not committed/i);
     assert.equal((await runGit(["rev-list", "--count", "HEAD"], dir)).stdout.trim(), "1");
     const cloneParent = await makeTempDir();
     dirs.push(cloneParent);

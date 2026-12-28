@@ -1,4 +1,6 @@
 import { execFile } from "node:child_process";
+import { lstat } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import type { GitPort, GitRemote } from "../ports/git.ts";
 
 interface GitRunResult {
@@ -24,6 +26,26 @@ function runGit(args: string[], cwd: string): Promise<GitRunResult> {
   });
 }
 
+async function hasGitMarker(start: string): Promise<boolean> {
+  let current = resolve(start);
+  for (;;) {
+    try {
+      await lstat(join(current, ".git"));
+      return true;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT" && code !== "ENOTDIR") {
+        throw error;
+      }
+    }
+    const parent = dirname(current);
+    if (parent === current) {
+      return false;
+    }
+    current = parent;
+  }
+}
+
 function failureDetail(result: GitRunResult): string {
   const stderr = result.stderr.trim();
   if (stderr.length > 0) {
@@ -37,7 +59,10 @@ export class GitCli implements GitPort {
   async getRepositoryRoot(cwd: string): Promise<string | null> {
     const result = await runGit(["rev-parse", "--show-toplevel"], cwd);
     if (result.code !== 0) {
-      return null;
+      if (!(await hasGitMarker(cwd))) {
+        return null;
+      }
+      throw new Error(`git rev-parse failed: ${failureDetail(result)}`);
     }
     const root = result.stdout.trim();
     return root.length > 0 ? root : null;
@@ -124,15 +149,21 @@ export class GitCli implements GitPort {
         names.add(line.slice("refs/heads/".length));
       } else if (line.startsWith("refs/remotes/")) {
         const rest = line.slice("refs/remotes/".length);
-        const slash = rest.indexOf("/");
-        if (slash !== -1) {
-          const branch = rest.slice(slash + 1);
-          if (
-            branch.length > 0 &&
-            branch !== "HEAD" &&
-            (remote === undefined || rest.slice(0, slash) === remote)
-          ) {
-            names.add(branch);
+        if (remote !== undefined) {
+          const prefix = `${remote}/`;
+          if (rest.startsWith(prefix)) {
+            const branch = rest.slice(prefix.length);
+            if (branch.length > 0 && branch !== "HEAD") {
+              names.add(branch);
+            }
+          }
+        } else {
+          const slash = rest.indexOf("/");
+          if (slash !== -1) {
+            const branch = rest.slice(slash + 1);
+            if (branch.length > 0 && branch !== "HEAD") {
+              names.add(branch);
+            }
           }
         }
       }
@@ -141,7 +172,10 @@ export class GitCli implements GitPort {
   }
 
   async fetchRemote(cwd: string, remote: string): Promise<void> {
-    const result = await runGit(["fetch", "--prune", remote], cwd);
+    const result = await runGit(
+      ["fetch", "--prune", remote, `+refs/heads/*:refs/remotes/${remote}/*`],
+      cwd,
+    );
     if (result.code !== 0) {
       throw new Error(`git fetch ${remote} failed: ${failureDetail(result)}`);
     }
@@ -164,6 +198,20 @@ export class GitCli implements GitPort {
       return false;
     }
     throw new Error(`git ls-files failed: ${failureDetail(result)}`);
+  }
+
+  async isFileCommittedClean(cwd: string, relativePath: string): Promise<boolean> {
+    if (!(await this.isFileTracked(cwd, relativePath))) {
+      return false;
+    }
+    const result = await runGit(["diff", "--quiet", "HEAD", "--", relativePath], cwd);
+    if (result.code === 0) {
+      return true;
+    }
+    if (result.code === 1) {
+      return false;
+    }
+    throw new Error(`git diff failed: ${failureDetail(result)}`);
   }
 
   async commitFile(cwd: string, relativePath: string, message: string): Promise<void> {

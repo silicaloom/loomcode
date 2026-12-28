@@ -100,6 +100,7 @@ export interface InMemoryGitCalls {
   fetchRemote: Array<{ cwd: string; remote: string }>;
   isWorkingTreeClean: string[];
   isFileTracked: Array<{ cwd: string; path: string }>;
+  isFileCommittedClean: Array<{ cwd: string; path: string }>;
   commitFile: Array<{ cwd: string; path: string; message: string }>;
   pushBranch: Array<{ cwd: string; remote: string; branch: string }>;
 }
@@ -109,6 +110,7 @@ export class InMemoryGit implements GitPort {
   readonly remoteUrls: string[];
   readonly remotes: GitRemote[];
   readonly trackedFiles: Set<string>;
+  readonly dirtyFiles = new Set<string>();
   currentBranch: string | null;
   branchNames: string[];
   workingTreeClean: boolean;
@@ -124,6 +126,7 @@ export class InMemoryGit implements GitPort {
     fetchRemote: [],
     isWorkingTreeClean: [],
     isFileTracked: [],
+    isFileCommittedClean: [],
     commitFile: [],
     pushBranch: [],
   };
@@ -184,6 +187,11 @@ export class InMemoryGit implements GitPort {
   async isFileTracked(cwd: string, relativePath: string): Promise<boolean> {
     this.calls.isFileTracked.push({ cwd, path: relativePath });
     return this.trackedFiles.has(relativePath);
+  }
+
+  async isFileCommittedClean(cwd: string, relativePath: string): Promise<boolean> {
+    this.calls.isFileCommittedClean.push({ cwd, path: relativePath });
+    return this.trackedFiles.has(relativePath) && !this.dirtyFiles.has(relativePath);
   }
 
   async commitFile(cwd: string, relativePath: string, message: string): Promise<void> {

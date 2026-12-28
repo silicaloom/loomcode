@@ -500,5 +500,20 @@ describe("app/approve", () => {
     );
     assert.equal(git.calls.commitFile.length, 0);
     assert.equal(git.calls.pushBranch.length, 0);
+
+    const check = await checkApproval(deps, ROOT);
+    assert.equal(check.ok, false);
+    if (check.ok) return;
+    assert.match(check.message, /loomcode\.approvals\.json.*not committed/i);
+  });
+
+  it("fails closed when the approval record does not match HEAD", async () => {
+    const { git, deps } = setup();
+    assert.equal((await approveProject(deps, ROOT)).ok, true);
+    git.dirtyFiles.add(APPROVAL_FILE);
+    const result = await checkApproval(deps, ROOT);
+    assert.equal(result.ok, false);
+    if (result.ok) return;
+    assert.match(result.message, /loomcode\.approvals\.json.*not committed/i);
   });
 });
