@@ -128,7 +128,7 @@ async function runApprove(args: string[]): Promise<number> {
     `  base branch ${result.baseBranch}`,
     ...Object.entries(result.files).map(([path, hash]) => `  ${path} ${hash}`),
     `  ${result.recordPath} ${result.committed ? "committed" : "already up to date"}`,
-    `  pushed ${result.baseBranch} to origin`,
+    `  pushed ${result.baseBranch} to ${result.remote}`,
   ];
   process.stdout.write(`${lines.join("\n")}\n`);
   return 0;

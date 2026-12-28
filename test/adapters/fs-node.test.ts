@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
+import { readFile as readFileNode, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { FsNode } from "../../src/adapters/fs-node.ts";
 import { makeTempDir, removeTempDir } from "../helpers/temp.ts";
@@ -48,4 +49,38 @@ describe("adapters/fs-node", () => {
     assert.equal(await fs.exists(file), false);
     await fs.remove(file);
   });
+
+  it("reports entry kinds without following symlinks", async () => {
+    const dir = await makeTempDir();
+    dirs.push(dir);
+    const fs = new FsNode();
+    const file = join(dir, "file.txt");
+    const link = join(dir, "link.txt");
+    await fs.writeFile(file, "content\n");
+    await symlink(file, link);
+    assert.equal(await fs.entryKind(file), "file");
+    assert.equal(await fs.entryKind(dir), "directory");
+    assert.equal(await fs.entryKind(link), "symlink");
+    assert.equal(await fs.entryKind(join(dir, "missing.txt")), "missing");
+    assert.equal(await fs.entryKind(join(file, "child.txt")), "missing");
+  });
+
+  it(
+    "atomically replaces a symlink target without writing through it",
+    { skip: process.platform === "win32" },
+    async () => {
+      const dir = await makeTempDir();
+      dirs.push(dir);
+      const fs = new FsNode();
+      const outside = join(dir, "outside.txt");
+      const link = join(dir, "link.txt");
+      await fs.writeFile(outside, "safe\n");
+      await symlink(outside, link);
+
+      await fs.writeFile(link, "replacement\n");
+      assert.equal(await readFileNode(outside, "utf8"), "safe\n");
+      assert.equal(await fs.entryKind(link), "file");
+      assert.equal(await fs.readFile(link), "replacement\n");
+    },
+  );
 });

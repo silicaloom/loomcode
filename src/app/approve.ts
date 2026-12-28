@@ -11,8 +11,9 @@ import {
   type ApprovalTarget,
 } from "../core/approval.ts";
 import { parseConfig } from "../core/config.ts";
+import { isGitHubRemoteUrl } from "../core/github-remote.ts";
 import type { FsPort } from "../ports/fs.ts";
-import type { GitPort } from "../ports/git.ts";
+import type { GitPort, GitRemote } from "../ports/git.ts";
 
 export interface ApproveDeps {
   fs: FsPort;
@@ -38,6 +39,7 @@ export interface ApproveSuccess {
   ok: true;
   root: string;
   baseBranch: string;
+  remote: string;
   recordPath: string;
   committed: boolean;
   pushed: boolean;
@@ -48,7 +50,6 @@ export type ApproveResult = ApproveSuccess | ApprovalFailure;
 
 const CONFIG_FILE = "loomcode.config.json";
 const RELEASE_BRANCH = /^release\/v\d+\.\d+\.\d+$/;
-const DEFAULT_REMOTE = "origin";
 const APPROVAL_COMMIT_MESSAGE = "chore: record LoomCode approval";
 
 function errorDetail(error: unknown): string {
@@ -60,14 +61,47 @@ async function readApprovalRecord(
   root: string,
 ): Promise<{ ok: true; record: ApprovalRecord | null } | { ok: false; message: string }> {
   const path = `${root}/${APPROVAL_FILE}`;
-  if (!(await fs.exists(path))) {
+  const kind = await fs.entryKind(path);
+  if (kind === "missing") {
     return { ok: true, record: null };
+  }
+  if (kind !== "file") {
+    return {
+      ok: false,
+      message: `Invalid ${APPROVAL_FILE}: expected a regular file but found ${kind}.`,
+    };
   }
   const parsed = parseApprovalRecord(await fs.readFile(path));
   if (!parsed.ok) {
     return { ok: false, message: `Invalid ${APPROVAL_FILE}: ${parsed.error}` };
   }
   return { ok: true, record: parsed.record };
+}
+
+function selectGitHubRemote(
+  remotes: GitRemote[],
+): { ok: true; remote: GitRemote } | { ok: false; message: string } {
+  const githubRemotes = remotes.filter(
+    (remote) => isGitHubRemoteUrl(remote.fetchUrl) && isGitHubRemoteUrl(remote.pushUrl),
+  );
+  if (githubRemotes.length === 0) {
+    return {
+      ok: false,
+      message:
+        "No GitHub remote found with GitHub fetch and push URLs. LoomCode requires a GitHub remote to push approval.",
+    };
+  }
+  if (githubRemotes.length > 1) {
+    const names = githubRemotes
+      .map((remote) => remote.name)
+      .sort()
+      .join(", ");
+    return {
+      ok: false,
+      message: `Multiple GitHub remotes found (${names}); cannot determine where to push approval.`,
+    };
+  }
+  return { ok: true, remote: githubRemotes[0] as GitRemote };
 }
 
 export async function checkApproval(deps: ApproveDeps, cwd: string): Promise<ApprovalCheckResult> {
@@ -89,10 +123,27 @@ export async function checkApproval(deps: ApproveDeps, cwd: string): Promise<App
   const contents = {} as Record<ApprovalTarget, string | null>;
   for (const target of APPROVAL_TARGETS) {
     const path = `${root}/${target}`;
-    contents[target] = (await fs.exists(path)) ? await fs.readFile(path) : null;
+    const kind = await fs.entryKind(path);
+    if (kind === "missing") {
+      contents[target] = null;
+      continue;
+    }
+    if (kind !== "file") {
+      return {
+        ok: false,
+        message: `Cannot check approval: ${target} must be a regular file (found ${kind}).`,
+      };
+    }
+    contents[target] = await fs.readFile(path);
   }
   const state = deriveApprovalState(loaded.record, contents);
-  return { ok: true, root, status: state.status, drifted: state.drifted, files: state.files };
+  return {
+    ok: true,
+    root,
+    status: state.status,
+    drifted: state.drifted,
+    files: state.files,
+  };
 }
 
 export async function approveProject(deps: ApproveDeps, cwd: string): Promise<ApproveResult> {
@@ -114,7 +165,14 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
     };
   }
 
-  const branchNames = await git.getBranchNames(root);
+  const remotes = await git.getRemotes(root);
+  const selected = selectGitHubRemote(remotes);
+  if (!selected.ok) {
+    return selected;
+  }
+  const remote = selected.remote;
+
+  const branchNames = await git.getBranchNames(root, remote.name);
   const releaseBranches = [
     ...new Set(branchNames.filter((name) => RELEASE_BRANCH.test(name))),
   ].sort();
@@ -143,32 +201,56 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
   const contents = {} as Record<ApprovalTarget, string>;
   for (const target of APPROVAL_TARGETS) {
     const path = `${root}/${target}`;
-    if (!(await fs.exists(path))) {
-      return { ok: false, message: `Cannot approve: missing required file ${target}.` };
+    const kind = await fs.entryKind(path);
+    if (kind === "missing") {
+      return {
+        ok: false,
+        message: `Cannot approve: missing required file ${target}.`,
+      };
+    }
+    if (kind !== "file") {
+      return {
+        ok: false,
+        message: `Cannot approve: ${target} must be a regular file (found ${kind}).`,
+      };
     }
     contents[target] = await fs.readFile(path);
   }
 
   const parsedConfig = parseConfig(contents[CONFIG_FILE]);
   if (!parsedConfig.ok) {
-    return { ok: false, message: `Cannot approve invalid ${CONFIG_FILE}: ${parsedConfig.error}` };
+    return {
+      ok: false,
+      message: `Cannot approve invalid ${CONFIG_FILE}: ${parsedConfig.error}`,
+    };
   }
 
   const record = createApprovalRecord(contents);
   const serialized = serializeApprovalRecord(record);
   const recordPath = `${root}/${APPROVAL_FILE}`;
-  const existing = (await fs.exists(recordPath)) ? await fs.readFile(recordPath) : null;
+  const recordKind = await fs.entryKind(recordPath);
+  if (recordKind !== "missing" && recordKind !== "file") {
+    return {
+      ok: false,
+      message: `Cannot approve: ${APPROVAL_FILE} must be a regular file (found ${recordKind}).`,
+    };
+  }
+  const existing = recordKind === "file" ? await fs.readFile(recordPath) : null;
+  const changed = existing !== serialized;
+  const tracked = changed ? false : await git.isFileTracked(root, APPROVAL_FILE);
   let committed = false;
 
-  if (existing !== serialized) {
+  if (changed) {
     await fs.writeFile(recordPath, serialized);
+  }
+  if (changed || !tracked) {
     try {
       await git.commitFile(root, APPROVAL_FILE, APPROVAL_COMMIT_MESSAGE);
       committed = true;
     } catch (error) {
       if (existing === null) {
         await fs.remove(recordPath);
-      } else {
+      } else if (changed) {
         await fs.writeFile(recordPath, existing);
       }
       return {
@@ -179,11 +261,11 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
   }
 
   try {
-    await git.pushBranch(root, DEFAULT_REMOTE, baseBranch);
+    await git.pushBranch(root, remote.name, baseBranch);
   } catch (error) {
     const prefix = committed
-      ? `Approval was committed locally but pushing to ${DEFAULT_REMOTE}/${baseBranch} failed`
-      : `Failed to push approval record to ${DEFAULT_REMOTE}/${baseBranch}`;
+      ? `Approval was committed locally but pushing to ${remote.name}/${baseBranch} failed`
+      : `Failed to push approval record to ${remote.name}/${baseBranch}`;
     return {
       ok: false,
       message: `${prefix}: ${errorDetail(error)}. Re-run /loomcode:approve to retry the push.`,
@@ -194,6 +276,7 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
     ok: true,
     root,
     baseBranch,
+    remote: remote.name,
     recordPath: APPROVAL_FILE,
     committed,
     pushed: true,

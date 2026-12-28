@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
-import { mkdir } from "node:fs/promises";
+import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { evaluatePreToolUse } from "../../src/core/approval-guard.ts";
 import { initGitRepo, makeTempDir, removeTempDir, runProcessWithInput } from "../helpers/temp.ts";
@@ -63,6 +63,68 @@ describe("PreToolUse path guard", () => {
     );
     assert.equal(evaluatePreToolUse("Write", { file_path: "docs\\design.md" }, "/repo"), null);
   });
+
+  it("denies case variants and includes every path field", () => {
+    for (const filePath of [
+      "/repo/.LOOMCODE/state.json",
+      "/repo/LoomCode.Approvals.json",
+      "/repo/.LoomCode/evidence/1/verification.json",
+    ]) {
+      assert.notEqual(
+        evaluatePreToolUse("Write", { file_path: filePath }, "/repo"),
+        null,
+        filePath,
+      );
+    }
+    assert.notEqual(
+      evaluatePreToolUse(
+        "Write",
+        {
+          file_path: "/repo/docs/design.md",
+          notebook_path: "/repo/.loomcode/hidden.ipynb",
+        },
+        "/repo",
+      ),
+      null,
+    );
+  });
+
+  it("resolves relative paths against the payload cwd", () => {
+    const context = { cwd: "/repo/docs", repoRoot: "/repo" };
+    assert.notEqual(
+      evaluatePreToolUse("Write", { file_path: "../loomcode.approvals.json" }, context),
+      null,
+    );
+    assert.notEqual(
+      evaluatePreToolUse("Write", { file_path: "../.loomcode/state.json" }, context),
+      null,
+    );
+    assert.equal(evaluatePreToolUse("Write", { file_path: "../docs/design.md" }, context), null);
+  });
+
+  it("handles Windows drive, drive-relative, UNC, and long-path forms", () => {
+    const windowsContext = { cwd: "C:\\Repo", repoRoot: "C:\\Repo" };
+    for (const filePath of [
+      "C:\\Repo\\.loomcode\\state.json",
+      "C:/Repo/LoomCode.Approvals.json",
+      "C:.loomcode\\x",
+      "\\\\?\\C:\\Repo\\.loomcode\\x",
+    ]) {
+      assert.equal(
+        evaluatePreToolUse("Write", { file_path: filePath }, windowsContext)?.decision,
+        "deny",
+        filePath,
+      );
+    }
+    assert.equal(
+      evaluatePreToolUse(
+        "Write",
+        { file_path: "\\\\?\\UNC\\server\\share\\repo\\.loomcode\\x" },
+        { cwd: "\\\\server\\share\\repo", repoRoot: "\\\\server\\share\\repo" },
+      )?.decision,
+      "deny",
+    );
+  });
 });
 
 describe("PreToolUse hook entrypoint", () => {
@@ -107,6 +169,87 @@ describe("PreToolUse hook entrypoint", () => {
     assert.equal(result.code, 0);
     assert.match(result.stdout, /"permissionDecision":"deny"/);
   });
+
+  it("denies case variants and nested relative paths in the hook", async () => {
+    const dir = await makeTempDir();
+    dirs.push(dir);
+    await initGitRepo(dir);
+    const nested = join(dir, "docs");
+    await mkdir(nested, { recursive: true });
+    for (const payload of [
+      {
+        cwd: dir,
+        tool_name: "Write",
+        tool_input: { file_path: join(dir, ".LoOmCoDe", "state.json") },
+      },
+      {
+        cwd: dir,
+        tool_name: "Write",
+        tool_input: { file_path: join(dir, "LOOMCODE.APPROVALS.JSON") },
+      },
+      {
+        cwd: nested,
+        tool_name: "Write",
+        tool_input: { file_path: "../loomcode.approvals.json" },
+      },
+    ]) {
+      const result = await runHook(dir, JSON.stringify(payload));
+      assert.equal(result.code, 0);
+      assert.match(result.stdout, /"permissionDecision":"deny"/, JSON.stringify(payload));
+    }
+  });
+
+  it(
+    "denies writes through symlinked workspace and repository directory aliases",
+    { skip: process.platform === "win32" },
+    async () => {
+      const parent = await makeTempDir();
+      dirs.push(parent);
+      const repo = join(parent, "repo");
+      await mkdir(repo);
+      await initGitRepo(repo);
+      const alias = join(parent, "alias");
+      await symlink(repo, alias);
+      const viaAlias = await runHook(
+        alias,
+        JSON.stringify({
+          cwd: alias,
+          tool_name: "Write",
+          tool_input: { file_path: join(alias, ".loomcode", "state.json") },
+        }),
+      );
+      assert.equal(viaAlias.code, 0);
+      assert.match(viaAlias.stdout, /"permissionDecision":"deny"/);
+
+      await mkdir(join(repo, ".loomcode"));
+      const innerAlias = join(repo, "alias-to-state");
+      await symlink(join(repo, ".loomcode"), innerAlias);
+      const viaInner = await runHook(
+        repo,
+        JSON.stringify({
+          cwd: repo,
+          tool_name: "Write",
+          tool_input: { file_path: join(innerAlias, "state.json") },
+        }),
+      );
+      assert.equal(viaInner.code, 0);
+      assert.match(viaInner.stdout, /"permissionDecision":"deny"/);
+
+      await writeFile(join(repo, "loomcode.approvals.json"), "{}\n");
+      const fileAlias = join(repo, "approval-link.json");
+      await symlink(join(repo, "loomcode.approvals.json"), fileAlias);
+      const viaFileAlias = await runHook(
+        repo,
+        JSON.stringify({
+          cwd: repo,
+          tool_name: "Edit",
+          tool_input: { file_path: fileAlias },
+        }),
+      );
+      assert.equal(viaFileAlias.code, 0);
+      assert.match(viaFileAlias.stdout, /"permissionDecision":"deny"/);
+    },
+  );
 
   it("emits no decision for allowed writes, non-write tools, and malformed input", async () => {
     const dir = await makeTempDir();

@@ -1,5 +1,5 @@
-import type { FsPort } from "../../src/ports/fs.ts";
-import type { GitPort } from "../../src/ports/git.ts";
+import type { FsEntryKind, FsPort } from "../../src/ports/fs.ts";
+import type { GitPort, GitRemote } from "../../src/ports/git.ts";
 
 function stripTrailingSlash(path: string): string {
   return path.length > 1 && path.endsWith("/") ? path.slice(0, -1) : path;
@@ -8,15 +8,27 @@ function stripTrailingSlash(path: string): string {
 export class InMemoryFs implements FsPort {
   readonly files = new Map<string, string>();
   readonly dirs = new Set<string>();
+  readonly symlinks = new Map<string, string>();
   readonly writeLog: string[] = [];
 
   seedFile(path: string, content: string): void {
-    this.files.set(stripTrailingSlash(path), content);
-    this.seedDir(stripTrailingSlash(path).split("/").slice(0, -1).join("/") || "/");
+    const normalized = stripTrailingSlash(path);
+    this.symlinks.delete(normalized);
+    this.files.set(normalized, content);
+    this.seedDir(normalized.split("/").slice(0, -1).join("/") || "/");
+  }
+
+  seedSymlink(path: string, target: string): void {
+    const normalized = stripTrailingSlash(path);
+    this.files.delete(normalized);
+    this.symlinks.set(normalized, target);
+    this.seedDir(normalized.split("/").slice(0, -1).join("/") || "/");
   }
 
   removeFile(path: string): void {
-    this.files.delete(stripTrailingSlash(path));
+    const normalized = stripTrailingSlash(path);
+    this.files.delete(normalized);
+    this.symlinks.delete(normalized);
   }
 
   seedDir(path: string): void {
@@ -30,7 +42,15 @@ export class InMemoryFs implements FsPort {
 
   async exists(path: string): Promise<boolean> {
     const normalized = stripTrailingSlash(path);
-    return this.files.has(normalized) || this.dirs.has(normalized);
+    return this.files.has(normalized) || this.dirs.has(normalized) || this.symlinks.has(normalized);
+  }
+
+  async entryKind(path: string): Promise<FsEntryKind> {
+    const normalized = stripTrailingSlash(path);
+    if (this.symlinks.has(normalized)) return "symlink";
+    if (this.files.has(normalized)) return "file";
+    if (this.dirs.has(normalized)) return "directory";
+    return "missing";
   }
 
   async readFile(path: string): Promise<string> {
@@ -44,6 +64,7 @@ export class InMemoryFs implements FsPort {
 
   async writeFile(path: string, content: string): Promise<void> {
     const normalized = stripTrailingSlash(path);
+    this.symlinks.delete(normalized);
     this.files.set(normalized, content);
     this.writeLog.push(normalized);
     this.seedDir(normalized.split("/").slice(0, -1).join("/") || "/");
@@ -66,14 +87,18 @@ export interface InMemoryGitOptions {
   currentBranch?: string | null;
   branchNames?: string[];
   workingTreeClean?: boolean;
+  remotes?: GitRemote[];
+  trackedFiles?: string[];
 }
 
 export interface InMemoryGitCalls {
   getRepositoryRoot: string[];
   getRemoteUrls: string[];
+  getRemotes: string[];
   getCurrentBranch: string[];
-  getBranchNames: string[];
+  getBranchNames: Array<{ cwd: string; remote: string | null }>;
   isWorkingTreeClean: string[];
+  isFileTracked: Array<{ cwd: string; path: string }>;
   commitFile: Array<{ cwd: string; path: string; message: string }>;
   pushBranch: Array<{ cwd: string; remote: string; branch: string }>;
 }
@@ -81,6 +106,8 @@ export interface InMemoryGitCalls {
 export class InMemoryGit implements GitPort {
   readonly root: string | null;
   readonly remoteUrls: string[];
+  readonly remotes: GitRemote[];
+  readonly trackedFiles: Set<string>;
   currentBranch: string | null;
   branchNames: string[];
   workingTreeClean: boolean;
@@ -89,9 +116,11 @@ export class InMemoryGit implements GitPort {
   readonly calls: InMemoryGitCalls = {
     getRepositoryRoot: [],
     getRemoteUrls: [],
+    getRemotes: [],
     getCurrentBranch: [],
     getBranchNames: [],
     isWorkingTreeClean: [],
+    isFileTracked: [],
     commitFile: [],
     pushBranch: [],
   };
@@ -99,6 +128,14 @@ export class InMemoryGit implements GitPort {
   constructor(root: string | null, remoteUrls: string[], options: InMemoryGitOptions = {}) {
     this.root = root;
     this.remoteUrls = remoteUrls;
+    this.remotes =
+      options.remotes ??
+      remoteUrls.map((url, index) => ({
+        name: index === 0 ? "origin" : `remote${index}`,
+        fetchUrl: url,
+        pushUrl: url,
+      }));
+    this.trackedFiles = new Set(options.trackedFiles ?? []);
     this.currentBranch = options.currentBranch === undefined ? "main" : options.currentBranch;
     this.branchNames = options.branchNames ?? ["main"];
     this.workingTreeClean = options.workingTreeClean ?? true;
@@ -114,13 +151,18 @@ export class InMemoryGit implements GitPort {
     return [...this.remoteUrls];
   }
 
+  async getRemotes(cwd: string): Promise<GitRemote[]> {
+    this.calls.getRemotes.push(cwd);
+    return this.remotes.map((remote) => ({ ...remote }));
+  }
+
   async getCurrentBranch(cwd: string): Promise<string | null> {
     this.calls.getCurrentBranch.push(cwd);
     return this.currentBranch;
   }
 
-  async getBranchNames(cwd: string): Promise<string[]> {
-    this.calls.getBranchNames.push(cwd);
+  async getBranchNames(cwd: string, remote?: string): Promise<string[]> {
+    this.calls.getBranchNames.push({ cwd, remote: remote ?? null });
     return [...this.branchNames];
   }
 
@@ -129,11 +171,17 @@ export class InMemoryGit implements GitPort {
     return this.workingTreeClean;
   }
 
+  async isFileTracked(cwd: string, relativePath: string): Promise<boolean> {
+    this.calls.isFileTracked.push({ cwd, path: relativePath });
+    return this.trackedFiles.has(relativePath);
+  }
+
   async commitFile(cwd: string, relativePath: string, message: string): Promise<void> {
     this.calls.commitFile.push({ cwd, path: relativePath, message });
     if (this.commitError !== null) {
       throw new Error(this.commitError);
     }
+    this.trackedFiles.add(relativePath);
   }
 
   async pushBranch(cwd: string, remote: string, branch: string): Promise<void> {

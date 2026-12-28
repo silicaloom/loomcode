@@ -19,6 +19,10 @@ plugin source is plain TypeScript under `src/`, run directly by Node.js >= 24
 - `src/app/` — use cases orchestrating ports and core; plain data in and out.
 - `src/cli.ts` — the single CLI entrypoint for agent-invoked plugin commands:
   `node "${CLAUDE_PLUGIN_ROOT}/src/cli.ts" <command>`.
+- `src/hooks/claude-code/` — Claude Code hook entrypoints invoked by
+  `hooks/hooks.json` (currently the `PreToolUse` path guard). Entrypoints may
+  import adapters, core, Node built-ins and `process`, but not another
+  entrypoint.
 - `test/` — unit, integration, end-to-end and architecture tests run with
   `node:test` and `node:assert/strict`.
 - `docs/` — approved planning docs (`requirements.md`, `architecture.md`,

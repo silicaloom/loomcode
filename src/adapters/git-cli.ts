@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import type { GitPort } from "../ports/git.ts";
+import type { GitPort, GitRemote } from "../ports/git.ts";
 
 interface GitRunResult {
   code: number;
@@ -54,6 +54,43 @@ export class GitCli implements GitPort {
     return [...urls];
   }
 
+  async getRemotes(cwd: string): Promise<GitRemote[]> {
+    const result = await runGit(
+      ["config", "--local", "--get-regexp", "^remote\\..*\\.(url|pushurl)$"],
+      cwd,
+    );
+    if (result.code === 1 && result.stderr.trim().length === 0) {
+      return [];
+    }
+    if (result.code !== 0) {
+      throw new Error(`git config failed: ${failureDetail(result)}`);
+    }
+    const remotes = new Map<string, { url?: string; pushUrl?: string }>();
+    for (const rawLine of result.stdout.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (line.length === 0) continue;
+      const space = line.indexOf(" ");
+      if (space === -1) continue;
+      const key = line.slice(0, space);
+      const value = line.slice(space + 1).trim();
+      const match = /^remote\.(.+)\.(url|pushurl)$/.exec(key);
+      if (match === null) continue;
+      const name = match[1] as string;
+      const entry = remotes.get(name) ?? {};
+      if (match[2] === "url") {
+        entry.url ??= value;
+      } else {
+        entry.pushUrl ??= value;
+      }
+      remotes.set(name, entry);
+    }
+    return [...remotes.entries()].map(([name, urls]) => ({
+      name,
+      fetchUrl: urls.url ?? urls.pushUrl ?? "",
+      pushUrl: urls.pushUrl ?? urls.url ?? "",
+    }));
+  }
+
   async getCurrentBranch(cwd: string): Promise<string | null> {
     const result = await runGit(["symbolic-ref", "--quiet", "--short", "HEAD"], cwd);
     if (result.code !== 0) {
@@ -63,9 +100,10 @@ export class GitCli implements GitPort {
     return branch.length > 0 ? branch : null;
   }
 
-  async getBranchNames(cwd: string): Promise<string[]> {
+  async getBranchNames(cwd: string, remote?: string): Promise<string[]> {
+    const remotesRef = remote === undefined ? "refs/remotes" : `refs/remotes/${remote}`;
     const result = await runGit(
-      ["for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes"],
+      ["for-each-ref", "--format=%(refname)", "refs/heads", remotesRef],
       cwd,
     );
     if (result.code !== 0) {
@@ -81,7 +119,11 @@ export class GitCli implements GitPort {
         const slash = rest.indexOf("/");
         if (slash !== -1) {
           const branch = rest.slice(slash + 1);
-          if (branch.length > 0 && branch !== "HEAD") {
+          if (
+            branch.length > 0 &&
+            branch !== "HEAD" &&
+            (remote === undefined || rest.slice(0, slash) === remote)
+          ) {
             names.add(branch);
           }
         }
@@ -91,11 +133,22 @@ export class GitCli implements GitPort {
   }
 
   async isWorkingTreeClean(cwd: string): Promise<boolean> {
-    const result = await runGit(["status", "--porcelain"], cwd);
+    const result = await runGit(["status", "--porcelain", "--untracked-files=all"], cwd);
     if (result.code !== 0) {
       throw new Error(`git status failed: ${failureDetail(result)}`);
     }
     return result.stdout.trim().length === 0;
+  }
+
+  async isFileTracked(cwd: string, relativePath: string): Promise<boolean> {
+    const result = await runGit(["ls-files", "--error-unmatch", "--", relativePath], cwd);
+    if (result.code === 0) {
+      return true;
+    }
+    if (result.code === 1) {
+      return false;
+    }
+    throw new Error(`git ls-files failed: ${failureDetail(result)}`);
   }
 
   async commitFile(cwd: string, relativePath: string, message: string): Promise<void> {

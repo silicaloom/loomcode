@@ -1,9 +1,17 @@
+export interface GitRemote {
+  name: string;
+  fetchUrl: string;
+  pushUrl: string;
+}
+
 export interface GitPort {
   getRepositoryRoot(cwd: string): Promise<string | null>;
   getRemoteUrls(cwd: string): Promise<string[]>;
+  getRemotes(cwd: string): Promise<GitRemote[]>;
   getCurrentBranch(cwd: string): Promise<string | null>;
-  getBranchNames(cwd: string): Promise<string[]>;
+  getBranchNames(cwd: string, remote?: string): Promise<string[]>;
   isWorkingTreeClean(cwd: string): Promise<boolean>;
+  isFileTracked(cwd: string, relativePath: string): Promise<boolean>;
   commitFile(cwd: string, relativePath: string, message: string): Promise<void>;
   pushBranch(cwd: string, remote: string, branch: string): Promise<void>;
 }

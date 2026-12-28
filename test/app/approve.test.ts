@@ -10,6 +10,7 @@ import {
   type ApprovalTarget,
 } from "../../src/core/approval.ts";
 import { createDefaultConfig, serializeConfig } from "../../src/core/config.ts";
+import type { GitRemote } from "../../src/ports/git.ts";
 import { InMemoryFs, InMemoryGit } from "../helpers/memory-deps.ts";
 
 const ROOT = "/repo";
@@ -28,6 +29,7 @@ interface SetupOptions {
   workingTreeClean?: boolean;
   contents?: Partial<Record<ApprovalTarget, string>>;
   configText?: string;
+  remotes?: GitRemote[];
 }
 
 function setup(options: SetupOptions = {}) {
@@ -45,6 +47,7 @@ function setup(options: SetupOptions = {}) {
     currentBranch: options.currentBranch === undefined ? "release/v0.1.0" : options.currentBranch,
     branchNames: options.branchNames ?? ["main", "release/v0.1.0"],
     workingTreeClean: options.workingTreeClean ?? true,
+    ...(options.remotes === undefined ? {} : { remotes: options.remotes }),
   });
   const deps = { fs, git };
   return { fs, git, deps };
@@ -70,6 +73,7 @@ describe("app/approve", () => {
     if (!result.ok) return;
     assert.equal(result.root, ROOT);
     assert.equal(result.baseBranch, "release/v0.1.0");
+    assert.equal(result.remote, "origin");
     assert.equal(result.recordPath, APPROVAL_FILE);
     assert.equal(result.committed, true);
     assert.equal(result.pushed, true);
@@ -304,5 +308,116 @@ describe("app/approve", () => {
     if (!result.ok) return;
     assert.equal(result.status, "stale");
     assert.deepEqual(result.drifted, ["loomcode.config.json"]);
+  });
+
+  it("pushes to the unique GitHub remote instead of hardcoding origin", async () => {
+    const { git, deps } = setup({
+      remotes: [{ name: "upstream", fetchUrl: GITHUB_URL, pushUrl: GITHUB_URL }],
+    });
+    const result = await approveProject(deps, ROOT);
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    assert.equal(result.remote, "upstream");
+    assert.deepEqual(git.calls.pushBranch, [
+      { cwd: ROOT, remote: "upstream", branch: "release/v0.1.0" },
+    ]);
+    assert.deepEqual(git.calls.getBranchNames, [{ cwd: ROOT, remote: "upstream" }]);
+  });
+
+  it("fails closed on missing, non-GitHub, or ambiguous GitHub remotes before writing", async () => {
+    const cases: Array<[GitRemote[], RegExp]> = [
+      [[], /no github remote/i],
+      [
+        [
+          {
+            name: "origin",
+            fetchUrl: "/local/repo.git",
+            pushUrl: "/local/repo.git",
+          },
+        ],
+        /no github remote/i,
+      ],
+      [
+        [
+          {
+            name: "origin",
+            fetchUrl: GITHUB_URL,
+            pushUrl: "https://gitlab.com/acme/demo.git",
+          },
+        ],
+        /no github remote/i,
+      ],
+      [
+        [
+          { name: "origin", fetchUrl: GITHUB_URL, pushUrl: GITHUB_URL },
+          {
+            name: "upstream",
+            fetchUrl: "https://github.com/acme/other.git",
+            pushUrl: "https://github.com/acme/other.git",
+          },
+        ],
+        /multiple github remotes/i,
+      ],
+    ];
+    for (const [remotes, pattern] of cases) {
+      const { fs, git, deps } = setup({ remotes });
+      const result = await approveProject(deps, ROOT);
+      assert.equal(result.ok, false);
+      if (result.ok) continue;
+      assert.match(result.message, pattern);
+      assert.equal(fs.file(`${ROOT}/${APPROVAL_FILE}`), undefined);
+      assert.equal(git.calls.commitFile.length, 0);
+      assert.equal(git.calls.pushBranch.length, 0);
+    }
+  });
+
+  it("rejects symlink or directory approval paths without writing outside the repository", async () => {
+    const symlink = setup();
+    symlink.fs.seedSymlink(`${ROOT}/${APPROVAL_FILE}`, "/outside/approval.json");
+    const result = await approveProject(symlink.deps, ROOT);
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.match(result.message, /regular file.*symlink/i);
+    assert.equal(symlink.fs.symlinks.has(`${ROOT}/${APPROVAL_FILE}`), true);
+    assert.equal(symlink.fs.file("/outside/approval.json"), undefined);
+    assert.equal(symlink.fs.writeLog.length, 0);
+    assert.equal(symlink.git.calls.commitFile.length, 0);
+    assert.equal(symlink.git.calls.pushBranch.length, 0);
+
+    const directory = setup();
+    directory.fs.seedDir(`${ROOT}/${APPROVAL_FILE}`);
+    const directoryResult = await approveProject(directory.deps, ROOT);
+    assert.equal(directoryResult.ok, false);
+    if (!directoryResult.ok) assert.match(directoryResult.message, /regular file.*directory/i);
+    assert.equal(directory.fs.writeLog.length, 0);
+
+    const target = setup();
+    target.fs.seedSymlink(`${ROOT}/docs/requirements.md`, "/outside/requirements.md");
+    const targetResult = await approveProject(target.deps, ROOT);
+    assert.equal(targetResult.ok, false);
+    if (!targetResult.ok) {
+      assert.match(targetResult.message, /docs\/requirements\.md.*regular file/i);
+    }
+    assert.equal(target.fs.writeLog.length, 0);
+  });
+
+  it("fails closed on symlink approval records during status checks", async () => {
+    const { fs, deps } = setup();
+    fs.seedSymlink(`${ROOT}/${APPROVAL_FILE}`, "/outside/approval.json");
+    const result = await checkApproval(deps, ROOT);
+    assert.equal(result.ok, false);
+    if (result.ok) return;
+    assert.match(result.message, /invalid loomcode\.approvals\.json.*regular file/i);
+  });
+
+  it("commits an identical but untracked approval record before pushing", async () => {
+    const { fs, git, deps } = setup();
+    fs.seedFile(`${ROOT}/${APPROVAL_FILE}`, expectedRecordText());
+    const result = await approveProject(deps, ROOT);
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    assert.equal(result.committed, true);
+    assert.equal(git.calls.isFileTracked.length, 1);
+    assert.equal(git.calls.commitFile.length, 1);
+    assert.equal(git.calls.pushBranch.length, 1);
   });
 });

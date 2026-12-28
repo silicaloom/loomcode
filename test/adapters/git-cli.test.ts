@@ -49,8 +49,15 @@ describe("adapters/git-cli", () => {
     assert.equal((await runGit(["push", "-q", "-u", "origin", "main"], dir)).code, 0);
     assert.equal((await runGit(["checkout", "-q", "-b", "release/v0.1.0"], dir)).code, 0);
     assert.equal((await runGit(["push", "-q", "-u", "origin", "release/v0.1.0"], dir)).code, 0);
-    const names = await new GitCli().getBranchNames(dir);
+    const git = new GitCli();
+    const names = await git.getBranchNames(dir);
     assert.deepEqual(names, ["main", "release/v0.1.0"]);
+
+    const head = (await runGit(["rev-parse", "HEAD"], dir)).stdout.trim();
+    const extra = await runGit(["update-ref", "refs/remotes/upstream/release/v9.0.0", head], dir);
+    assert.equal(extra.code, 0, extra.stderr);
+    assert.deepEqual(await git.getBranchNames(dir), ["main", "release/v0.1.0", "release/v9.0.0"]);
+    assert.deepEqual(await git.getBranchNames(dir, "origin"), ["main", "release/v0.1.0"]);
   });
 
   it("detects dirty and clean working trees", async () => {
@@ -59,6 +66,8 @@ describe("adapters/git-cli", () => {
     assert.equal(await git.isWorkingTreeClean(dir), true);
     await writeFile(join(dir, "untracked.txt"), "dirty\n");
     assert.equal(await git.isWorkingTreeClean(dir), false);
+    assert.equal((await runGit(["config", "status.showUntrackedFiles", "no"], dir)).code, 0);
+    assert.equal(await git.isWorkingTreeClean(dir), false);
   });
 
   it("commits only the requested path and fails without leaving it staged", async () => {
@@ -66,7 +75,9 @@ describe("adapters/git-cli", () => {
     const git = new GitCli();
     await writeFile(join(dir, "loomcode.approvals.json"), "{}\n");
     await writeFile(join(dir, "unrelated.txt"), "keep me uncommitted\n");
+    assert.equal(await git.isFileTracked(dir, "loomcode.approvals.json"), false);
     await git.commitFile(dir, "loomcode.approvals.json", "chore: record approval");
+    assert.equal(await git.isFileTracked(dir, "loomcode.approvals.json"), true);
     const log = await runGit(["log", "-1", "--name-only", "--format=%s"], dir);
     assert.match(log.stdout, /chore: record approval/);
     assert.match(log.stdout, /loomcode\.approvals\.json/);
@@ -104,6 +115,8 @@ describe("adapters/git-cli", () => {
     assert.equal(await git.getCurrentBranch(dir), null);
     await assert.rejects(git.getBranchNames(dir));
     await assert.rejects(git.isWorkingTreeClean(dir));
+    await assert.rejects(git.getRemotes(dir));
+    await assert.rejects(git.isFileTracked(dir, "file.txt"));
     await assert.rejects(git.commitFile(dir, "file.txt", "message"));
     await assert.rejects(git.pushBranch(dir, "origin", "main"));
   });
@@ -142,5 +155,34 @@ describe("adapters/git-cli", () => {
     const dir = await makeTempDir();
     dirs.push(dir);
     await assert.rejects(new GitCli().getRemoteUrls(dir));
+  });
+
+  it("lists configured remotes with separate push URLs", async () => {
+    const dir = await makeCommittedRepo();
+    const git = new GitCli();
+    assert.deepEqual(await git.getRemotes(dir), []);
+
+    assert.equal(
+      (await runGit(["remote", "add", "origin", "https://github.com/acme/demo.git"], dir)).code,
+      0,
+    );
+    assert.equal(
+      (await runGit(["remote", "set-url", "--push", "origin", "git@github.com:acme/demo.git"], dir))
+        .code,
+      0,
+    );
+    assert.equal((await runGit(["remote", "add", "upstream", "/tmp/local.git"], dir)).code, 0);
+    assert.deepEqual(await git.getRemotes(dir), [
+      {
+        name: "origin",
+        fetchUrl: "https://github.com/acme/demo.git",
+        pushUrl: "git@github.com:acme/demo.git",
+      },
+      {
+        name: "upstream",
+        fetchUrl: "/tmp/local.git",
+        pushUrl: "/tmp/local.git",
+      },
+    ]);
   });
 });
