@@ -26,12 +26,18 @@ Apply the grill-me clarification method directly through this procedure:
    - non-functional candidates: performance, reliability, security and privacy, compatibility, operability, accessibility, and maintainability when relevant;
    - alternatives and tradeoffs, plus implicit assumptions and risks; challenge the idea where useful;
    - explicit in-scope and out-of-scope cuts. Favor the leanest scope that proves the idea; do not inflate features.
-3. Build the decision list: collect every open decision and sort it so prerequisite decisions come before the decisions that depend on them. Skip items the repository or earlier answers already settle.
-4. Ask one open question at a time (or one small prerequisite group), starting with the most constraining prerequisite. Never batch unrelated questions into a wall of text.
-5. For every open item, state your recommended answer with a short rationale, then let the developer accept, change, or reject it. Do not ask open-ended questions without a recommendation.
-6. Push back on vagueness: when an answer is ambiguous or hand-wavy, ask a sharper follow-up until the decision is concrete and can be written as a requirement with observable acceptance criteria.
+3. Map the open decisions as a design tree: every decision branches into the decisions that depend on it. The frontier is the set of decisions whose prerequisites are already settled—the questions that can be asked now without guessing at unanswered dependencies.
+4. Work the tree in rounds:
+   - In each round, ask the whole current frontier, numbered, with each question body (including concrete choices when useful) and one recommended answer with a short rationale. Word each question so that "yes" accepts the recommended answer.
+   - Format each question clearly, for example:
+     `❓ Q1 — <question title>: <question body and choices>`
+     `➡️ <recommended answer>`
+   - Wait for the developer's answers before the next round. A question whose answer depends on another question still open in this round belongs to a later round.
+   - After the answers, recompute the frontier: settled decisions unblock the questions that depend on them. If the developer prefers one question at a time, honor that preference without breaking prerequisite order.
+5. Finding facts is the AI's job, never the developer's: inspect the repository and tools (or dispatch a read-only sub-agent for facts) instead of asking the developer anything you could look up yourself. Decisions belong to the developer: put each one to them and wait.
+6. The developer owns the scope and should actively push back on recommendations; invite disagreement and ask for sharper detail when an answer is vague. If the developer answers "I don't know", treat that as a real answer—do not silently invent a decision; propose a smaller experiment or prototype, defer it, or record it as open or out of scope. When a question cannot be answered by discussion (for example, how an interaction should feel), stop rephrasing it and name the smallest throwaway experiment or defer the decision.
 7. Every requirement included in the drafts must be explicitly confirmed by the developer. Record every rejected or deferred candidate as out of scope or deferred.
-8. Continue until every included requirement has observable acceptance criteria and all prerequisite decisions are settled.
+8. Finish only when the frontier is empty: every branch of the design tree has been visited, every needed fact has been looked up, nothing is left silently assumed, and every included requirement has observable acceptance criteria. Ask the developer to confirm shared understanding before drafting; do not write the planning documents until they do.
 
 ## 4. Draft the planning documents
 

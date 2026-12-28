@@ -23,13 +23,18 @@ deterministic changes still belong to the stories that introduce them.
 
 ## Brainstorming and clarification
 
-- The `plan` skill explicitly writes out the grill-me method as concrete
-  steps—restate, expand functional/non-functional candidates with alternatives
-  and tradeoffs, build a prerequisite-ordered decision list, ask one question
-  at a time, give a recommended answer with rationale for each item, push back
-  on vague answers, and record scope cuts. Included requirements require
-  developer confirmation and the recommendation favors the leanest scope that
-  proves the idea.
+- The `plan` skill writes out the grill-me method directly, aligned with the
+  upstream `grilling` procedure (fetched from `mattpocock/skills` as a design
+  reference): brainstorm functional/non-functional candidates with
+  alternatives, tradeoffs and scope cuts; map decisions as a design tree; ask
+  the current frontier in numbered rounds, each question carrying a recommended
+  answer and worded so "yes" accepts it; wait for answers and recompute the
+  frontier; look up facts yourself while leaving decisions to the developer;
+  handle "I don't know" and ungrillable questions with experiments, deferral or
+  scope cuts; and finish only when the frontier is empty and the developer
+  confirms shared understanding. Included requirements require developer
+  confirmation and the recommendation favors the leanest scope that proves the
+  idea.
 - No external skill or dependency is referenced; the behavior lives wholly in
   the plugin's own skill.
 
