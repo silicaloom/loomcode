@@ -13,7 +13,7 @@ LoomCode itself, target = any project LoomCode is used on).
 | 1 | Walking Skeleton: loadable plugin, repo foundation, and `/loomcode:init` layout | behavior | `[plugin]`, `[target]` | R1.1–R1.5, R2.1, R2.3, R2.4, R9.1 |
 | 2 | `/loomcode:init`: language-agnostic confirmed checks and secret-scan default | behavior | `[target]` | R2.2, R2.5, R5.7 |
 | 3 | `/loomcode:plan`: clarified requirements, thin architecture, and vertical backlog | behavior | `[target]` | R3.1–R3.3 |
-| 4 | `/loomcode:approve`: content-hash approval and drift invalidation | behavior | `[target]` | R4.1–R4.3, R8.1 |
+| 4 | `/loomcode:approve`: content-hash approval and drift invalidation | behavior | `[target]` | R4.1–R4.3, R8.1, R8.4 |
 | 5 | `/loomcode:story`: `task/*` branch lifecycle, clean-tree gate, and Git-derived progress | behavior | `[target]` | R5.1, R7.4, R8.2 |
 | 6 | Plugin verification (`loomcode verify`) and SHA/config-hash evidence | behavior | `[target]` | R5.6, R8.2, R8.3 |
 | 7 | Story TDD loop: red-test evidence, just-in-time design, and mandatory refactor | behavior | `[target]` | R5.2–R5.5, R8.3 |
@@ -23,11 +23,12 @@ LoomCode itself, target = any project LoomCode is used on).
 | 11 | Independent read-only reviewer, review packet, and `SubagentStop` verdict binding | behavior | `[target]` | R6.1–R6.3, R8.3 |
 | 12 | PR review comments, multi-round review loop, and escalation recovery | behavior | `[target]` | R6.3, R6.4, R8.2 |
 | 13 | Exact-SHA story merge, cleanup, release-branch sync, and per-story stop | behavior | `[target]` | R6.4, R6.5, R8.2, R8.3 |
-| 14 | `/loomcode:release`: readiness gate, changelog, `versionFiles`, and release PR | behavior | `[target]` | R7.1–R7.3, R8.2 |
+| 14 | `/loomcode:release`: readiness gate, changelog, `versionFiles`, and release PR | behavior | `[target]` | R7.1–R7.3, R8.2, R8.4 |
 | 15 | `/loomcode:release`: merge to `main`, tag verification, `main` sync, branch cleanup, and idempotent retry | behavior | `[target]` | R7.2–R7.5, R8.2 |
 
-*Note:* R9.1 (`[plugin]`) applies as self-hosting across all stories starting
-from Story 1.
+*Note:* R9.1 (`[plugin]`) applies as self-hosting across all stories and all
+subsequent repository changes starting from Story 1; changes to LoomCode itself
+follow the in-force workflow.
 
 ## Story 1 — Walking Skeleton: loadable plugin, repo foundation, and `/loomcode:init` layout
 
@@ -61,8 +62,9 @@ idempotently, and reports the created layout.
   `versionFiles: []`, `initialVersion: "v0.1.0"`), creates `.loomcode/` local
   runtime state and evidence directories, idempotently adds `.loomcode/` to
   `.gitignore` while leaving `loomcode.config.json` tracked, never overwrites
-  existing config or evidence on re-run, and fails clearly when not a Git
-  repository or lacking a GitHub remote.
+  existing config or evidence on re-run (Story 2 may populate missing `checks`
+  after confirmation), and fails clearly when not a Git repository or lacking
+  a GitHub remote.
 - Automated tests run with `node --test` on Node >= 24 with no build step and
   zero runtime dependencies.
 
@@ -86,7 +88,9 @@ check.
 - The CLI validates and records the confirmed check commands in
   `loomcode.config.json` as uniquely named shell commands with a kind (requiring
   at least one `test` check when creating a new config); each runs with a
-  non-zero exit on failure. Any test or static-analysis framework is accepted;
+  non-zero exit on failure. Re-running init on an existing config may populate
+  missing `checks` after developer confirmation without overwriting existing
+  settings or evidence. Any test or static-analysis framework is accepted;
   checks are not tied to `node:test` or any LoomCode-specific tooling.
 - Config records the default-on pre-push secret-scan setting.
 - Tests use fixture target projects in at least one non-JavaScript language
@@ -126,6 +130,14 @@ starting a new story until re-approval.
 - A gate check used by story start reports invalidation when any approved file
   drifts; a fresh clone still sees the recorded hashes.
 - Re-approving over a changed file replaces the recorded hashes.
+- Adds the simple path-based `PreToolUse` guard that blocks AI file-tool writes
+  to `loomcode.approvals.json` and `.loomcode/` (state/evidence) without
+  inspecting or parsing shell commands; agent-invoked skills/commands do not
+  call the developer-only `approve`/`release` CLI subcommands, and `README.md`
+  documents recommended Claude Code permission/sandbox rules that require
+  explicit developer confirmation (`ask`) for those CLI subcommands, keeping
+  them out of autonomous AI turns while keeping the developer-invoked commands
+  usable (R8.4).
 
 ## Story 5 — `/loomcode:story`: `task/*` branch lifecycle, clean-tree gate, and Git-derived progress
 
@@ -188,10 +200,14 @@ completes a mandatory refactor pass before opening a PR.
   decisions in `docs/design/<module>.md`), red → green → mandatory refactor
   before opening a PR.
 - `behavior` stories require at least one recorded failing-test check before
-  implementation (executed and recorded by plugin CLI code, not AI file
-  writes); `refactor` and planned `docs` backlog stories are exempt (R5.3).
+  implementation (executed and recorded through `app/verify` / `loomcode
+  verify`'s red-test mode, not AI file writes and not a separate `loomcode tdd`
+  command or module); `refactor` and planned `docs` backlog stories are exempt
+  (R5.3).
 - Verification (`app/verify`) checks that required red-test evidence exists and
-  is uncorrupted for `behavior` stories, failing closed otherwise.
+  is uncorrupted for `behavior` stories, validates that its config hash
+  matches, that the red commit is an ancestor of the verified commit, and that
+  the recorded failing check is still configured, failing closed otherwise.
 
 ## Story 8 — Pre-push secret scan (`loomcode push`)
 
@@ -237,7 +253,7 @@ branch, TDD loop, evidence, or review round.
   updating the PR idempotently and failing closed on GitHub errors.
 - Allows only Markdown files under `docs/` at any depth (e.g.
   `docs/architecture.md` and `docs/design/<module>.md`), plus root `README.md`
-  and `CLAUDE.md`; rejects non-doc paths and executable/prompt Markdown
+  and `.claude/CLAUDE.md`; rejects non-doc paths and executable/prompt Markdown
   (`commands/`, `skills/`, `agents/`).
 - Targets `main` when no `release/vX.Y.Z` branch is active, otherwise the
   active `release/vX.Y.Z`. The agent opens it and stops for the developer to
@@ -324,7 +340,7 @@ updates the release PR targeting `main`.
   that run rather than re-running the story-completion readiness gate against
   the newly pushed `vX.Y.Z` tag.
 - Release is developer-only (`disable-model-invocation: true`) so the model
-  cannot trigger it during an autonomous turn.
+  cannot trigger it during an autonomous turn; its CLI subcommand follows R8.4.
 - `app/release` deterministically updates `CHANGELOG.md` / release notes and
   any project-configured `versionFiles` (no further agent edits after
   developer confirmation), commits and pushes `release/vX.Y.Z`, idempotently

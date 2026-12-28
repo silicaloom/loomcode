@@ -73,7 +73,9 @@ whatever its configured check commands are (R2.2).
   check commands and surfaced to skills and reviewers; LoomCode never parses
   framework-specific coverage output (R2.2).
 - **R2.4** [target] Running init on an already initialized project is safe and
-  does not overwrite existing configuration or evidence.
+  does not overwrite existing configuration or evidence. It may populate
+  missing `checks` after developer confirmation while preserving existing
+  settings, and must never clear or replace existing non-empty checks.
 - **R2.5** [target] LoomCode supports target projects in any language,
   including Swift, Rust, Python, Go, JavaScript/TypeScript and arbitrary other
   toolchains. Init uses agent-led repository inspection and developer
@@ -116,7 +118,8 @@ whatever its configured check commands are (R2.2).
   fresh clone, existing approval is still checked against the recorded hashes.
 - **R4.3** [target] `/loomcode:approve` is developer-only
   (`disable-model-invocation: true`) so the model cannot invoke it during an
-  autonomous turn.
+  autonomous turn; direct AI writes to approval/evidence paths and developer-only
+  CLI invocation are guarded by the simple mechanisms in R8.4.
 
 ## 5. Story loop (`/loomcode:story`)
 
@@ -153,8 +156,8 @@ whatever its configured check commands are (R2.2).
   implementation notes and inlined verification evidence summaries (commit SHA,
   config hash, and check results).
 - **R5.9** [target] Documentation-only changes (a diff limited to Markdown docs
-  under `docs/` at any depth, plus root `README.md` and `CLAUDE.md`) are not
-  backlog stories: they need no release branch of their own, `task/*` story
+  under `docs/` at any depth, plus root `README.md` and `.claude/CLAUDE.md`) are
+  not backlog stories: they need no release branch of their own, `task/*` story
   branch, TDD loop, evidence or review round. They use a `docs/*` branch PR
   that the developer merges:
   - when no `release/vX.Y.Z` branch is active, the PR targets `main`;
@@ -223,10 +226,10 @@ whatever its configured check commands are (R2.2).
   pushed `vX.Y.Z` tag.
 - **R7.2** [target] `/loomcode:release` is developer-only
   (`disable-model-invocation: true`) so the model cannot trigger it during an
-  autonomous turn. `app/release` persists the release run in
-  `.loomcode/state.json` (version, initial `release/vX.Y.Z` HEAD SHA, PR
-  number, applied steps) so an idempotent retry resumes that recorded run
-  cleanly rather than relying on a loose "looks done" check.
+  autonomous turn; R8.4 applies to its CLI subcommand. `app/release` persists
+  the release run in `.loomcode/state.json` (version, initial `release/vX.Y.Z`
+  HEAD SHA, PR number, applied steps) so an idempotent retry resumes that
+  recorded run cleanly rather than relying on a loose "looks done" check.
 - **R7.3** [target] `app/release` deterministically updates `CHANGELOG.md` /
   release notes and any project-configured `versionFiles` (without further
   agent edits after developer confirmation), commits and pushes
@@ -255,8 +258,7 @@ whatever its configured check commands are (R2.2).
 
 LoomCode focuses on deterministic verification tools and evidence chains.
 Command-level risk checks and server-side branch protection are delegated to
-Claude Code (permissions, auto mode, sandboxing) and GitHub (Branch Protection
-Rulesets).
+Claude Code (permissions, auto mode, sandboxing) and GitHub (branch protection).
 
 - **R8.1** [target] Content-hash invalidation (R4.2) blocks starting new stories
   when an approval-locked planning file or `loomcode.config.json` has changed
@@ -264,15 +266,35 @@ Rulesets).
 - **R8.2** [target] Verification gates fail closed: failed checks, failed
   required Git/GitHub queries, or missing, mismatched, or corrupted evidence
   stop workflow progression instead of silently passing.
-- **R8.3** [target] Verification evidence (R5.6) and review verdicts (R6.3) are
-  produced by plugin code (`loomcode verify`, `loomcode tdd`, and
-  `SubagentStop`) and bound to the observed commit SHA and config hash;
-  downstream gates (`pr`, `merge`) validate that binding and refuse stale or
-  mismatched records.
+- **R8.3** [target] Verification evidence (R5.6), red-test evidence (R5.3) and
+  review verdicts (R6.3) are produced by plugin code (`loomcode verify`,
+  including its red-test recording mode, and `SubagentStop`) and bound to the
+  observed commit SHA and config hash. Verification evidence and review
+  verdicts must match the verified/PR head commit SHA and config hash.
+  Red-test evidence binds the red commit SHA where the failing check was
+  observed; downstream gates (`verify`'s red-evidence check, `pr`, `merge`)
+  validate that its config hash matches, that the red commit is an ancestor of
+  the verified commit, and that the recorded failing test check is still
+  configured, and refuse stale or mismatched records.
+- **R8.4** [target] Simple AI guardrails: a lightweight path-based `PreToolUse`
+  hook blocks AI file-tool writes to `loomcode.approvals.json` and `.loomcode/`
+  (state and evidence) without inspecting or parsing shell commands.
+  Agent-invoked skills/commands never call the developer-only `approve`/`release`
+  CLI subcommands. The developer-only `/loomcode:approve` and
+  `/loomcode:release` commands are invoked by the developer and call those CLI
+  subcommands only with explicit developer confirmation; recommended Claude
+  Code permission/sandbox rules require confirmation (`ask`) for them rather
+  than an unconditional deny that would make the developer-invoked commands
+  unusable, while keeping them out of autonomous AI turns. Shell-level
+  protection remains delegated to Claude Code rather than implemented by
+  LoomCode command parsing; this guard is a practical safeguard for normal tool
+  use, not a sandbox against arbitrary shell access.
 
 ## 9. Self-hosting
 
 - **R9.1** [plugin] LoomCode is built with the LoomCode workflow starting from
-  the Walking Skeleton. Until a step is automated, it is performed with
-  available tools and its evidence is recorded manually; each automated
-  capability is adopted as soon as it merges.
+  the Walking Skeleton; all subsequent changes to this repository follow the
+  in-force workflow (story/task-branch or docs-only flow, approval and
+  evidence). Until a step is automated, it is performed with available tools
+  and its evidence is recorded manually; each automated capability is adopted
+  as soon as it merges.

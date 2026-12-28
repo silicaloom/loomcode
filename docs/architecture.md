@@ -92,9 +92,10 @@ Rules:
 - Nothing imports `src/adapters/`, `src/app/` or entrypoints from core/ports.
 - Only `src/cli.ts` and `src/hooks/claude-code/` touch process stdio, argv, env
   and exit codes; app use cases are testable with in-memory fakes.
-- Claude Code specifics (`SubagentStop`, hook payload schemas,
+- Claude Code specifics (`PreToolUse`, `SubagentStop`, hook payload schemas,
   `${CLAUDE_PLUGIN_ROOT}`) live only in `src/hooks/claude-code/`,
-  `hooks/hooks.json`, `.claude-plugin/`, `commands/`, `skills/` and `agents/`.
+  `hooks/hooks.json`, `.claude-plugin/`, `.claude/CLAUDE.md`, `commands/`,
+  `skills/` and `agents/`.
 - The dependency rule is mechanically enforced by a test that scans imports.
 
 ### 2.2 Module skeleton (naming and boundaries only)
@@ -126,13 +127,13 @@ listed are chosen by the story that first needs them.
 | `app/init` | App | Initialize layout, validate and record confirmed checks and defaults. |
 | `app/approve` | App | Compute content hashes, write `loomcode.approvals.json`, and commit/push to the active base branch. |
 | `app/story` | App | Start a story: gates, clean-tree check, branch, state. |
-| `app/verify` | App | Run checks on a clean working tree and record SHA-bound evidence. |
+| `app/verify` | App | Run checks on a clean working tree and record SHA-bound verification and red-test (TDD) evidence. |
 | `app/push` | App | Run pre-push secret scan and push via `GitPort`. |
 | `app/pr` | App | Idempotent story PR open/update with inlined evidence summaries, and `docs/*` PR open/update via `loomcode pr --docs`. |
 | `app/review` | App | Build the fixed review packet, open a review round bound to the reviewed commit SHA; record, validate, and post a reviewer verdict to the story PR. |
 | `app/merge` | App | Exact-SHA merge (explicit merge commit with `LoomCode-Story` trailer), cleanup, release-branch sync, per-story stop. |
 | `app/release` | App | Changelog, merge to `main`, tag, delete release branch, idempotent retry. |
-| `hooks/claude-code` | Entrypoint | Claude Code hook stdin/stdout mapping and verdict capture at `SubagentStop`. |
+| `hooks/claude-code` | Entrypoint | Claude Code hook stdin/stdout mapping, simple path-based `PreToolUse` guard against AI tool writes to approval/state/evidence paths (no shell parsing), and verdict capture at `SubagentStop`. |
 | `cli` | Entrypoint | `loomcode <command>` dispatch. |
 
 - A module may be merged, split or renamed by the story that touches it if a
@@ -157,7 +158,9 @@ docs/                           requirements, architecture, backlog, design/
 
 - Deterministic verification, gating, state, evidence, scanning, and Git/GitHub
   operations live in `src/` invoked through the CLI; `SubagentStop` captures
-  structured reviewer verdicts into the app layer.
+  structured reviewer verdicts into the app layer, and the simple `PreToolUse`
+  path guard blocks AI file-tool writes to protected approval/state/evidence
+  paths without inspecting shell commands.
 - Commands and skills hold judgment and instruction only; deterministic work
   (hashing, gating, state, evidence, verification, scanning, Git/GitHub
   operations) is done by `src/` code invoked from them through the CLI.
@@ -184,10 +187,10 @@ entrypoint boundary in section 2:
 
 ### 4.1 Hook names
 
-`SubagentStop` is Claude Code's public hook event name, so it is appropriate as
-the handler name in `src/hooks/claude-code/` and `hooks/hooks.json`. App use
-cases are named by intent (`recordReviewVerdict`), so no separate canonical
-event vocabulary is needed until a second host exists.
+`PreToolUse` and `SubagentStop` are Claude Code's public hook event names, so
+they are appropriate as handler names in `src/hooks/claude-code/` and
+`hooks/hooks.json`. App use cases are named by intent (`recordReviewVerdict`),
+so no separate canonical event vocabulary is needed until a second host exists.
 
 ## 5. State location and layout
 
@@ -246,8 +249,13 @@ loomcode.approvals.json     tracked approval record: content hashes of the
 ## 6. Developer authority and gates
 
 - `/loomcode:approve` and `/loomcode:release` are developer-only: their
-  command markdown sets `disable-model-invocation: true`, so the model cannot
-  invoke them during an autonomous turn.
+  command markdown sets `disable-model-invocation: true`, agent-invoked
+  skills/commands never call their CLI subcommands, recommended Claude Code
+  permission/sandbox rules require explicit developer confirmation (`ask`) for
+  those CLI subcommands so the developer-invoked commands stay usable while
+  autonomous actions cannot run them silently, and a simple path-based
+  `PreToolUse` guard blocks AI file-tool writes to `loomcode.approvals.json`
+  and `.loomcode/` without parsing shell commands (section 7).
 - Approval binds SHA-256 content hashes of the planning docs and config in the
   tracked `loomcode.approvals.json`; the story-start gate recomputes and
   compares. The only way a planning doc or the config changes is accepting a
@@ -255,24 +263,37 @@ loomcode.approvals.json     tracked approval record: content hashes of the
 - `loomcode.config.json` is initialized by `/loomcode:init` and edited by the
   developer; `loomcode.approvals.json` is written by `/loomcode:approve`.
 - Verification and review verdicts are produced by plugin code
-  (`loomcode verify`, `loomcode tdd`, and the `SubagentStop` hook) and bound to
-  the commit SHA and config hash they observed.
+  (`loomcode verify` and the `SubagentStop` hook) and bound to the commit SHA
+  and config hash they observed. Red-test evidence is recorded by
+  `loomcode verify`'s red-test mode on the commit where the failing check was
+  observed (the red commit), with the config hash; the normal verification
+  gate accepts it only when the config hash matches, the red commit is an
+  ancestor of the verified commit, and the recorded failing check is still
+  configured.
 
 ## 7. Verification integrity, failure policy and scope boundary
 
 - **Scope boundary:** LoomCode provides deterministic verification tools,
   evidence chains, and workflow automation. Command-level risk checks and
   server-side branch protection belong to Claude Code (permissions, auto mode,
-  sandboxing) and GitHub (Branch Protection Rulesets and Push Protection).
+  sandboxing) and GitHub (branch protection).
 - **Fail closed on verification and state gates:** Failed checks, failed
   required Git/GitHub queries, and missing, corrupt, or mismatched evidence
   stop workflow progression instead of silently passing. Because `SubagentStop`
   cannot block a stop event, enforcement lives in `app/merge` (requiring a
   valid verdict bound to the reviewed commit SHA with zero blocking findings).
-- **Hook reach:** Only `SubagentStop` (`^loomcode:reviewer$`, anchored because
-  the colon makes the matcher a regex) is registered in `hooks/hooks.json`. The
-  reviewer agent's frontmatter limits its tools to read-only
-  (`tools: Read, Grep, Glob`).
+- **Hook reach:** `hooks/hooks.json` registers only a simple path-based
+  `PreToolUse` guard (blocking AI file-tool writes to `loomcode.approvals.json`
+  and `.loomcode/`; no shell command inspection or parsing) and `SubagentStop`
+  (`^loomcode:reviewer$`, anchored because hook matchers are regex patterns).
+  The reviewer agent's frontmatter limits its tools to read-only
+  (`tools: Read, Grep, Glob`). Shell-level protection for developer-only CLI
+  subcommands (`approve`, `release`) remains delegated to Claude Code
+  permissions/sandboxing, not implemented by command parsing: because the
+  developer-invoked `/loomcode:approve` and `/loomcode:release` commands
+  execute those subcommands, recommended rules use confirmation (`ask`) rather
+  than unconditional deny, while agent-invoked skills and other commands never
+  call them.
 - **Merge mode:** `gh pr merge --match-head-commit <sha>` is always used with
   an explicit merge commit (`--merge`), so the story commits remain in the
   release branch history; if the repository settings forbid that mode the
@@ -340,6 +361,10 @@ loomcode.approvals.json     tracked approval record: content hashes of the
   `.claude/CLAUDE.md` (agent instructions for working in LoomCode, placed
   under `.claude/` to keep `claude plugin validate --strict` clean), and a
   512x512 `.claude-plugin/icon.png` for directory profile validation (R1.5).
+  `README.md` documents the recommended Claude Code permission/sandbox rules
+  requiring explicit developer confirmation for the developer-only
+  `approve`/`release` CLI subcommands so they stay out of autonomous AI turns
+  while the developer-invoked commands remain usable (R8.4).
 - Plugin version in `.claude-plugin/plugin.json` follows the released
   `vX.Y.Z` tag; the manifest `version` pins installed users until it changes.
   LoomCode's own `loomcode.config.json` lists `.claude-plugin/plugin.json` in
@@ -355,13 +380,16 @@ loomcode.approvals.json     tracked approval record: content hashes of the
 ## 10. Verification integrity and security boundaries
 
 - Developer-only `/loomcode:approve` and `/loomcode:release` commands
-  (`disable-model-invocation: true`) plus content-hash drift detection
+  (`disable-model-invocation: true`), a simple path-based `PreToolUse` guard
+  against AI tool writes to approval/state/evidence paths, and documented
+  Claude Code permission/sandbox guidance (explicit developer confirmation,
+  `ask`) for their CLI subcommands (R8.4), plus content-hash drift detection
   (section 6).
 - SHA/config-hash-bound verification and read-only, neutral, untrusted-data
   review with fail-closed gates (section 7).
 - Default-on pre-push secret scan in `loomcode push` (section 7).
-- Command-risk controls and server-side branch protection are delegated to
-  Claude Code and GitHub (section 7).
+- Command-risk controls and simple server-side branch protection are delegated
+  to Claude Code and GitHub (section 7).
 - Plugin core has no runtime dependencies, keeping the supply chain to the
   repository itself.
 
