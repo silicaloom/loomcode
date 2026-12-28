@@ -302,7 +302,9 @@ loomcode.approvals.json     tracked approval record: content hashes of the
   required Git/GitHub queries, and missing, corrupt, or mismatched evidence
   stop workflow progression instead of silently passing. Because `SubagentStop`
   cannot block a stop event, enforcement lives in `app/merge` (requiring a
-  valid verdict bound to the reviewed commit SHA with zero blocking findings).
+  valid verdict bound to the reviewed commit SHA with zero blocking findings,
+  no finding reclassified as blocking, and a complete disposition record for
+  every non-blocking finding of the current round).
 - **Hook reach:** `hooks/hooks.json` registers only a simple path-based
   `PreToolUse` guard (blocking AI file-tool writes to `loomcode.approvals.json`
   and `.loomcode/`; no shell command inspection or parsing) and `SubagentStop`
@@ -350,8 +352,9 @@ loomcode.approvals.json     tracked approval record: content hashes of the
 - Story flow: `release/vX.Y.Z` base branch → clean working tree check →
   `task/<story-id>-<slug>` in the main working copy → `src/cli.ts push`
   (secret scan) → `src/cli.ts pr` (PR with inlined evidence summary) →
-  independent review (verdict recorded locally and posted as a PR comment) →
-  exact-SHA merge (`--merge --match-head-commit <sha>`, merge commit carries
+  independent review (verdict recorded locally and posted as a PR comment;
+  zero-blocking rounds triaged per R6.5) → exact-SHA merge
+  (`--merge --match-head-commit <sha>`, merge commit carries
   `LoomCode-Story: <id>`) → switch to and sync `release/vX.Y.Z` → delete
   `task/*` branch → stop for developer.
 - Documentation-only changes do not use the story loop (R5.9): a `docs/*` branch

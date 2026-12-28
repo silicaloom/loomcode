@@ -357,8 +357,9 @@ with clean recovery paths.
   re-verify, and review in a new round if one remains; otherwise escalate to the
   developer).
 - At most three review rounds are allowed per story, counting every recorded
-  round. A PASS ends the review loop; any later commit invalidates the verdict
-  and requires new verification and a new review round. If three rounds are
+  round. A PASS ends the review loop unless triage reclassifies a finding as
+  blocking; any later commit invalidates the verdict and requires new
+  verification and a new review round. If three rounds are
   used without a valid zero-blocking verdict for the current PR head SHA, the
   developer decides, with a clean recovery path (fix and continue/reset review
   state, or abort/clean up the story without deadlocking `.loomcode/state.json`).

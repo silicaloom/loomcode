@@ -230,23 +230,27 @@ whatever its configured check commands are (R2.2).
   names the blocking category it falls under and cites the file, rule, or
   evidence:
   - **Blocking** — any acceptance criterion is unmet or not verifiably met; an
-    obvious security issue or secret exposure is present; a correctness defect
-    is introduced or worsened by the change (or affects behavior the change
-    relies on); a behavior change lacks a meaningful test (or the tests are
-    tautological/irrelevant); evidence required for merge does not match the
-    reviewed commit SHA or config hash; the change violates the approved
+    obvious security issue or secret exposure is introduced or worsened by the
+    change (or is present in behavior the change relies on); a correctness
+    defect is introduced or worsened by the change (or affects behavior the
+    change relies on); a behavior change lacks a meaningful test (or the tests
+    are tautological/irrelevant); evidence required for merge does not match
+    the reviewed commit SHA or config hash; the change violates the approved
     requirements or architecture, including material YAGNI/overengineering
     such as speculative code, fields, or options for future stories (R5.4);
     documentation describing the changed behavior contradicts the code,
     config, or approved documents; or the reviewer is unsure whether any of
     the above blocking categories applies (mark it blocking and explain why).
-    Pre-existing issues unrelated to the change are not blocking, but a
-    pre-existing issue that the change worsens or makes misleading is.
+    Pre-existing issues unrelated to the change are out-of-scope observations:
+    record them as non-blocking advisory findings or omit them, never as
+    blocking; a pre-existing issue that the change worsens, relies on, or makes
+    misleading is blocking.
   - **Non-blocking** — only findings that fit no blocking category: style,
     naming, formatting, optional refactoring, micro-optimization, alternative
-    design preference, pure documentation wording or typo polish, or a minor
-    YAGNI/preference remark that proposes no speculative code or behavior.
-    Anything that could be a correctness defect, security issue, unmet
+    design preference, pure documentation wording or typo polish, a minor
+    YAGNI/preference remark that proposes no speculative code or behavior, or
+    an unrelated pre-existing observation. Anything in or affected by the
+    change that could be a correctness defect, security issue, unmet
     acceptance criterion, missing or weak test, required-evidence mismatch, or
     requirement/architecture violation is blocking, not non-blocking.
     Non-blocking findings are advisory and never require a code change to
@@ -275,8 +279,10 @@ whatever its configured check commands are (R2.2).
 - **R6.5** [target] After a review round with zero blocking findings and before
   merge, the authoring agent analyzes every non-blocking finding and records one
   disposition per finding in `.loomcode/evidence/<story-id>/` and on the story
-  PR: `accepted` with the rationale why no fix is needed, `deferred` with the
-  follow-up backlog item or issue reference, or `reclassified-blocking`. A
+  PR: `accepted` with the rationale why no fix is needed, `deferred` with an
+  issue reference or a follow-up item to be recorded through a later
+  planning/docs change (never by editing approval-locked `docs/backlog.md`
+  during the story), or `reclassified-blocking`. A
   finding reclassified as blocking must not merge under that PASS verdict: if a
   review round remains, it is fixed, re-verified, and reviewed in a new round;
   otherwise the developer decides. A disposition record covering every
