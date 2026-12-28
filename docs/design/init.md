@@ -28,9 +28,11 @@ later stories are deliberately absent (for example the check-entry schema and
 ## GitHub remote detection (`core/github-remote`)
 
 - Init accepts a repository if _any_ Git remote URL points at `github.com`.
-  Detection is a pure URL check (no network call): HTTPS(S), `ssh://`, SCP-like
-  `git@github.com:owner/repo` and `git://` forms, with an optional `.git`
-  suffix. Hosts such as `github.com.evil.example` or `gitlab.com` are rejected.
+  Detection is a pure URL check (no network call): HTTP(S), `ssh://` and
+  SCP-like `git@github.com:owner/repo` forms, with an optional `.git` suffix.
+  Explicit default ports are accepted. `git://` is rejected because GitHub no
+  longer serves the unauthenticated git protocol. Hosts such as
+  `github.com.evil.example` or `gitlab.com` are rejected.
 
 ## `app/init` flow
 
@@ -71,8 +73,8 @@ TypeScript compiler API and checks module specifiers against the layer table in
 `docs/architecture.md` §2.1. Bare (package) imports are rejected everywhere in
 `src/`; relative imports must end in `.ts`; `core` may import only itself and
 pure built-ins (`node:crypto`); `ports` may import only type-level `core`
-modules; `app` may import `app`/`ports`/`core`; adapters may import
-`adapters`/`ports`/`core` and Node built-ins; entrypoints (`src/cli.ts`) may
-import inward layers plus Node built-ins. `core`, `ports`, `adapters` and `app` must not
-reference `process`. Helper self-tests feed synthetic
-violations through the same checker so the rule test is not vacuous.
+modules; `adapters` may import `ports`/`core` and Node built-ins; `app` may
+import `app`/`ports`/`core`; entrypoints (`src/cli.ts`) may import
+`app`/`adapters`/`ports`/`core` plus Node built-ins. `core`, `ports`,
+`adapters` and `app` must not reference `process`. Helper self-tests feed
+synthetic violations through the same checker so the rule test is not vacuous.

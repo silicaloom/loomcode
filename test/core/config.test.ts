@@ -71,6 +71,8 @@ describe("core/config", () => {
     });
     const roundTrip = parseConfig(serializeConfig(parsed.config));
     assert.equal(roundTrip.ok, true);
+    if (!roundTrip.ok) return;
+    assert.deepEqual(roundTrip.config, parsed.config);
   });
 
   it("rejects malformed JSON on parse", () => {

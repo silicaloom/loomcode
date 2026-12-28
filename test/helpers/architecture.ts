@@ -108,9 +108,9 @@ function collectReferences(
 const ALLOWED_TARGETS: Record<Layer, ReadonlySet<Layer>> = {
   core: new Set(["core"]),
   ports: new Set(["core"]),
-  adapters: new Set(["adapters", "ports", "core"]),
+  adapters: new Set(["ports", "core"]),
   app: new Set(["app", "ports", "core"]),
-  entrypoint: new Set(["entrypoint", "app", "ports", "core", "adapters"]),
+  entrypoint: new Set(["app", "ports", "core", "adapters"]),
 };
 
 const ALLOWED_NODE_BUILTINS: Record<Layer, ReadonlySet<string> | "any" | "none"> = {

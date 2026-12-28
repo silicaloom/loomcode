@@ -8,7 +8,7 @@ const ROOT = "/repo";
 const GITHUB_URL = "https://github.com/acme/demo.git";
 
 const customConfig = {
-  checks: [],
+  checks: [{ name: "test", kind: "test", command: "npm test" }],
   coverageTarget: 85,
   secretScan: false,
   versionFiles: ["package.json"],

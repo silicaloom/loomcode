@@ -29,9 +29,10 @@ plugin source is plain TypeScript under `src/`, run directly by Node.js >= 24
 - TypeScript uses erasable syntax only (`erasableSyntaxOnly`): no enums,
   namespaces, parameter properties or decorators. Relative imports use explicit
   `.ts` extensions.
-- Keep production code free of runtime dependencies and free of Node built-ins
-  outside adapters and entrypoints; do not assume the target project uses
-  Node.js or TypeScript.
+- Keep production code free of runtime dependencies. Node I/O built-ins and
+  `process` belong only to adapters and entrypoints; `src/core` may use only
+  pure non-I/O built-ins such as `node:crypto`. Do not assume the target project
+  uses Node.js or TypeScript.
 - Respect the layer dependency rules in `docs/architecture.md` section 2.1;
   `test/architecture/layers.test.ts` enforces them mechanically.
 - Follow YAGNI: add fields, ports and modules only when the current story needs
