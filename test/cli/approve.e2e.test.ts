@@ -1,0 +1,349 @@
+import assert from "node:assert/strict";
+import { afterEach, describe, it } from "node:test";
+import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import {
+  APPROVAL_FILE,
+  APPROVAL_TARGETS,
+  createApprovalRecord,
+  parseApprovalRecord,
+  serializeApprovalRecord,
+  type ApprovalTarget,
+} from "../../src/core/approval.ts";
+import { createDefaultConfig, serializeConfig } from "../../src/core/config.ts";
+import { makeTempDir, removeTempDir, runGit, runProcess } from "../helpers/temp.ts";
+
+const repoRoot = resolve(import.meta.dirname, "../..");
+const cliPath = join(repoRoot, "src/cli.ts");
+
+const CONTENTS: Record<ApprovalTarget, string> = {
+  "docs/requirements.md": "# Requirements\n",
+  "docs/architecture.md": "# Architecture\n",
+  "docs/backlog.md": "# Backlog\n",
+  "loomcode.config.json": serializeConfig(createDefaultConfig()),
+};
+
+const dirs: string[] = [];
+afterEach(async () => {
+  await Promise.all(dirs.splice(0).map(removeTempDir));
+});
+
+async function configureIdentity(dir: string): Promise<void> {
+  for (const [key, value] of [
+    ["user.email", "test@example.com"],
+    ["user.name", "Test Developer"],
+    ["commit.gpgsign", "false"],
+  ] as const) {
+    const result = await runGit(["config", key, value], dir);
+    assert.equal(result.code, 0, result.stderr);
+  }
+}
+
+async function writePlanningFiles(dir: string): Promise<void> {
+  await mkdir(join(dir, "docs"), { recursive: true });
+  for (const target of APPROVAL_TARGETS) {
+    await writeFile(join(dir, target), CONTENTS[target]);
+  }
+}
+
+const GITHUB_REMOTE = "https://github.com/acme/loomcode.git";
+const FAILING_GITHUB_REMOTE = "https://github.com/acme/failing.git";
+const FAILING_LOCAL_REMOTE = "/nonexistent/loomcode.git";
+
+async function setupRepo(
+  branch = "main",
+  remoteName = "origin",
+): Promise<{ dir: string; origin: string }> {
+  const origin = await makeTempDir("loomcode-origin-");
+  dirs.push(origin);
+  const bare = await runGit(["init", "--bare", "-q"], origin);
+  assert.equal(bare.code, 0, bare.stderr);
+  const head = await runGit(["symbolic-ref", "HEAD", `refs/heads/${branch}`], origin);
+  assert.equal(head.code, 0, head.stderr);
+
+  const dir = await makeTempDir();
+  dirs.push(dir);
+  const init = await runGit(["init", "-q", "-b", branch], dir);
+  assert.equal(init.code, 0, init.stderr);
+  await configureIdentity(dir);
+  const remote = await runGit(["remote", "add", remoteName, GITHUB_REMOTE], dir);
+  assert.equal(remote.code, 0, remote.stderr);
+  const rewrite = await runGit(["config", `url.${origin}.insteadOf`, GITHUB_REMOTE], dir);
+  assert.equal(rewrite.code, 0, rewrite.stderr);
+  await writePlanningFiles(dir);
+  assert.equal((await runGit(["add", "."], dir)).code, 0);
+  assert.equal((await runGit(["commit", "-q", "-m", "initial"], dir)).code, 0);
+  assert.equal((await runGit(["push", "-q", "-u", remoteName, branch], dir)).code, 0);
+  return { dir, origin };
+}
+
+function runCli(cwd: string, ...args: string[]) {
+  return runProcess(process.execPath, [cliPath, ...args], cwd);
+}
+
+async function readApproval(dir: string): Promise<{
+  files: Record<ApprovalTarget, string>;
+}> {
+  const parsed = parseApprovalRecord(await readFile(join(dir, APPROVAL_FILE), "utf8"));
+  assert.ok(parsed.ok, parsed.ok ? undefined : parsed.error);
+  return { files: parsed.record.files };
+}
+
+describe("cli approve e2e", () => {
+  it("records, commits, and pushes approval so a fresh clone sees it", async () => {
+    const { dir, origin } = await setupRepo();
+    const before = await readApprovalMissing(dir);
+    assert.equal(before, true);
+
+    const result = await runCli(dir, "approve");
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stdout, /Approval recorded/);
+    assert.match(result.stdout, /docs\/requirements\.md/);
+    assert.match(result.stdout, /loomcode\.config\.json/);
+    assert.match(result.stdout, /pushed/i);
+
+    const approval = await readApproval(dir);
+    assert.equal(Object.keys(approval.files).length, 4);
+    assert.equal((await runGit(["status", "--porcelain"], dir)).stdout, "");
+    const commit = await runGit(["log", "-1", "--format=%s"], dir);
+    assert.equal(commit.stdout.trim(), "chore: record LoomCode approval");
+
+    const cloneParent = await makeTempDir();
+    dirs.push(cloneParent);
+    const clone = join(cloneParent, "clone");
+    const cloned = await runGit(["clone", "-q", origin, clone], cloneParent);
+    assert.equal(cloned.code, 0, cloned.stderr);
+
+    const cloneStatus = await runCli(clone, "approval-status");
+    assert.equal(cloneStatus.code, 0, cloneStatus.stderr);
+    assert.match(cloneStatus.stdout, /Approval state: approved/);
+
+    await writeFile(join(clone, "docs/architecture.md"), "# Architecture changed\n");
+    const stale = await runCli(clone, "approval-status");
+    assert.equal(stale.code, 1);
+    assert.match(stale.stdout, /Approval state: stale/);
+    assert.match(stale.stdout, /drifted docs\/architecture\.md/);
+  });
+
+  it("reports draft and invalid approval records", async () => {
+    const { dir } = await setupRepo();
+    const draft = await runCli(dir, "approval-status");
+    assert.equal(draft.code, 1);
+    assert.match(draft.stdout, /Approval state: draft/);
+    assert.match(draft.stdout, /no approval record/);
+
+    await writeFile(join(dir, APPROVAL_FILE), "{ invalid");
+    const invalid = await runCli(dir, "approval-status");
+    assert.equal(invalid.code, 1);
+    assert.match(invalid.stderr, /invalid loomcode\.approvals\.json/i);
+  });
+
+  it("re-approves after a committed planning change and replaces hashes", async () => {
+    const { dir } = await setupRepo();
+    assert.equal((await runCli(dir, "approve")).code, 0);
+    const first = await readApproval(dir);
+
+    await writeFile(join(dir, "docs/requirements.md"), "# Requirements v2\n");
+    assert.equal((await runGit(["add", "docs/requirements.md"], dir)).code, 0);
+    assert.equal((await runGit(["commit", "-q", "-m", "docs: change requirements"], dir)).code, 0);
+    const stale = await runCli(dir, "approval-status");
+    assert.equal(stale.code, 1);
+    assert.match(stale.stdout, /Approval state: stale/);
+
+    const second = await runCli(dir, "approve");
+    assert.equal(second.code, 0, second.stderr);
+    const updated = await readApproval(dir);
+    assert.notEqual(updated.files["docs/requirements.md"], first.files["docs/requirements.md"]);
+    assert.equal((await runCli(dir, "approval-status")).code, 0);
+  });
+
+  it("refuses dirty trees and non-base branches without writing an approval record", async () => {
+    const dirty = await setupRepo();
+    await writeFile(join(dirty.dir, "notes.txt"), "uncommitted\n");
+    const dirtyResult = await runCli(dirty.dir, "approve");
+    assert.equal(dirtyResult.code, 1);
+    assert.match(dirtyResult.stderr, /uncommitted|clean/i);
+    assert.equal(await readApprovalMissing(dirty.dir), true);
+
+    const branch = await setupRepo();
+    assert.equal((await runGit(["checkout", "-q", "-b", "task/4-approve"], branch.dir)).code, 0);
+    const branchResult = await runCli(branch.dir, "approve");
+    assert.equal(branchResult.code, 1);
+    assert.match(branchResult.stderr, /active base branch/i);
+    assert.equal(await readApprovalMissing(branch.dir), true);
+  });
+
+  it("keeps the local commit when push fails and retries cleanly", async () => {
+    const { dir } = await setupRepo();
+    const failingRewrite = await runGit(
+      ["config", `url.${FAILING_LOCAL_REMOTE}.insteadOf`, FAILING_GITHUB_REMOTE],
+      dir,
+    );
+    assert.equal(failingRewrite.code, 0, failingRewrite.stderr);
+    const broken = await runGit(
+      ["remote", "set-url", "--push", "origin", FAILING_GITHUB_REMOTE],
+      dir,
+    );
+    assert.equal(broken.code, 0, broken.stderr);
+
+    const failed = await runCli(dir, "approve");
+    assert.equal(failed.code, 1);
+    assert.match(failed.stderr, /push|failed/i);
+    assert.equal(await readApprovalMissing(dir), false);
+    assert.equal((await runGit(["status", "--porcelain"], dir)).stdout, "");
+
+    const fixed = await runGit(["remote", "set-url", "--push", "origin", GITHUB_REMOTE], dir);
+    assert.equal(fixed.code, 0, fixed.stderr);
+    const retried = await runCli(dir, "approve");
+    assert.equal(retried.code, 0, retried.stderr);
+    assert.match(retried.stdout, /already up to date/);
+    const commitCount = await runGit(["rev-list", "--count", "HEAD"], dir);
+    assert.equal(commitCount.stdout.trim(), "2");
+  });
+
+  it("records approval on the active release branch", async () => {
+    const { dir, origin } = await setupRepo("release/v0.1.0");
+    assert.equal((await runGit(["branch", "main"], dir)).code, 0);
+    assert.equal((await runGit(["push", "-q", "-u", "origin", "main"], dir)).code, 0);
+    const result = await runCli(dir, "approve");
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stdout, /base branch release\/v0\.1\.0/);
+
+    const refs = await runGit(["for-each-ref", "--format=%(refname)", "refs/heads"], origin);
+    assert.match(refs.stdout, /refs\/heads\/release\/v0\.1\.0/);
+    const cloneParent = await makeTempDir();
+    dirs.push(cloneParent);
+    const clone = join(cloneParent, "clone");
+    assert.equal((await runGit(["clone", "-q", origin, clone], cloneParent)).code, 0);
+    assert.equal((await runCli(clone, "approval-status")).code, 0);
+  });
+
+  it("fetches and prunes the selected remote before resolving the active base branch", async () => {
+    const { dir, origin } = await setupRepo();
+    assert.equal((await runGit(["branch", "release/v0.1.0", "main"], origin)).code, 0);
+    const remoteOnly = await runCli(dir, "approve");
+    assert.equal(remoteOnly.code, 1);
+    assert.match(remoteOnly.stderr, /active base branch 'release\/v0\.1\.0'/);
+    assert.equal(await readApprovalMissing(dir), true);
+    assert.equal((await runGit(["branch", "-D", "release/v0.1.0"], origin)).code, 0);
+
+    const pruned = await runCli(dir, "approve");
+    assert.equal(pruned.code, 0, pruned.stderr);
+    assert.match(pruned.stdout, /base branch main/);
+  });
+
+  it("pushes approval to a named GitHub remote other than origin", async () => {
+    const { dir, origin } = await setupRepo("main", "upstream");
+    const result = await runCli(dir, "approve");
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stdout, /pushed main to upstream/);
+
+    const cloneParent = await makeTempDir();
+    dirs.push(cloneParent);
+    const clone = join(cloneParent, "clone");
+    assert.equal((await runGit(["clone", "-q", origin, clone], cloneParent)).code, 0);
+    const status = await runCli(clone, "approval-status");
+    assert.equal(status.code, 0, status.stderr);
+    assert.match(status.stdout, /Approval state: approved/);
+  });
+
+  it(
+    "rejects a committed symlink approval path without touching its target",
+    { skip: process.platform === "win32" },
+    async () => {
+      const { dir } = await setupRepo();
+      const outsideDir = await makeTempDir();
+      dirs.push(outsideDir);
+      const outsideTarget = join(outsideDir, "approval.json");
+      await symlink(outsideTarget, join(dir, APPROVAL_FILE));
+      assert.equal((await runGit(["add", APPROVAL_FILE], dir)).code, 0);
+      assert.equal(
+        (await runGit(["commit", "-q", "-m", "chore: add approval symlink"], dir)).code,
+        0,
+      );
+
+      const result = await runCli(dir, "approve");
+      assert.equal(result.code, 1);
+      assert.match(result.stderr, /regular file.*symlink/i);
+      assert.equal(await readApprovalMissing(outsideDir), true);
+      const status = await runGit(["status", "--porcelain"], dir);
+      assert.equal(status.stdout, "");
+      const kind = await runGit(["ls-files", "--stage", APPROVAL_FILE], dir);
+      assert.match(kind.stdout, /^120000 /m);
+    },
+  );
+
+  it("fails closed when an identical approval file is untracked and ignored", async () => {
+    const { dir, origin } = await setupRepo();
+    const serialized = serializeApprovalRecord(createApprovalRecord(CONTENTS));
+    await writeFile(join(dir, APPROVAL_FILE), serialized);
+    await writeFile(join(dir, ".git", "info", "exclude"), `${APPROVAL_FILE}\n`);
+
+    const result = await runCli(dir, "approve");
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /loomcode\.approvals\.json.*not tracked/i);
+    const localStatus = await runCli(dir, "approval-status");
+    assert.equal(localStatus.code, 1);
+    assert.match(localStatus.stderr, /loomcode\.approvals\.json.*not committed/i);
+    assert.equal((await runGit(["rev-list", "--count", "HEAD"], dir)).stdout.trim(), "1");
+    const cloneParent = await makeTempDir();
+    dirs.push(cloneParent);
+    const clone = join(cloneParent, "clone");
+    assert.equal((await runGit(["clone", "-q", origin, clone], cloneParent)).code, 0);
+    assert.match((await runCli(clone, "approval-status")).stdout, /Approval state: draft/);
+  });
+
+  it("fails closed when an approval target is ignored and untracked", async () => {
+    const { dir } = await setupRepo();
+    assert.equal((await runGit(["rm", "--cached", "-q", "docs/backlog.md"], dir)).code, 0);
+    await writeFile(join(dir, ".gitignore"), "docs/backlog.md\n");
+    assert.equal((await runGit(["add", ".gitignore"], dir)).code, 0);
+    assert.equal((await runGit(["commit", "-q", "-m", "stop tracking backlog"], dir)).code, 0);
+
+    const result = await runCli(dir, "approve");
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /docs\/backlog\.md.*not tracked/i);
+    assert.equal(await readApprovalMissing(dir), true);
+    assert.equal((await runGit(["status", "--porcelain"], dir)).stdout, "");
+  });
+
+  it("fails closed when a remote has an additional non-GitHub push URL", async () => {
+    const { dir } = await setupRepo();
+    assert.equal(
+      (await runGit(["remote", "set-url", "--push", "origin", GITHUB_REMOTE], dir)).code,
+      0,
+    );
+    assert.equal(
+      (await runGit(["remote", "set-url", "--add", "--push", "origin", "/tmp/non-github.git"], dir))
+        .code,
+      0,
+    );
+
+    const result = await runCli(dir, "approve");
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /no github remote/i);
+    assert.equal(await readApprovalMissing(dir), true);
+    assert.equal((await runGit(["rev-list", "--count", "HEAD"], dir)).stdout.trim(), "1");
+  });
+
+  it("rejects unknown options for approve and approval-status", async () => {
+    const { dir } = await setupRepo();
+    for (const args of [
+      ["approve", "--force"],
+      ["approval-status", "--json"],
+    ]) {
+      const result = await runCli(dir, ...args);
+      assert.equal(result.code, 1);
+      assert.match(result.stderr, /unknown option|usage/i);
+    }
+  });
+});
+
+async function readApprovalMissing(dir: string): Promise<boolean> {
+  try {
+    await readFile(join(dir, APPROVAL_FILE), "utf8");
+    return false;
+  } catch {
+    return true;
+  }
+}

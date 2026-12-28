@@ -29,16 +29,21 @@ function single(entries: Record<string, string>): Map<string, string> {
 }
 
 describe("architecture layer rules", () => {
-  it("scans the Story 1 source modules and finds zero violations", async () => {
+  it("scans all source modules and finds zero violations", async () => {
     const files = await collectSourceFiles();
     for (const required of [
       "src/core/config.ts",
       "src/core/github-remote.ts",
+      "src/core/hash.ts",
+      "src/core/approval.ts",
       "src/ports/fs.ts",
       "src/ports/git.ts",
       "src/adapters/fs-node.ts",
       "src/adapters/git-cli.ts",
       "src/app/init.ts",
+      "src/app/approve.ts",
+      "src/core/approval-guard.ts",
+      "src/hooks/claude-code/pre-tool-use.ts",
       "src/cli.ts",
     ]) {
       assert.ok(files.has(required), `expected ${required} to exist`);
