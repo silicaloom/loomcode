@@ -1,4 +1,4 @@
-import { sha256Hex } from "./hash.ts";
+import { sha256NormalizedHex } from "./hash.ts";
 
 export const CHECK_KINDS = ["test", "lint", "format", "typecheck", "coverage"] as const;
 
@@ -131,7 +131,7 @@ export function serializeConfig(config: LoomCodeConfig): string {
 }
 
 export function hashConfig(text: string): string {
-  return sha256Hex(text);
+  return sha256NormalizedHex(text);
 }
 
 export function parseConfig(text: string): ParseConfigResult {

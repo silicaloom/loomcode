@@ -132,6 +132,13 @@ export class GitCli implements GitPort {
     return [...names].sort();
   }
 
+  async fetchRemote(cwd: string, remote: string): Promise<void> {
+    const result = await runGit(["fetch", "--prune", remote], cwd);
+    if (result.code !== 0) {
+      throw new Error(`git fetch ${remote} failed: ${failureDetail(result)}`);
+    }
+  }
+
   async isWorkingTreeClean(cwd: string): Promise<boolean> {
     const result = await runGit(["status", "--porcelain", "--untracked-files=all"], cwd);
     if (result.code !== 0) {

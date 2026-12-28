@@ -60,6 +60,30 @@ describe("adapters/git-cli", () => {
     assert.deepEqual(await git.getBranchNames(dir, "origin"), ["main", "release/v0.1.0"]);
   });
 
+  it("fetches and prunes remote-tracking branches", async () => {
+    const origin = await makeTempDir();
+    dirs.push(origin);
+    assert.equal((await runGit(["init", "--bare", "-q"], origin)).code, 0);
+    const dir = await makeCommittedRepo();
+    assert.equal((await runGit(["remote", "add", "origin", origin], dir)).code, 0);
+    assert.equal((await runGit(["push", "-q", "-u", "origin", "main"], dir)).code, 0);
+    assert.equal((await runGit(["branch", "release/v0.1.0", "main"], origin)).code, 0);
+
+    const git = new GitCli();
+    await git.fetchRemote(dir, "origin");
+    const refs = await runGit(["for-each-ref", "--format=%(refname)", "refs/remotes/origin"], dir);
+    assert.match(refs.stdout, /refs\/remotes\/origin\/release\/v0\.1\.0/);
+
+    assert.equal((await runGit(["branch", "-D", "release/v0.1.0"], origin)).code, 0);
+    await git.fetchRemote(dir, "origin");
+    const pruned = await runGit(
+      ["for-each-ref", "--format=%(refname)", "refs/remotes/origin"],
+      dir,
+    );
+    assert.doesNotMatch(pruned.stdout, /release\/v0\.1\.0/);
+    await assert.rejects(git.fetchRemote(dir, "missing"));
+  });
+
   it("detects dirty and clean working trees", async () => {
     const dir = await makeCommittedRepo();
     const git = new GitCli();
@@ -114,6 +138,7 @@ describe("adapters/git-cli", () => {
     const git = new GitCli();
     assert.equal(await git.getCurrentBranch(dir), null);
     await assert.rejects(git.getBranchNames(dir));
+    await assert.rejects(git.fetchRemote(dir, "origin"));
     await assert.rejects(git.isWorkingTreeClean(dir));
     await assert.rejects(git.getRemotes(dir));
     await assert.rejects(git.isFileTracked(dir, "file.txt"));

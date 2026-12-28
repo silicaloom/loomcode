@@ -180,7 +180,10 @@ describe("cli approve e2e", () => {
       dir,
     );
     assert.equal(failingRewrite.code, 0, failingRewrite.stderr);
-    const broken = await runGit(["remote", "set-url", "origin", FAILING_GITHUB_REMOTE], dir);
+    const broken = await runGit(
+      ["remote", "set-url", "--push", "origin", FAILING_GITHUB_REMOTE],
+      dir,
+    );
     assert.equal(broken.code, 0, broken.stderr);
 
     const failed = await runCli(dir, "approve");
@@ -189,7 +192,7 @@ describe("cli approve e2e", () => {
     assert.equal(await readApprovalMissing(dir), false);
     assert.equal((await runGit(["status", "--porcelain"], dir)).stdout, "");
 
-    const fixed = await runGit(["remote", "set-url", "origin", GITHUB_REMOTE], dir);
+    const fixed = await runGit(["remote", "set-url", "--push", "origin", GITHUB_REMOTE], dir);
     assert.equal(fixed.code, 0, fixed.stderr);
     const retried = await runCli(dir, "approve");
     assert.equal(retried.code, 0, retried.stderr);
@@ -213,6 +216,20 @@ describe("cli approve e2e", () => {
     const clone = join(cloneParent, "clone");
     assert.equal((await runGit(["clone", "-q", origin, clone], cloneParent)).code, 0);
     assert.equal((await runCli(clone, "approval-status")).code, 0);
+  });
+
+  it("fetches and prunes the selected remote before resolving the active base branch", async () => {
+    const { dir, origin } = await setupRepo();
+    assert.equal((await runGit(["branch", "release/v0.1.0", "main"], origin)).code, 0);
+    const remoteOnly = await runCli(dir, "approve");
+    assert.equal(remoteOnly.code, 1);
+    assert.match(remoteOnly.stderr, /active base branch 'release\/v0\.1\.0'/);
+    assert.equal(await readApprovalMissing(dir), true);
+    assert.equal((await runGit(["branch", "-D", "release/v0.1.0"], origin)).code, 0);
+
+    const pruned = await runCli(dir, "approve");
+    assert.equal(pruned.code, 0, pruned.stderr);
+    assert.match(pruned.stdout, /base branch main/);
   });
 
   it("pushes approval to a named GitHub remote other than origin", async () => {

@@ -12,10 +12,13 @@ approval, the story-start approval gate, and the simple AI write guard.
   content hashes. Unknown fields, unknown/missing paths, and non-lowercase
   64-character hex values are rejected; invalid JSON and schema errors fail
   closed rather than being treated as draft.
-- Hashes are SHA-256 of the exact file content (UTF-8) — no normalization and
-  no canonical config reserialization. `core/hash` provides the shared
-  `sha256Hex`, and `core/config` exports `hashConfig` for the config hash used
-  by both approval and later verification evidence.
+- Hashes are SHA-256 of the UTF-8 file content with CRLF (`\r\n`) line endings
+  normalized to LF (`\n`) — no config reserialization — so checkout line-ending
+  conversion (such as `core.autocrlf`) does not invalidate approval across
+  clones. `core/hash` provides `sha256Hex`, `normalizeLineEndings`, and
+  `sha256NormalizedHex`; `core/config` exports `hashConfig` using the
+  normalized hash for the config hash used by both approval and later
+  verification evidence.
 - Serialization is canonical: fixed target order, two-space indentation, and a
   trailing newline. The record contains no timestamp, so re-running approval
   on unchanged files produces identical bytes and needs no new commit.
@@ -33,8 +36,9 @@ approval, the story-start approval gate, and the simple AI write guard.
   writing. Raw configured URLs are read with
   `git config --local --get-regexp` rather than `git remote -v` so URL rewrites
   and additional push destinations cannot hide a non-GitHub destination. The
-  base branch is resolved from local branches and remote refs scoped to the
-  selected remote: a unique `release/vX.Y.Z` branch wins, otherwise `main`;
+  selected remote is fetched with `--prune` (fail closed on error) before the
+  base branch is resolved from local branches and pruned remote refs scoped to
+  that remote: a unique `release/vX.Y.Z` branch wins, otherwise `main`;
   multiple release branches fail closed as ambiguous. Approval must run on the
   active base branch (detached HEAD and other branches are rejected) with a
   clean working tree, so approved hashes always correspond to committed
@@ -72,9 +76,11 @@ approval, the story-start approval gate, and the simple AI write guard.
 
 - `commands/approve.md` sets `disable-model-invocation: true` in its
   frontmatter and requires the agent to list the four files, show the active
-  base branch, and wait for explicit developer confirmation before running
-  the CLI. It runs the CLI as a normal Bash command (not via inline `!`
-  injection) so the `ask` permission rule prompts the developer.
+  base branch (determined from the current branch and selected remote's
+  `release/vX.Y.Z` refs, otherwise `main`), and wait for explicit developer
+  confirmation before running the CLI. It runs the CLI as a normal Bash
+  command (not via inline `!` injection) so the `ask` permission rule prompts
+  the developer.
 - `README.md` recommends `permissions.ask` rules
   `Bash(node *src/cli.ts*approve*)` and `Bash(node *src/cli.ts*release*)`.
   Wildcards absorb the install path and quoting because
@@ -121,13 +127,14 @@ approval, the story-start approval gate, and the simple AI write guard.
 
 ## Ports, adapters, and tests
 
-- `ports/git` gains current-branch, remote, branch-name, clean-tree,
-  tracked-file, single-path commit, and branch-push operations;
+- `ports/git` gains current-branch, remote, fetch/prune, branch-name,
+  clean-tree, tracked-file, single-path commit, and branch-push operations;
   `adapters/git-cli` implements them with `git symbolic-ref`,
   `git config --local --get-regexp` (returning all configured fetch and push
-  URLs per remote), `for-each-ref` scoped to the selected remote,
-  `status --porcelain --untracked-files=all`, `ls-files --error-unmatch`,
-  `add` + `commit -- <path>`, and `push <remote> <branch>`. `ports/fs` gains
+  URLs per remote), `git fetch --prune <remote>`, `for-each-ref` scoped to the
+  selected remote, `status --porcelain --untracked-files=all`,
+  `ls-files --error-unmatch`, `add` + `commit -- <path>`, and
+  `push <remote> <branch>`. `ports/fs` gains
   `entryKind` (via `lstat`, so symlinks are reported without being followed)
   and atomic writes via a unique temporary file and rename, so writing never
   follows a final-component symlink; the temporary file is removed if either
@@ -136,9 +143,9 @@ approval, the story-start approval gate, and the simple AI write guard.
   e2e tests configure a GitHub remote URL rewritten with
   `url.<local-bare>.insteadOf` so push validation passes while transport stays
   local, and verify commit/push, fresh-clone visibility, release branches,
-  named remotes, re-approval, dirty-tree rejection, symlink rejection,
-  untracked-target and untracked-record rejection, extra non-GitHub push URLs,
-  and push-failure retry. Hook tests invoke the entrypoint as a subprocess
+  remote fetch/prune resolution, named remotes, re-approval, dirty-tree
+  rejection, symlink rejection, untracked-target and untracked-record
+  rejection, extra non-GitHub push URLs, and push-failure retry. Hook tests invoke the entrypoint as a subprocess
   with stdin JSON plus pure guard tests covering case variants, multiple path
   fields, cwd-relative paths, Windows forms, nested repositories, Git lookup
   failures, and symlink aliases. Packaging tests assert the command

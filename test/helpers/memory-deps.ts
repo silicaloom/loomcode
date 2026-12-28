@@ -97,6 +97,7 @@ export interface InMemoryGitCalls {
   getRemotes: string[];
   getCurrentBranch: string[];
   getBranchNames: Array<{ cwd: string; remote: string | null }>;
+  fetchRemote: Array<{ cwd: string; remote: string }>;
   isWorkingTreeClean: string[];
   isFileTracked: Array<{ cwd: string; path: string }>;
   commitFile: Array<{ cwd: string; path: string; message: string }>;
@@ -112,6 +113,7 @@ export class InMemoryGit implements GitPort {
   branchNames: string[];
   workingTreeClean: boolean;
   commitError: string | null = null;
+  fetchError: string | null = null;
   pushError: string | null = null;
   readonly calls: InMemoryGitCalls = {
     getRepositoryRoot: [],
@@ -119,6 +121,7 @@ export class InMemoryGit implements GitPort {
     getRemotes: [],
     getCurrentBranch: [],
     getBranchNames: [],
+    fetchRemote: [],
     isWorkingTreeClean: [],
     isFileTracked: [],
     commitFile: [],
@@ -164,6 +167,13 @@ export class InMemoryGit implements GitPort {
   async getBranchNames(cwd: string, remote?: string): Promise<string[]> {
     this.calls.getBranchNames.push({ cwd, remote: remote ?? null });
     return [...this.branchNames];
+  }
+
+  async fetchRemote(cwd: string, remote: string): Promise<void> {
+    this.calls.fetchRemote.push({ cwd, remote });
+    if (this.fetchError !== null) {
+      throw new Error(this.fetchError);
+    }
   }
 
   async isWorkingTreeClean(cwd: string): Promise<boolean> {

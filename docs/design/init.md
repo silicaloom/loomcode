@@ -40,9 +40,9 @@ state-writing story).
   `checks` is the one intentional rewrite: it serializes the existing settings
   values canonically with the new checks, preserving all settings and evidence
   values.
-- Config hashing is provided by `core/config.hashConfig` (SHA-256 of the raw
-  config bytes) and is consumed by Story 4 approval; verification evidence will
-  reuse it.
+- Config hashing is provided by `core/config.hashConfig` (SHA-256 of the config
+  text with CRLF normalized to LF) and is consumed by Story 4 approval;
+  verification evidence will reuse it.
 
 ## GitHub remote detection (`core/github-remote`)
 

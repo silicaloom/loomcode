@@ -89,6 +89,7 @@ describe("app/approve", () => {
     assert.deepEqual(git.calls.commitFile, [
       { cwd: ROOT, path: APPROVAL_FILE, message: "chore: record LoomCode approval" },
     ]);
+    assert.deepEqual(git.calls.fetchRemote, [{ cwd: ROOT, remote: "origin" }]);
     assert.deepEqual(git.calls.pushBranch, [
       { cwd: ROOT, remote: "origin", branch: "release/v0.1.0" },
     ]);
@@ -325,6 +326,19 @@ describe("app/approve", () => {
       { cwd: ROOT, remote: "upstream", branch: "release/v0.1.0" },
     ]);
     assert.deepEqual(git.calls.getBranchNames, [{ cwd: ROOT, remote: "upstream" }]);
+  });
+
+  it("fails closed when fetching the selected remote fails", async () => {
+    const { fs, git, deps } = setup();
+    git.fetchError = "network down";
+    const result = await approveProject(deps, ROOT);
+    assert.equal(result.ok, false);
+    if (result.ok) return;
+    assert.match(result.message, /fetch.*network down/i);
+    assert.equal(fs.file(`${ROOT}/${APPROVAL_FILE}`), undefined);
+    assert.equal(git.calls.getBranchNames.length, 0);
+    assert.equal(git.calls.commitFile.length, 0);
+    assert.equal(git.calls.pushBranch.length, 0);
   });
 
   it("fails closed on missing, non-GitHub, or ambiguous GitHub remotes before writing", async () => {

@@ -1,5 +1,5 @@
 import { hashConfig } from "./config.ts";
-import { sha256Hex } from "./hash.ts";
+import { sha256NormalizedHex } from "./hash.ts";
 
 export const APPROVAL_FILE = "loomcode.approvals.json";
 export const APPROVAL_TARGETS = [
@@ -38,7 +38,7 @@ const SHA256_HEX = /^[0-9a-f]{64}$/;
 const RECORD_FIELDS = new Set(["schemaVersion", "files"]);
 
 export function hashApprovalTarget(target: ApprovalTarget, content: string): string {
-  return target === "loomcode.config.json" ? hashConfig(content) : sha256Hex(content);
+  return target === "loomcode.config.json" ? hashConfig(content) : sha256NormalizedHex(content);
 }
 
 export function createApprovalRecord(contents: Record<ApprovalTarget, string>): ApprovalRecord {

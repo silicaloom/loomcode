@@ -13,7 +13,7 @@ import {
   type ApprovalTarget,
 } from "../../src/core/approval.ts";
 import { hashConfig } from "../../src/core/config.ts";
-import { sha256Hex } from "../../src/core/hash.ts";
+import { sha256Hex, sha256NormalizedHex } from "../../src/core/hash.ts";
 
 const CONTENTS: Record<ApprovalTarget, string> = {
   "docs/requirements.md": "# Requirements\n",
@@ -48,12 +48,13 @@ describe("core/approval", () => {
     );
   });
 
-  it("hashes raw content with lowercase SHA-256 hex", () => {
+  it("hashes content with lowercase SHA-256 hex", () => {
     assert.equal(sha256Hex(""), EMPTY_SHA256);
     assert.equal(
       sha256Hex("abc"),
       "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
     );
+    assert.equal(sha256NormalizedHex("a\r\nb\r\n"), sha256Hex("a\nb\n"));
     assert.equal(
       hashConfig(CONTENTS["loomcode.config.json"]),
       sha256Hex(CONTENTS["loomcode.config.json"]),
@@ -65,6 +66,25 @@ describe("core/approval", () => {
     assert.equal(
       hashApprovalTarget("docs/requirements.md", CONTENTS["docs/requirements.md"]),
       sha256Hex(CONTENTS["docs/requirements.md"]),
+    );
+  });
+
+  it("normalizes CRLF line endings across approval targets and config", () => {
+    const record = recordFor();
+    const crlfContents: Record<ApprovalTarget, string> = {
+      "docs/requirements.md": "# Requirements\r\n",
+      "docs/architecture.md": "# Architecture\r\n",
+      "docs/backlog.md": "# Backlog\r\n",
+      "loomcode.config.json": '{"checks":[]}\r\n',
+    };
+    const crlfRecord = createApprovalRecord(crlfContents);
+    for (const target of APPROVAL_TARGETS) {
+      assert.equal(crlfRecord.files[target], record.files[target], target);
+    }
+    assert.equal(deriveApprovalState(record, crlfContents).status, "approved");
+    assert.equal(
+      hashConfig(crlfContents["loomcode.config.json"]),
+      hashConfig(CONTENTS["loomcode.config.json"]),
     );
   });
 

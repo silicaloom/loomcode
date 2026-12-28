@@ -203,6 +203,14 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
   }
   const remote = selected.remote;
 
+  try {
+    await git.fetchRemote(root, remote.name);
+  } catch (error) {
+    return {
+      ok: false,
+      message: `Failed to fetch ${remote.name} before resolving the active base branch: ${errorDetail(error)}`,
+    };
+  }
   const branchNames = await git.getBranchNames(root, remote.name);
   const releaseBranches = [
     ...new Set(branchNames.filter((name) => RELEASE_BRANCH.test(name))),
