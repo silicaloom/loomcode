@@ -68,6 +68,7 @@ describe("architecture layer rules", () => {
       [{ "src/adapters/a.ts": 'import { app } from "../app/init.ts";' }, /layer-dependency/],
       [{ "src/app/a.ts": 'import { FsNode } from "../adapters/fs-node.ts";' }, /layer-dependency/],
       [{ "src/app/a.ts": 'import { exec } from "node:child_process";' }, /node-builtin/],
+      [{ "src/adapters/a.ts": "export const x = process.env.FOO;" }, /process-usage/],
       [{ "src/core/a.ts": 'import lodash from "lodash";' }, /runtime-dependency/],
       [{ "src/core/a.ts": 'import { b } from "./b";\nexport const x = b;' }, /explicit-extension/],
       [{ "src/entry/a.ts": "export const x = 1;" }, /unknown-layer/],

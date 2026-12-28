@@ -11,11 +11,12 @@ describe("core/github-remote", () => {
       "http://github.com/acme/demo.git",
       "https://www.github.com/acme/demo.git",
       "https://token@github.com/acme/demo.git",
+      "https://github.com:443/acme/demo.git",
+      "http://github.com:80/acme/demo.git",
       "git@github.com:acme/demo.git",
       "git@github.com:acme/demo",
       "ssh://git@github.com/acme/demo.git",
       "ssh://git@github.com:22/acme/demo.git",
-      "git://github.com/acme/demo.git",
       "https://GITHUB.COM/acme/demo.git",
       "  https://github.com/acme/demo.git  ",
     ];
@@ -37,6 +38,8 @@ describe("core/github-remote", () => {
       "https://github.com//demo",
       "https://github.com/acme/demo/extra",
       "git@github.com:acme",
+      "git://github.com/acme/demo.git",
+      "git://github.com:9418/acme/demo.git",
       "file:///tmp/github.com/acme/demo.git",
     ];
     for (const url of invalid) {

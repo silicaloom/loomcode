@@ -121,7 +121,7 @@ const ALLOWED_NODE_BUILTINS: Record<Layer, ReadonlySet<string> | "any" | "none">
   entrypoint: "any",
 };
 
-const PROCESS_FORBIDDEN: ReadonlySet<Layer> = new Set(["core", "ports", "app"]);
+const PROCESS_FORBIDDEN: ReadonlySet<Layer> = new Set(["core", "ports", "adapters", "app"]);
 
 export function validateSourceFiles(files: ReadonlyMap<string, string>): Violation[] {
   const violations: Violation[] = [];

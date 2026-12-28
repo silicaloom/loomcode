@@ -73,6 +73,6 @@ TypeScript compiler API and checks module specifiers against the layer table in
 pure built-ins (`node:crypto`); `ports` may import only type-level `core`
 modules; `app` may import `app`/`ports`/`core`; adapters may import
 `adapters`/`ports`/`core` and Node built-ins; entrypoints (`src/cli.ts`) may
-import inward layers plus Node built-ins. `core`, `ports` and `app` must not
-reference `process`. Helper self-tests feed synthetic violations through the
-same checker so the rule test is not vacuous.
+import inward layers plus Node built-ins. `core`, `ports`, `adapters` and `app` must not
+reference `process`. Helper self-tests feed synthetic
+violations through the same checker so the rule test is not vacuous.
