@@ -13,8 +13,8 @@ afterEach(async () => {
   await Promise.all(dirs.splice(0).map(removeTempDir));
 });
 
-function runHook(cwd: string, input: string) {
-  return runProcessWithInput(process.execPath, [hookPath], cwd, input);
+function runHook(cwd: string, input: string, env?: NodeJS.ProcessEnv) {
+  return runProcessWithInput(process.execPath, [hookPath], cwd, input, env);
 }
 
 describe("PreToolUse path guard", () => {
@@ -109,6 +109,11 @@ describe("PreToolUse path guard", () => {
       "C:/Repo/LoomCode.Approvals.json",
       "C:.loomcode\\x",
       "\\\\?\\C:\\Repo\\.loomcode\\x",
+      "\\Repo\\.loomcode\\x",
+      "C:\\Repo\\loomcode.approvals.json.",
+      "C:\\Repo\\loomcode.approvals.json ",
+      "C:\\Repo\\.loomcode.\\state.json",
+      "C:\\Repo\\loomcode.approvals.json::$DATA",
     ]) {
       assert.equal(
         evaluatePreToolUse("Write", { file_path: filePath }, windowsContext)?.decision,
@@ -302,5 +307,35 @@ describe("PreToolUse hook entrypoint", () => {
     const noTool = await runHook(dir, JSON.stringify({ cwd: dir, tool_input: {} }));
     assert.equal(noTool.code, 0);
     assert.equal(noTool.stdout, "");
+  });
+
+  it("protects nested repositories when the session cwd is not a Git repository", async () => {
+    const workspace = await makeTempDir();
+    dirs.push(workspace);
+    const repo = join(workspace, "app");
+    await mkdir(repo);
+    await initGitRepo(repo);
+    const payload = {
+      cwd: workspace,
+      tool_name: "Write",
+      tool_input: { file_path: join(repo, "loomcode.approvals.json") },
+    };
+    const result = await runHook(workspace, JSON.stringify(payload));
+    assert.equal(result.code, 0);
+    assert.match(result.stdout, /"permissionDecision":"deny"/);
+  });
+
+  it("fails closed when Git root lookup errors", async () => {
+    const dir = await makeTempDir();
+    dirs.push(dir);
+    await initGitRepo(dir);
+    const payload = {
+      cwd: dir,
+      tool_name: "Write",
+      tool_input: { file_path: join(dir, ".loomcode", "state.json") },
+    };
+    const result = await runHook(dir, JSON.stringify(payload), { PATH: "" });
+    assert.equal(result.code, 0);
+    assert.match(result.stdout, /"permissionDecision":"deny"/);
   });
 });

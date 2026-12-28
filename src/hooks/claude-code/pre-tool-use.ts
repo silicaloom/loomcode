@@ -6,6 +6,7 @@ import {
   extractWritePaths,
   guardDenyDecision,
   isProtectedGuardTarget,
+  resolveGuardRelativePath,
   type GuardDecision,
 } from "../../core/approval-guard.ts";
 
@@ -66,6 +67,21 @@ async function canonicalizeTarget(target: string): Promise<string> {
   }
 }
 
+async function nearestExistingDirectory(path: string): Promise<string | null> {
+  let current = path;
+  for (;;) {
+    const existing = await canonicalExisting(current);
+    if (existing !== null) {
+      return existing;
+    }
+    const up = dirname(current);
+    if (up === current) {
+      return null;
+    }
+    current = up;
+  }
+}
+
 function emitDecision(decision: GuardDecision): void {
   process.stdout.write(
     `${JSON.stringify({
@@ -100,9 +116,10 @@ async function main(): Promise<number> {
   const cwd =
     typeof payload.cwd === "string" && payload.cwd.length > 0 ? payload.cwd : process.cwd();
 
+  const git = new GitCli();
   let repoRoot: string | null;
   try {
-    repoRoot = await new GitCli().getRepositoryRoot(cwd);
+    repoRoot = await git.getRepositoryRoot(cwd);
   } catch {
     emitDecision(guardDenyDecision());
     return 0;
@@ -131,8 +148,45 @@ async function main(): Promise<number> {
       emitDecision(guardDenyDecision());
       return 0;
     }
+    const insideGuardRoot =
+      resolveGuardRelativePath(canonicalTarget, {
+        cwd: canonicalRoot,
+        repoRoot: canonicalRoot,
+      }) !== null;
+    if (repoRoot === null || !insideGuardRoot) {
+      const targetRoot = await nearestExistingDirectory(dirname(canonicalTarget));
+      if (targetRoot !== null) {
+        let nestedRoot: string | null;
+        try {
+          nestedRoot = await git.getRepositoryRoot(targetRoot);
+        } catch {
+          emitDecision(guardDenyDecision());
+          return 0;
+        }
+        if (nestedRoot !== null) {
+          const canonicalNestedRoot = (await canonicalExisting(nestedRoot)) ?? resolve(nestedRoot);
+          if (
+            isProtectedGuardTarget(canonicalTarget, {
+              cwd: canonicalNestedRoot,
+              repoRoot: canonicalNestedRoot,
+            })
+          ) {
+            emitDecision(guardDenyDecision());
+            return 0;
+          }
+        }
+      }
+    }
   }
   return 0;
 }
 
-process.exitCode = await main();
+try {
+  process.exitCode = await main();
+} catch {
+  try {
+    emitDecision(guardDenyDecision());
+  } catch {
+    process.exitCode = 2;
+  }
+}

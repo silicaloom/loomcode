@@ -43,11 +43,11 @@ export class FsNode implements FsPort {
 
   async writeFile(path: string, content: string): Promise<void> {
     const temporary = `${path}.${randomUUID()}.tmp`;
-    await fsWriteFile(temporary, content, { encoding: "utf8", flag: "wx" });
     try {
+      await fsWriteFile(temporary, content, { encoding: "utf8", flag: "wx" });
       await fsRename(temporary, path);
     } catch (error) {
-      await fsRm(temporary, { force: true });
+      await fsRm(temporary, { force: true }).catch(() => undefined);
       throw error;
     }
   }

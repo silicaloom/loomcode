@@ -78,11 +78,50 @@ async function readApprovalRecord(
   return { ok: true, record: parsed.record };
 }
 
+async function readTargetFile(
+  fs: FsPort,
+  root: string,
+  target: string,
+  context: string,
+): Promise<{ ok: true; content: string | null } | { ok: false; message: string }> {
+  const segments = target.split("/");
+  let prefix = root;
+  for (const segment of segments.slice(0, -1)) {
+    prefix = `${prefix}/${segment}`;
+    const kind = await fs.entryKind(prefix);
+    if (kind === "missing") {
+      return { ok: true, content: null };
+    }
+    if (kind !== "directory") {
+      return {
+        ok: false,
+        message: `${context}: ${target} must be a regular file (found ${kind} in directory component).`,
+      };
+    }
+  }
+  const path = `${root}/${target}`;
+  const kind = await fs.entryKind(path);
+  if (kind === "missing") {
+    return { ok: true, content: null };
+  }
+  if (kind !== "file") {
+    return {
+      ok: false,
+      message: `${context}: ${target} must be a regular file (found ${kind}).`,
+    };
+  }
+  return { ok: true, content: await fs.readFile(path) };
+}
+
 function selectGitHubRemote(
   remotes: GitRemote[],
 ): { ok: true; remote: GitRemote } | { ok: false; message: string } {
   const githubRemotes = remotes.filter(
-    (remote) => isGitHubRemoteUrl(remote.fetchUrl) && isGitHubRemoteUrl(remote.pushUrl),
+    (remote) =>
+      remote.fetchUrls.length > 0 &&
+      remote.pushUrls.length > 0 &&
+      remote.fetchUrls.every(isGitHubRemoteUrl) &&
+      remote.pushUrls.every(isGitHubRemoteUrl),
   );
   if (githubRemotes.length === 0) {
     return {
@@ -122,19 +161,11 @@ export async function checkApproval(deps: ApproveDeps, cwd: string): Promise<App
 
   const contents = {} as Record<ApprovalTarget, string | null>;
   for (const target of APPROVAL_TARGETS) {
-    const path = `${root}/${target}`;
-    const kind = await fs.entryKind(path);
-    if (kind === "missing") {
-      contents[target] = null;
-      continue;
+    const loadedTarget = await readTargetFile(fs, root, target, "Cannot check approval");
+    if (!loadedTarget.ok) {
+      return loadedTarget;
     }
-    if (kind !== "file") {
-      return {
-        ok: false,
-        message: `Cannot check approval: ${target} must be a regular file (found ${kind}).`,
-      };
-    }
-    contents[target] = await fs.readFile(path);
+    contents[target] = loadedTarget.content;
   }
   const state = deriveApprovalState(loaded.record, contents);
   return {
@@ -200,21 +231,23 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
 
   const contents = {} as Record<ApprovalTarget, string>;
   for (const target of APPROVAL_TARGETS) {
-    const path = `${root}/${target}`;
-    const kind = await fs.entryKind(path);
-    if (kind === "missing") {
+    const loadedTarget = await readTargetFile(fs, root, target, "Cannot approve");
+    if (!loadedTarget.ok) {
+      return loadedTarget;
+    }
+    if (loadedTarget.content === null) {
       return {
         ok: false,
         message: `Cannot approve: missing required file ${target}.`,
       };
     }
-    if (kind !== "file") {
+    if (!(await git.isFileTracked(root, target))) {
       return {
         ok: false,
-        message: `Cannot approve: ${target} must be a regular file (found ${kind}).`,
+        message: `Cannot approve: ${target} is not tracked by Git; commit it before approving.`,
       };
     }
-    contents[target] = await fs.readFile(path);
+    contents[target] = loadedTarget.content;
   }
 
   const parsedConfig = parseConfig(contents[CONFIG_FILE]);
@@ -236,21 +269,24 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
     };
   }
   const existing = recordKind === "file" ? await fs.readFile(recordPath) : null;
+  if (existing !== null && !(await git.isFileTracked(root, APPROVAL_FILE))) {
+    return {
+      ok: false,
+      message: `Cannot approve: ${APPROVAL_FILE} exists but is not tracked by Git; commit or remove it before running /loomcode:approve.`,
+    };
+  }
   const changed = existing !== serialized;
-  const tracked = changed ? false : await git.isFileTracked(root, APPROVAL_FILE);
   let committed = false;
 
   if (changed) {
     await fs.writeFile(recordPath, serialized);
-  }
-  if (changed || !tracked) {
     try {
       await git.commitFile(root, APPROVAL_FILE, APPROVAL_COMMIT_MESSAGE);
       committed = true;
     } catch (error) {
       if (existing === null) {
         await fs.remove(recordPath);
-      } else if (changed) {
+      } else {
         await fs.writeFile(recordPath, existing);
       }
       return {

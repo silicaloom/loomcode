@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
-import { readFile as readFileNode, symlink } from "node:fs/promises";
+import { readFile as readFileNode, readdir, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { FsNode } from "../../src/adapters/fs-node.ts";
 import { makeTempDir, removeTempDir } from "../helpers/temp.ts";
@@ -63,6 +63,19 @@ describe("adapters/fs-node", () => {
     assert.equal(await fs.entryKind(link), "symlink");
     assert.equal(await fs.entryKind(join(dir, "missing.txt")), "missing");
     assert.equal(await fs.entryKind(join(file, "child.txt")), "missing");
+  });
+
+  it("removes the temporary file when replacement fails", async () => {
+    const dir = await makeTempDir();
+    dirs.push(dir);
+    const fs = new FsNode();
+    const target = join(dir, "target");
+    await fs.mkdir(target);
+    await fs.writeFile(join(target, "child.txt"), "keep\n");
+
+    await assert.rejects(fs.writeFile(target, "replacement\n"));
+    assert.deepEqual(await readdir(dir), ["target"]);
+    assert.equal(await fs.readFile(join(target, "child.txt")), "keep\n");
   });
 
   it(

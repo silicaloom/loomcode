@@ -44,9 +44,14 @@ export async function runProcessWithInput(
   args: string[],
   cwd: string,
   input: string,
+  env?: NodeJS.ProcessEnv,
 ): Promise<ProcessResult> {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { cwd, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(command, args, {
+      cwd,
+      stdio: ["pipe", "pipe", "pipe"],
+      ...(env === undefined ? {} : { env }),
+    });
     let stdout = "";
     let stderr = "";
     child.stdout.setEncoding("utf8");

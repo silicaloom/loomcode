@@ -175,14 +175,39 @@ describe("adapters/git-cli", () => {
     assert.deepEqual(await git.getRemotes(dir), [
       {
         name: "origin",
-        fetchUrl: "https://github.com/acme/demo.git",
-        pushUrl: "git@github.com:acme/demo.git",
+        fetchUrls: ["https://github.com/acme/demo.git"],
+        pushUrls: ["git@github.com:acme/demo.git"],
       },
       {
         name: "upstream",
-        fetchUrl: "/tmp/local.git",
-        pushUrl: "/tmp/local.git",
+        fetchUrls: ["/tmp/local.git"],
+        pushUrls: ["/tmp/local.git"],
       },
     ]);
+
+    assert.equal(
+      (
+        await runGit(
+          ["remote", "set-url", "--add", "origin", "https://github.com/acme/fetch.git"],
+          dir,
+        )
+      ).code,
+      0,
+    );
+    assert.equal(
+      (
+        await runGit(
+          ["remote", "set-url", "--add", "--push", "origin", "git@github.com:acme/other.git"],
+          dir,
+        )
+      ).code,
+      0,
+    );
+    const all = await git.getRemotes(dir);
+    assert.deepEqual(all[0], {
+      name: "origin",
+      fetchUrls: ["https://github.com/acme/demo.git", "https://github.com/acme/fetch.git"],
+      pushUrls: ["git@github.com:acme/demo.git", "git@github.com:acme/other.git"],
+    });
   });
 });

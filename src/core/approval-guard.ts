@@ -32,9 +32,23 @@ function toPosixPath(path: string): string {
   return normalized;
 }
 
-function normalizeSegments(segments: string[], absolute: boolean): string[] {
+function isWindowsRoot(root: string): boolean {
+  return /^[A-Za-z]:\/$/.test(root) || root.startsWith("//");
+}
+
+function normalizeWindowsSegment(segment: string): string {
+  const streamIndex = segment.indexOf(":");
+  const base = streamIndex === -1 ? segment : segment.slice(0, streamIndex);
+  if (base === "." || base === "..") {
+    return base;
+  }
+  return base.replace(/[. ]+$/g, "");
+}
+
+function normalizeSegments(segments: string[], absolute: boolean, windows = false): string[] {
   const result: string[] = [];
-  for (const segment of segments) {
+  for (const rawSegment of segments) {
+    const segment = windows ? normalizeWindowsSegment(rawSegment) : rawSegment;
     if (segment.length === 0 || segment === ".") {
       continue;
     }
@@ -59,14 +73,14 @@ function parsePath(path: string): NormalizedPath {
   if (drive !== null) {
     return {
       root: `${(drive[1] as string).toUpperCase()}:/`,
-      segments: normalizeSegments(normalized.slice(3).split("/"), true),
+      segments: normalizeSegments(normalized.slice(3).split("/"), true, true),
     };
   }
   const unc = /^\/\/([^/]+)\/([^/]+)(?:\/|$)/.exec(normalized);
   if (unc !== null) {
     return {
       root: `//${unc[1]}/${unc[2]}/`,
-      segments: normalizeSegments(normalized.slice(unc[0].length).split("/"), true),
+      segments: normalizeSegments(normalized.slice(unc[0].length).split("/"), true, true),
     };
   }
   if (normalized.startsWith("/")) {
@@ -83,6 +97,16 @@ function parsePath(path: string): NormalizedPath {
 
 function resolvePath(rawPath: string, cwd: string): NormalizedPath {
   const normalized = toPosixPath(rawPath);
+  const windowsRootRelative = /^\\(?!\\)/.test(rawPath);
+  if (windowsRootRelative) {
+    const base = parsePath(cwd);
+    if (/^[A-Za-z]:\/$/.test(base.root)) {
+      return {
+        root: base.root,
+        segments: normalizeSegments(toPosixPath(rawPath).slice(1).split("/"), true, true),
+      };
+    }
+  }
   const driveRelative = /^([A-Za-z]):(?!\/)/.exec(normalized);
   if (driveRelative !== null) {
     const root = `${(driveRelative[1] as string).toUpperCase()}:/`;
@@ -91,7 +115,7 @@ function resolvePath(rawPath: string, cwd: string): NormalizedPath {
     const prefix = base.root.toLowerCase() === root.toLowerCase() ? base.segments : [];
     return {
       root,
-      segments: normalizeSegments([...prefix, ...rest], true),
+      segments: normalizeSegments([...prefix, ...rest], true, true),
     };
   }
 
@@ -108,7 +132,11 @@ function resolvePath(rawPath: string, cwd: string): NormalizedPath {
   }
   return {
     root: base.root,
-    segments: normalizeSegments([...base.segments, ...raw.segments], true),
+    segments: normalizeSegments(
+      [...base.segments, ...raw.segments],
+      true,
+      isWindowsRoot(base.root),
+    ),
   };
 }
 

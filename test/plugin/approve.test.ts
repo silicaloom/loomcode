@@ -31,7 +31,13 @@ describe("approve command and guard surfaces", () => {
       hooks: {
         PreToolUse: Array<{
           matcher: string;
-          hooks: Array<{ type: string; command: string; args?: string[] }>;
+          hooks: Array<{
+            type: string;
+            command: string;
+            args?: string[];
+            timeout?: number;
+            onFailure?: string;
+          }>;
         }>;
       };
     };
@@ -49,6 +55,8 @@ describe("approve command and guard surfaces", () => {
     assert.equal(hook.type, "command");
     assert.equal(hook.command, "node");
     assert.deepEqual(hook.args, ["${CLAUDE_PLUGIN_ROOT}/src/hooks/claude-code/pre-tool-use.ts"]);
+    assert.equal(hook.timeout, 10);
+    assert.equal(hook.onFailure, "block");
   });
 
   it("documents recommended ask permission rules in README", async () => {

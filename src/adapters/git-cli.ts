@@ -65,7 +65,7 @@ export class GitCli implements GitPort {
     if (result.code !== 0) {
       throw new Error(`git config failed: ${failureDetail(result)}`);
     }
-    const remotes = new Map<string, { url?: string; pushUrl?: string }>();
+    const remotes = new Map<string, { urls: string[]; pushUrls: string[] }>();
     for (const rawLine of result.stdout.split(/\r?\n/)) {
       const line = rawLine.trim();
       if (line.length === 0) continue;
@@ -76,18 +76,18 @@ export class GitCli implements GitPort {
       const match = /^remote\.(.+)\.(url|pushurl)$/.exec(key);
       if (match === null) continue;
       const name = match[1] as string;
-      const entry = remotes.get(name) ?? {};
+      const entry = remotes.get(name) ?? { urls: [], pushUrls: [] };
       if (match[2] === "url") {
-        entry.url ??= value;
+        entry.urls.push(value);
       } else {
-        entry.pushUrl ??= value;
+        entry.pushUrls.push(value);
       }
       remotes.set(name, entry);
     }
-    return [...remotes.entries()].map(([name, urls]) => ({
+    return [...remotes.entries()].map(([name, configured]) => ({
       name,
-      fetchUrl: urls.url ?? urls.pushUrl ?? "",
-      pushUrl: urls.pushUrl ?? urls.url ?? "",
+      fetchUrls: configured.urls.length > 0 ? configured.urls : configured.pushUrls,
+      pushUrls: configured.pushUrls.length > 0 ? configured.pushUrls : configured.urls,
     }));
   }
 

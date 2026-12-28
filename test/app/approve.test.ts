@@ -30,6 +30,7 @@ interface SetupOptions {
   contents?: Partial<Record<ApprovalTarget, string>>;
   configText?: string;
   remotes?: GitRemote[];
+  trackedFiles?: string[];
 }
 
 function setup(options: SetupOptions = {}) {
@@ -47,6 +48,7 @@ function setup(options: SetupOptions = {}) {
     currentBranch: options.currentBranch === undefined ? "release/v0.1.0" : options.currentBranch,
     branchNames: options.branchNames ?? ["main", "release/v0.1.0"],
     workingTreeClean: options.workingTreeClean ?? true,
+    trackedFiles: options.trackedFiles ?? [...APPROVAL_TARGETS],
     ...(options.remotes === undefined ? {} : { remotes: options.remotes }),
   });
   const deps = { fs, git };
@@ -286,6 +288,7 @@ describe("app/approve", () => {
 
     const existing = setup();
     existing.fs.seedFile(`${ROOT}/${APPROVAL_FILE}`, "old record\n");
+    existing.git.trackedFiles.add(APPROVAL_FILE);
     existing.git.commitError = "hook failed";
     const second = await approveProject(existing.deps, ROOT);
     assert.equal(second.ok, false);
@@ -312,7 +315,7 @@ describe("app/approve", () => {
 
   it("pushes to the unique GitHub remote instead of hardcoding origin", async () => {
     const { git, deps } = setup({
-      remotes: [{ name: "upstream", fetchUrl: GITHUB_URL, pushUrl: GITHUB_URL }],
+      remotes: [{ name: "upstream", fetchUrls: [GITHUB_URL], pushUrls: [GITHUB_URL] }],
     });
     const result = await approveProject(deps, ROOT);
     assert.equal(result.ok, true);
@@ -331,8 +334,8 @@ describe("app/approve", () => {
         [
           {
             name: "origin",
-            fetchUrl: "/local/repo.git",
-            pushUrl: "/local/repo.git",
+            fetchUrls: ["/local/repo.git"],
+            pushUrls: ["/local/repo.git"],
           },
         ],
         /no github remote/i,
@@ -341,19 +344,29 @@ describe("app/approve", () => {
         [
           {
             name: "origin",
-            fetchUrl: GITHUB_URL,
-            pushUrl: "https://gitlab.com/acme/demo.git",
+            fetchUrls: [GITHUB_URL],
+            pushUrls: ["https://gitlab.com/acme/demo.git"],
           },
         ],
         /no github remote/i,
       ],
       [
         [
-          { name: "origin", fetchUrl: GITHUB_URL, pushUrl: GITHUB_URL },
+          {
+            name: "origin",
+            fetchUrls: [GITHUB_URL],
+            pushUrls: [GITHUB_URL, "https://gitlab.com/acme/demo.git"],
+          },
+        ],
+        /no github remote/i,
+      ],
+      [
+        [
+          { name: "origin", fetchUrls: [GITHUB_URL], pushUrls: [GITHUB_URL] },
           {
             name: "upstream",
-            fetchUrl: "https://github.com/acme/other.git",
-            pushUrl: "https://github.com/acme/other.git",
+            fetchUrls: ["https://github.com/acme/other.git"],
+            pushUrls: ["https://github.com/acme/other.git"],
           },
         ],
         /multiple github remotes/i,
@@ -398,26 +411,65 @@ describe("app/approve", () => {
       assert.match(targetResult.message, /docs\/requirements\.md.*regular file/i);
     }
     assert.equal(target.fs.writeLog.length, 0);
+
+    const ancestor = setup();
+    for (const targetPath of ["docs/requirements.md", "docs/architecture.md", "docs/backlog.md"]) {
+      ancestor.fs.removeFile(`${ROOT}/${targetPath}`);
+    }
+    ancestor.fs.seedSymlink(`${ROOT}/docs`, "/outside/docs");
+    const ancestorResult = await approveProject(ancestor.deps, ROOT);
+    assert.equal(ancestorResult.ok, false);
+    if (!ancestorResult.ok) {
+      assert.match(ancestorResult.message, /docs\/requirements\.md.*regular file.*symlink/i);
+    }
+    assert.equal(ancestor.fs.writeLog.length, 0);
+    assert.equal(ancestor.git.calls.commitFile.length, 0);
   });
 
-  it("fails closed on symlink approval records during status checks", async () => {
+  it("fails closed when an approval target is not tracked by Git", async () => {
+    const { fs, git, deps } = setup({
+      trackedFiles: APPROVAL_TARGETS.filter((target) => target !== "docs/backlog.md"),
+    });
+    const result = await approveProject(deps, ROOT);
+    assert.equal(result.ok, false);
+    if (result.ok) return;
+    assert.match(result.message, /docs\/backlog\.md.*not tracked/i);
+    assert.equal(fs.file(`${ROOT}/${APPROVAL_FILE}`), undefined);
+    assert.equal(git.calls.commitFile.length, 0);
+    assert.equal(git.calls.pushBranch.length, 0);
+  });
+
+  it("fails closed on symlink approval records and targets during status checks", async () => {
     const { fs, deps } = setup();
     fs.seedSymlink(`${ROOT}/${APPROVAL_FILE}`, "/outside/approval.json");
     const result = await checkApproval(deps, ROOT);
     assert.equal(result.ok, false);
     if (result.ok) return;
     assert.match(result.message, /invalid loomcode\.approvals\.json.*regular file/i);
+
+    const ancestor = setup();
+    for (const targetPath of ["docs/requirements.md", "docs/architecture.md", "docs/backlog.md"]) {
+      ancestor.fs.removeFile(`${ROOT}/${targetPath}`);
+    }
+    ancestor.fs.seedSymlink(`${ROOT}/docs`, "/outside/docs");
+    const ancestorResult = await checkApproval(ancestor.deps, ROOT);
+    assert.equal(ancestorResult.ok, false);
+    if (ancestorResult.ok) return;
+    assert.match(ancestorResult.message, /docs\/requirements\.md.*regular file.*symlink/i);
   });
 
-  it("commits an identical but untracked approval record before pushing", async () => {
+  it("fails closed when an identical approval record is untracked", async () => {
     const { fs, git, deps } = setup();
     fs.seedFile(`${ROOT}/${APPROVAL_FILE}`, expectedRecordText());
     const result = await approveProject(deps, ROOT);
-    assert.equal(result.ok, true);
-    if (!result.ok) return;
-    assert.equal(result.committed, true);
-    assert.equal(git.calls.isFileTracked.length, 1);
-    assert.equal(git.calls.commitFile.length, 1);
-    assert.equal(git.calls.pushBranch.length, 1);
+    assert.equal(result.ok, false);
+    if (result.ok) return;
+    assert.match(result.message, /loomcode\.approvals\.json.*not tracked/i);
+    assert.equal(
+      git.calls.isFileTracked.some((call) => call.path === APPROVAL_FILE),
+      true,
+    );
+    assert.equal(git.calls.commitFile.length, 0);
+    assert.equal(git.calls.pushBranch.length, 0);
   });
 });

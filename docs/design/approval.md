@@ -27,29 +27,35 @@ approval, the story-start approval gate, and the simple AI write guard.
 ## `app/approve` and CLI surfaces
 
 - `approveProject` resolves the repository root, then selects the unique GitHub
-  remote from the repository-local Git config: both fetch and push URLs must
-  pass `isGitHubRemoteUrl`, and zero or multiple candidates fail closed before
-  writing. Raw configured URLs are read with `git config --local --get-regexp`
-  rather than `git remote -v` so URL rewrites cannot hide a non-GitHub
-  destination. The base branch is resolved from local branches and remote refs
-  scoped to the selected remote: a unique `release/vX.Y.Z` branch wins,
-  otherwise `main`; multiple release branches fail closed as ambiguous.
-  Approval must run on the active base branch (detached HEAD and other branches
-  are rejected) with a clean working tree, so approved hashes always
-  correspond to committed content visible to clones.
-- All four files must exist as regular files and `loomcode.config.json` must
-  pass `parseConfig` before anything is written; the existing
-  `loomcode.approvals.json` must also be absent or a regular file. Symlinks and
-  non-regular entries are rejected without following or overwriting them. The
-  record is written, committed alone as `chore: record LoomCode approval`, and
-  pushed to `<selected remote> <base branch>`.
+  remote from the repository-local Git config: every configured fetch URL and
+  push URL (all repeated `url` and `pushurl` values) must pass
+  `isGitHubRemoteUrl`, and zero or multiple candidates fail closed before
+  writing. Raw configured URLs are read with
+  `git config --local --get-regexp` rather than `git remote -v` so URL rewrites
+  and additional push destinations cannot hide a non-GitHub destination. The
+  base branch is resolved from local branches and remote refs scoped to the
+  selected remote: a unique `release/vX.Y.Z` branch wins, otherwise `main`;
+  multiple release branches fail closed as ambiguous. Approval must run on the
+  active base branch (detached HEAD and other branches are rejected) with a
+  clean working tree, so approved hashes always correspond to committed
+  content visible to clones.
+- All four targets must be regular files, must not traverse a symlinked
+  directory component, and must already be tracked by Git (ignored or
+  untracked targets fail closed so approval is visible to clones);
+  `loomcode.config.json` must pass `parseConfig` before anything is written.
+  The existing `loomcode.approvals.json` must be absent or a regular file.
+  Symlinks and non-regular entries at the record or target path are rejected
+  without following or overwriting them. The record is written, committed alone
+  as `chore: record LoomCode approval`, and pushed to
+  `<selected remote> <base branch>`.
 - Idempotent retry: if the existing tracked record bytes already equal the
   desired bytes, no write or commit happens and the push is retried. An
-  identical but untracked record is still committed before pushing. If pushing
-  fails after a commit, the local commit remains and a retry only pushes. If
-  the commit fails, the previous record bytes are restored (or the new file is
-  removed) before failing, and `adapters/git-cli` unstages the path so the
-  clean-tree precondition holds for the retry.
+  existing untracked record (including an ignored one) fails closed before any
+  write or push; non-ignored untracked files already fail the clean-tree gate.
+  If pushing fails after a commit, the local commit remains and a retry only
+  pushes. If the commit fails, the previous record bytes are restored (or the
+  new file is removed) before failing, and `adapters/git-cli` unstages the path
+  so the clean-tree precondition holds for the retry.
 - `checkApproval` is the read-only gate used by story start (Story 5) and by
   the plan skill. It is exposed as `loomcode approval-status`: it prints the
   derived state and drifted files and exits 0 only for `approved`. It is kept
@@ -81,23 +87,30 @@ approval, the story-start approval gate, and the simple AI write guard.
 
 - `hooks/hooks.json` registers one `PreToolUse` hook in exec form
   (`command: "node"`, `args: ["${CLAUDE_PLUGIN_ROOT}/src/hooks/claude-code/pre-tool-use.ts"]`)
-  with the exact matcher `^(Write|Edit|MultiEdit|NotebookEdit)$`. The hook
-  receives the event JSON on stdin (there are no event-derived positional
-  arguments).
+  with the exact matcher `^(Write|Edit|MultiEdit|NotebookEdit)$`, a 10-second
+  timeout, and `onFailure: "block"`, so crashes, load failures, and timeouts
+  fail closed rather than silently disabling the guard. The hook receives the
+  event JSON on stdin (there are no event-derived positional arguments).
 - `src/hooks/claude-code/pre-tool-use.ts` reads stdin, resolves the repository
   root from the payload `cwd` via `GitPort`, and calls the pure path rule in
   `core/approval-guard.ts`. If the Git root lookup throws, the hook fails
-  closed with a denial. The guard collects every non-empty `file_path` and
-  `notebook_path` value (not just the first), resolves relative paths against
-  the payload `cwd`, normalizes separators, dot segments, Windows drive,
-  drive-relative, UNC, and long-path forms, and compares root-relative paths
-  case-insensitively. It denies paths whose root-relative path is
-  `loomcode.approvals.json` or `.loomcode`/`.loomcode/...`.
+  closed with a denial; the whole entrypoint is wrapped so any unexpected
+  failure still emits a denial (or exits 2 if even that cannot be emitted).
+  The guard collects every non-empty `file_path` and `notebook_path` value
+  (not just the first), resolves relative paths against the payload `cwd`,
+  normalizes separators, dot segments, Windows drive, drive-relative,
+  root-relative, UNC, long-path, trailing-dot/space, and stream-suffix forms,
+  and compares root-relative paths case-insensitively. It denies paths whose
+  root-relative path is `loomcode.approvals.json` or
+  `.loomcode`/`.loomcode/...`.
 - The entrypoint also canonicalizes the repository root, payload cwd, and each
   target through `realpath` (walking up until an existing ancestor for a target
   that does not exist yet, while preserving the final component) and applies
   the same rule to the canonical paths, closing symlinked workspace and
-  repository directory aliases. A denial is emitted as one JSON object on
+  repository directory aliases. When the payload cwd is not a Git repository
+  or a target lies outside the current repository root, it resolves the
+  target's nearest existing ancestor repository root and applies the same
+  protection to nested repositories. A denial is emitted as one JSON object on
   stdout with exit 0: `hookSpecificOutput.permissionDecision = "deny"` and a
   reason naming the protected paths. Allowed paths, non-write tools, missing
   paths, malformed JSON, and non-object payloads produce no decision and exit 0.
@@ -111,21 +124,23 @@ approval, the story-start approval gate, and the simple AI write guard.
 - `ports/git` gains current-branch, remote, branch-name, clean-tree,
   tracked-file, single-path commit, and branch-push operations;
   `adapters/git-cli` implements them with `git symbolic-ref`,
-  `git config --local --get-regexp` (preserving separate push URLs),
-  `for-each-ref` scoped to the selected remote, `status --porcelain
---untracked-files=all`, `ls-files --error-unmatch`,
+  `git config --local --get-regexp` (returning all configured fetch and push
+  URLs per remote), `for-each-ref` scoped to the selected remote,
+  `status --porcelain --untracked-files=all`, `ls-files --error-unmatch`,
   `add` + `commit -- <path>`, and `push <remote> <branch>`. `ports/fs` gains
   `entryKind` (via `lstat`, so symlinks are reported without being followed)
   and atomic writes via a unique temporary file and rename, so writing never
-  follows a final-component symlink; `remove` supports commit rollback.
+  follows a final-component symlink; the temporary file is removed if either
+  the write or rename fails, and `remove` supports commit rollback.
 - Unit tests use in-memory fakes for deterministic failure/retry cases; CLI
   e2e tests configure a GitHub remote URL rewritten with
   `url.<local-bare>.insteadOf` so push validation passes while transport stays
   local, and verify commit/push, fresh-clone visibility, release branches,
   named remotes, re-approval, dirty-tree rejection, symlink rejection,
-  untracked-record commits, and push-failure retry. Hook tests invoke the
-  entrypoint as a subprocess with stdin JSON plus pure guard tests covering
-  case variants, multiple path fields, cwd-relative paths, Windows forms, and
-  symlink aliases. Packaging tests assert the command frontmatter, hook
-  registration, README permission rules, and that no other skill or command
-  invokes `approve`/`release`.
+  untracked-target and untracked-record rejection, extra non-GitHub push URLs,
+  and push-failure retry. Hook tests invoke the entrypoint as a subprocess
+  with stdin JSON plus pure guard tests covering case variants, multiple path
+  fields, cwd-relative paths, Windows forms, nested repositories, Git lookup
+  failures, and symlink aliases. Packaging tests assert the command
+  frontmatter, hook registration and fail-closed settings, README permission
+  rules, and that no other skill or command invokes `approve`/`release`.

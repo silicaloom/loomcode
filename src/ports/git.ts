@@ -1,7 +1,7 @@
 export interface GitRemote {
   name: string;
-  fetchUrl: string;
-  pushUrl: string;
+  fetchUrls: string[];
+  pushUrls: string[];
 }
 
 export interface GitPort {

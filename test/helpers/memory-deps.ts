@@ -132,8 +132,8 @@ export class InMemoryGit implements GitPort {
       options.remotes ??
       remoteUrls.map((url, index) => ({
         name: index === 0 ? "origin" : `remote${index}`,
-        fetchUrl: url,
-        pushUrl: url,
+        fetchUrls: [url],
+        pushUrls: [url],
       }));
     this.trackedFiles = new Set(options.trackedFiles ?? []);
     this.currentBranch = options.currentBranch === undefined ? "main" : options.currentBranch;

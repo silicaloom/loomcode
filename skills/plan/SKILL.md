@@ -63,6 +63,8 @@ Keep these rules:
 node "${CLAUDE_PLUGIN_ROOT}/src/cli.ts" approval-status
 ```
 
+The command exits 1 for `draft` or `stale` (0 only for `approved`); read stdout and treat that exit code as normal state reporting rather than a command failure.
+
 - `Approval state: draft` (or no record) means the documents are unapproved drafts;
 - `Approval state: approved` means all recorded hashes match current contents;
 - `Approval state: stale` means at least one approved file changed or is missing; list the drifted files and follow the requirements-change flow below.

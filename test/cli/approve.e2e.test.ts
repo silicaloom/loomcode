@@ -200,6 +200,8 @@ describe("cli approve e2e", () => {
 
   it("records approval on the active release branch", async () => {
     const { dir, origin } = await setupRepo("release/v0.1.0");
+    assert.equal((await runGit(["branch", "main"], dir)).code, 0);
+    assert.equal((await runGit(["push", "-q", "-u", "origin", "main"], dir)).code, 0);
     const result = await runCli(dir, "approve");
     assert.equal(result.code, 0, result.stderr);
     assert.match(result.stdout, /base branch release\/v0\.1\.0/);
@@ -262,13 +264,46 @@ describe("cli approve e2e", () => {
 
     const result = await runCli(dir, "approve");
     assert.equal(result.code, 1);
-    assert.match(result.stderr, /commit.*failed|ignored/i);
+    assert.match(result.stderr, /loomcode\.approvals\.json.*not tracked/i);
     assert.equal((await runGit(["rev-list", "--count", "HEAD"], dir)).stdout.trim(), "1");
     const cloneParent = await makeTempDir();
     dirs.push(cloneParent);
     const clone = join(cloneParent, "clone");
     assert.equal((await runGit(["clone", "-q", origin, clone], cloneParent)).code, 0);
     assert.match((await runCli(clone, "approval-status")).stdout, /Approval state: draft/);
+  });
+
+  it("fails closed when an approval target is ignored and untracked", async () => {
+    const { dir } = await setupRepo();
+    assert.equal((await runGit(["rm", "--cached", "-q", "docs/backlog.md"], dir)).code, 0);
+    await writeFile(join(dir, ".gitignore"), "docs/backlog.md\n");
+    assert.equal((await runGit(["add", ".gitignore"], dir)).code, 0);
+    assert.equal((await runGit(["commit", "-q", "-m", "stop tracking backlog"], dir)).code, 0);
+
+    const result = await runCli(dir, "approve");
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /docs\/backlog\.md.*not tracked/i);
+    assert.equal(await readApprovalMissing(dir), true);
+    assert.equal((await runGit(["status", "--porcelain"], dir)).stdout, "");
+  });
+
+  it("fails closed when a remote has an additional non-GitHub push URL", async () => {
+    const { dir } = await setupRepo();
+    assert.equal(
+      (await runGit(["remote", "set-url", "--push", "origin", GITHUB_REMOTE], dir)).code,
+      0,
+    );
+    assert.equal(
+      (await runGit(["remote", "set-url", "--add", "--push", "origin", "/tmp/non-github.git"], dir))
+        .code,
+      0,
+    );
+
+    const result = await runCli(dir, "approve");
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /no github remote/i);
+    assert.equal(await readApprovalMissing(dir), true);
+    assert.equal((await runGit(["rev-list", "--count", "HEAD"], dir)).stdout.trim(), "1");
   });
 
   it("rejects unknown options for approve and approval-status", async () => {
