@@ -123,8 +123,9 @@ writes draft `docs/requirements.md`, `docs/architecture.md`, and
 
 - Skill guides brainstorming and expansion of the developer's idea into
   functional and non-functional requirement candidates, alternatives,
-  tradeoffs, and explicit in-scope/out-of-scope cuts, then prerequisite-first
-  questioning with one recommendation per open item; included requirements are
+  tradeoffs, and explicit in-scope/out-of-scope cuts, then prerequisite-first,
+  grill-me-style questioning (design reference only, no external skill
+  dependency) with one recommendation per open item; included requirements are
   developer-confirmed and scope stays lean.
 - Drafts follow the structure in the plugin's document templates: requirements
   with observable acceptance criteria, thin architecture fixing only
