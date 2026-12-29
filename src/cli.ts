@@ -259,7 +259,7 @@ async function runVerify(args: string[]): Promise<number> {
     process.cwd(),
   );
 
-  if (result.checks !== undefined) {
+  if (!result.ok && result.checks !== undefined) {
     for (const check of result.checks) {
       const status = check.exitCode === null ? "terminated by signal" : `exit ${check.exitCode}`;
       process.stdout.write(`  check ${check.name} (${check.kind}): ${status}\n`);
