@@ -261,6 +261,35 @@ describe("cli story e2e", () => {
     assert.match(result.stdout, /branch task\/2-story-lifecycle/);
   });
 
+  it("ignores local-only version tags for first-cycle version selection", async () => {
+    const { dir, origin } = await setupRepo();
+    assert.equal((await runGit(["checkout", "-q", "-b", "side", "main"], dir)).code, 0);
+    await writeFile(join(dir, "side.txt"), "side\n");
+    assert.equal((await runGit(["add", "."], dir)).code, 0);
+    assert.equal((await runGit(["commit", "-q", "-m", "side work"], dir)).code, 0);
+    assert.equal((await runGit(["tag", "v0.1.0"], dir)).code, 0);
+    assert.equal((await runGit(["checkout", "-q", "main"], dir)).code, 0);
+
+    const result = await runCli(dir, "story");
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stdout, /Started story 1: Walking skeleton/);
+    assert.match(result.stdout, /release\/v0\.1\.0 \(created from synced main\)/);
+    const remoteTags = await runGit(["ls-remote", "--tags", origin], dir);
+    assert.equal(remoteTags.stdout.trim(), "");
+  });
+
+  it("does not use local-only version tags as a progress base", async () => {
+    const { dir } = await setupRepo();
+    await pushReleaseBranch(dir);
+    await mergeStoryWithTrailers(dir, "release/v0.1.0", ["1"]);
+    assert.equal((await runGit(["tag", "v0.2.0"], dir)).code, 0);
+
+    const result = await runCli(dir, "story");
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stdout, /Started story 2: Story lifecycle/);
+    assert.match(result.stdout, /branch task\/2-story-lifecycle/);
+  });
+
   it("fails closed when a version tag exists but is not reachable from the release branch", async () => {
     const { dir } = await setupRepo();
     await pushReleaseBranch(dir);

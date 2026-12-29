@@ -9,20 +9,27 @@ interface GitRunResult {
   stderr: string;
 }
 
+const GIT_MAX_BUFFER = 64 * 1024 * 1024;
+
 function runGit(args: string[], cwd: string): Promise<GitRunResult> {
   return new Promise((resolve, reject) => {
-    execFile("git", args, { cwd, encoding: "utf8" }, (error, stdout, stderr) => {
-      if (error === null) {
-        resolve({ code: 0, stdout, stderr });
-        return;
-      }
-      const code = (error as NodeJS.ErrnoException).code;
-      if (typeof code === "number") {
-        resolve({ code, stdout, stderr });
-        return;
-      }
-      reject(error);
-    });
+    execFile(
+      "git",
+      args,
+      { cwd, encoding: "utf8", maxBuffer: GIT_MAX_BUFFER },
+      (error, stdout, stderr) => {
+        if (error === null) {
+          resolve({ code: 0, stdout, stderr });
+          return;
+        }
+        const code = (error as NodeJS.ErrnoException).code;
+        if (typeof code === "number") {
+          resolve({ code, stdout, stderr });
+          return;
+        }
+        reject(error);
+      },
+    );
   });
 }
 
@@ -243,29 +250,39 @@ export class GitCli implements GitPort {
     }
   }
 
-  async getTags(cwd: string): Promise<GitTag[]> {
-    const result = await runGit(
-      [
-        "for-each-ref",
-        "--format=%(refname:lstrip=2)%00%(*objectname)%00%(objectname)",
-        "refs/tags",
-      ],
-      cwd,
-    );
+  async deleteRemoteBranch(cwd: string, remote: string, branch: string): Promise<void> {
+    const result = await runGit(["push", remote, "--delete", branch], cwd);
     if (result.code !== 0) {
-      throw new Error(`git for-each-ref tags failed: ${failureDetail(result)}`);
+      throw new Error(`git push ${remote} --delete ${branch} failed: ${failureDetail(result)}`);
     }
-    const tags: GitTag[] = [];
+  }
+
+  async getRemoteTags(cwd: string, remote: string): Promise<GitTag[]> {
+    const result = await runGit(["ls-remote", "--tags", remote], cwd);
+    if (result.code !== 0) {
+      throw new Error(`git ls-remote --tags ${remote} failed: ${failureDetail(result)}`);
+    }
+    const tags = new Map<string, { direct: string; peeled: string | null }>();
     for (const rawLine of result.stdout.split(/\r?\n/)) {
       if (rawLine.length === 0) continue;
-      const [name, peeled, direct] = rawLine.split("\0");
-      if (name === undefined || direct === undefined) continue;
-      const commit = peeled !== undefined && peeled.length > 0 ? peeled : direct;
-      if (name.length > 0 && commit.length > 0) {
-        tags.push({ name, commit });
+      const match = /^([0-9a-fA-F]+)\trefs\/tags\/(.+)$/.exec(rawLine);
+      if (match === null) continue;
+      const sha = match[1] as string;
+      const rawName = match[2] as string;
+      const peeled = rawName.endsWith("^{}");
+      const name = peeled ? rawName.slice(0, -3) : rawName;
+      if (name.length === 0) continue;
+      const entry = tags.get(name) ?? { direct: sha, peeled: null };
+      if (peeled) {
+        entry.peeled = sha;
+      } else {
+        entry.direct = sha;
       }
+      tags.set(name, entry);
     }
-    return tags;
+    return [...tags.entries()]
+      .map(([name, entry]) => ({ name, commit: entry.peeled ?? entry.direct }))
+      .filter((tag) => tag.commit.length > 0);
   }
 
   async resolveRef(cwd: string, ref: string): Promise<string | null> {

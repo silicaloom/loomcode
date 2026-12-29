@@ -348,8 +348,12 @@ describe("adapters/git-cli", () => {
     }
   });
 
-  it("lists lightweight and annotated tags by their peeled commits", async () => {
+  it("lists lightweight and annotated remote tags by their peeled commits", async () => {
+    const origin = await makeTempDir();
+    dirs.push(origin);
+    assert.equal((await runGit(["init", "--bare", "-q"], origin)).code, 0);
     const dir = await makeCommittedRepo();
+    assert.equal((await runGit(["remote", "add", "origin", origin], dir)).code, 0);
     const first = (await runGit(["rev-parse", "HEAD"], dir)).stdout.trim();
     assert.equal((await runGit(["tag", "v0.1.0"], dir)).code, 0);
     assert.equal((await runGit(["tag", "not-a-version"], dir)).code, 0);
@@ -359,14 +363,20 @@ describe("adapters/git-cli", () => {
     const second = (await runGit(["rev-parse", "HEAD"], dir)).stdout.trim();
     assert.equal((await runGit(["tag", "-a", "-m", "v0.2.0", "v0.2.0"], dir)).code, 0);
     assert.equal((await runGit(["branch", "v0.1.0"], dir)).code, 0);
+    assert.equal((await runGit(["push", "-q", "--all", "origin"], dir)).code, 0);
+    assert.equal((await runGit(["push", "-q", "--tags", "origin"], dir)).code, 0);
+    assert.equal((await runGit(["tag", "local-only"], dir)).code, 0);
 
     const git = new GitCli();
-    const tags = (await git.getTags(dir)).sort((a, b) => a.name.localeCompare(b.name));
+    const tags = (await git.getRemoteTags(dir, "origin")).sort((a, b) =>
+      a.name.localeCompare(b.name),
+    );
     assert.deepEqual(tags, [
       { name: "not-a-version", commit: first },
       { name: "v0.1.0", commit: first },
       { name: "v0.2.0", commit: second },
     ]);
+    await assert.rejects(git.getRemoteTags(dir, "missing"));
   });
 
   it("resolves refs, tests ancestry, and reads first-parent history", async () => {
@@ -422,6 +432,19 @@ describe("adapters/git-cli", () => {
     );
   });
 
+  it("reads first-parent history larger than the default execFile buffer", async () => {
+    const dir = await makeCommittedRepo();
+    const messagePath = join(dir, "message.txt");
+    await writeFile(messagePath, `large message\n\n${"x".repeat(1_200_000)}\n`);
+    const committed = await runGit(["commit", "-q", "--allow-empty", "-F", messagePath], dir);
+    assert.equal(committed.code, 0, committed.stderr);
+
+    const git = new GitCli();
+    const commits = await git.getFirstParentCommits(dir, "main");
+    assert.equal(commits.length, 2);
+    assert.ok((commits[0]?.message.length ?? 0) > 1_100_000);
+  });
+
   it("fetches remote tags without pruning local-only tags", async () => {
     const origin = await makeTempDir();
     dirs.push(origin);
@@ -436,8 +459,11 @@ describe("adapters/git-cli", () => {
 
     const git = new GitCli();
     await git.fetchRemote(dir, "origin");
-    const tags = (await git.getTags(dir)).map((tag) => tag.name).sort();
-    assert.deepEqual(tags, ["local-only", "v0.1.0"]);
+    const localTags = await runGit(["for-each-ref", "--format=%(refname)", "refs/tags"], dir);
+    assert.match(localTags.stdout, /refs\/tags\/local-only/);
+    assert.match(localTags.stdout, /refs\/tags\/v0\.1\.0/);
+    const remoteTags = (await git.getRemoteTags(dir, "origin")).map((tag) => tag.name).sort();
+    assert.deepEqual(remoteTags, ["v0.1.0"]);
   });
 
   it("creates, switches, deletes, and syncs branches from a remote", async () => {
@@ -521,6 +547,21 @@ describe("adapters/git-cli", () => {
       git.syncBranchFromRemote(dir, "origin", "release/v0.1.0"),
       /ahead.*refusing/i,
     );
+  });
+
+  it("deletes a remote branch and rejects missing branches", async () => {
+    const origin = await makeTempDir();
+    dirs.push(origin);
+    assert.equal((await runGit(["init", "--bare", "-q"], origin)).code, 0);
+    const dir = await makeCommittedRepo();
+    assert.equal((await runGit(["remote", "add", "origin", origin], dir)).code, 0);
+    assert.equal((await runGit(["push", "-q", "origin", "main"], dir)).code, 0);
+    assert.equal((await runGit(["push", "-q", "origin", "main:release/v0.1.0"], dir)).code, 0);
+    const git = new GitCli();
+    await git.deleteRemoteBranch(dir, "origin", "release/v0.1.0");
+    const refs = await runGit(["for-each-ref", "--format=%(refname)", "refs/heads"], origin);
+    assert.doesNotMatch(refs.stdout, /release\/v0\.1\.0/);
+    await assert.rejects(git.deleteRemoteBranch(dir, "origin", "release/v0.1.0"));
   });
 
   it("refuses to sync diverged branches and rejects sync outside a repository", async () => {

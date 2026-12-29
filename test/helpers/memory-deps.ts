@@ -111,7 +111,8 @@ export interface InMemoryGitCalls {
   isFileCommittedClean: Array<{ cwd: string; path: string }>;
   commitFile: Array<{ cwd: string; path: string; message: string }>;
   pushBranch: Array<{ cwd: string; remote: string; branch: string }>;
-  getTags: string[];
+  deleteRemoteBranch: Array<{ cwd: string; remote: string; branch: string }>;
+  getRemoteTags: Array<{ cwd: string; remote: string }>;
   resolveRef: Array<{ cwd: string; ref: string }>;
   isAncestor: Array<{ cwd: string; ancestor: string; descendant: string }>;
   getFirstParentCommits: Array<{ cwd: string; toRef: string; excludeRef: string | null }>;
@@ -138,6 +139,7 @@ export class InMemoryGit implements GitPort {
   commitError: string | null = null;
   fetchError: string | null = null;
   pushError: string | null = null;
+  deleteRemoteError: string | null = null;
   tagError: string | null = null;
   resolveRefError: string | null = null;
   ancestorError: string | null = null;
@@ -160,7 +162,8 @@ export class InMemoryGit implements GitPort {
     isFileCommittedClean: [],
     commitFile: [],
     pushBranch: [],
-    getTags: [],
+    deleteRemoteBranch: [],
+    getRemoteTags: [],
     resolveRef: [],
     isAncestor: [],
     getFirstParentCommits: [],
@@ -266,8 +269,19 @@ export class InMemoryGit implements GitPort {
     }
   }
 
-  async getTags(cwd: string): Promise<GitTag[]> {
-    this.calls.getTags.push(cwd);
+  async deleteRemoteBranch(cwd: string, remote: string, branch: string): Promise<void> {
+    this.calls.deleteRemoteBranch.push({ cwd, remote, branch });
+    if (this.deleteRemoteError !== null) {
+      throw new Error(this.deleteRemoteError);
+    }
+    const ref = `refs/remotes/${remote}/${branch}`;
+    if (!this.refs.delete(ref)) {
+      throw new Error(`remote branch ${remote}/${branch} does not exist`);
+    }
+  }
+
+  async getRemoteTags(cwd: string, remote: string): Promise<GitTag[]> {
+    this.calls.getRemoteTags.push({ cwd, remote });
     if (this.tagError !== null) {
       throw new Error(this.tagError);
     }

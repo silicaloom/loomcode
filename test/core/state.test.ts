@@ -43,6 +43,14 @@ describe("core/state parseBacklog", () => {
     });
   });
 
+  it("unescapes escaped backslashes without consuming the cell delimiter", () => {
+    const text = "| # | Story | Type |\n| --- | --- | --- |\n| 1 | Path C:\\\\ | behavior |\n";
+    assert.deepEqual(parseBacklog(text), {
+      ok: true,
+      stories: [{ id: 1, title: "Path C:\\", type: "behavior" }],
+    });
+  });
+
   it("handles CRLF line endings and stops at the end of the table", () => {
     const text =
       "# Backlog\r\n\r\n| # | Story | Type |\r\n| --- | --- | --- |\r\n| 1 | First | behavior |\r\n\r\nNotes after the table.\r\n";
@@ -73,6 +81,11 @@ describe("core/state parseBacklog", () => {
         /title must not be empty/i,
       ],
       ["| # | Story | Type |\n| --- | --- | --- |\n| 1 | A | feature |\n", /invalid story type/i],
+      [
+        "| # | Story | Type |\n| --- | --- | --- |\n| 2 | B | behavior |\n| 1 | A | docs |\n",
+        /greater than the previous story ID 2/i,
+      ],
+
       ["| # | Story | Type |\n| --- | --- | --- |\n", /no stories/i],
     ];
     for (const [text, expected] of cases) {
@@ -114,6 +127,14 @@ describe("core/state story progress", () => {
       ),
       { ok: true, storyIds: [4] },
     );
+    assert.deepEqual(parseStoryTrailers("Merge pull request #14\n\nExample:\nLoomCode-Story: 7"), {
+      ok: true,
+      storyIds: [],
+    });
+    assert.deepEqual(parseStoryTrailers("Merge\n\nLoomCode-Story: 5\n  continued"), {
+      ok: false,
+      error: "Invalid LoomCode-Story trailer value '5 continued'.",
+    });
   });
 
   it("derives completed stories only from merge commits", () => {

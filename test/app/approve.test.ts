@@ -104,6 +104,18 @@ describe("app/approve", () => {
     assert.deepEqual(git.calls.pushBranch, [{ cwd: ROOT, remote: "origin", branch: "main" }]);
   });
 
+  it("ignores release branch names with invalid version components", async () => {
+    const { git, deps } = setup({
+      branchNames: ["main", "release/v0.01.0"],
+      currentBranch: "main",
+    });
+    const result = await approveProject(deps, ROOT);
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    assert.equal(result.baseBranch, "main");
+    assert.deepEqual(git.calls.pushBranch, [{ cwd: ROOT, remote: "origin", branch: "main" }]);
+  });
+
   it("fails closed when multiple release branches exist", async () => {
     const { fs, git, deps } = setup({
       branchNames: ["main", "release/v0.2.0", "release/v0.1.0"],

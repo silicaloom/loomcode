@@ -53,6 +53,17 @@ const STORY_TYPE_SET = new Set<string>(STORY_TYPES);
 const STORY_TABLE_COLUMNS = ["#", "Story", "Type"] as const;
 const SEPARATOR_CELL = /^:?-+:?$/;
 const TRAILER_LINE = /^([A-Za-z][A-Za-z0-9-]*):[ \t]*(.*)$/;
+const RECOGNIZED_TRAILER_KEYS = new Set<string>([
+  "loomcode-story",
+  "co-authored-by",
+  "signed-off-by",
+  "reviewed-by",
+  "acked-by",
+  "tested-by",
+  "reported-by",
+  "helped-by",
+]);
+const STORY_TRAILER_KEY = "loomcode-story";
 const STATE_FIELDS = new Set(["schemaVersion", "releaseBranch", "activeStory", "releaseRun"]);
 const ACTIVE_STORY_FIELDS = new Set(["id", "title", "type", "branch"]);
 const RELEASE_RUN_FIELDS = new Set(["status"]);
@@ -78,8 +89,9 @@ function splitTableRow(line: string): string[] | null {
   let current = "";
   for (let index = 0; index < inner.length; index += 1) {
     const char = inner[index] as string;
-    if (char === "\\" && inner[index + 1] === "|") {
-      current += "|";
+    const next = inner[index + 1];
+    if (char === "\\" && (next === "|" || next === "\\")) {
+      current += next;
       index += 1;
       continue;
     }
@@ -159,6 +171,7 @@ export function parseBacklog(text: string): ParseBacklogResult {
 
   const stories: BacklogStory[] = [];
   const seenIds = new Set<number>();
+  let previousId: number | null = null;
   for (let lineIndex = separatorIndex + 1; lineIndex < lines.length; lineIndex += 1) {
     const line = lines[lineIndex] as string;
     const cells = splitTableRow(line);
@@ -185,6 +198,12 @@ export function parseBacklog(text: string): ParseBacklogResult {
     if (seenIds.has(id)) {
       return { ok: false, error: `Line ${lineNumber}: duplicate story ID ${id}.` };
     }
+    if (previousId !== null && id <= previousId) {
+      return {
+        ok: false,
+        error: `Line ${lineNumber}: story ID ${id} must be greater than the previous story ID ${previousId}.`,
+      };
+    }
     if (title.length === 0) {
       return { ok: false, error: `Line ${lineNumber}: story title must not be empty.` };
     }
@@ -195,6 +214,7 @@ export function parseBacklog(text: string): ParseBacklogResult {
       };
     }
     seenIds.add(id);
+    previousId = id;
     stories.push({ id, title, type: typeText as StoryType });
   }
 
@@ -204,20 +224,40 @@ export function parseBacklog(text: string): ParseBacklogResult {
   return { ok: true, stories };
 }
 
-function trailerMatches(paragraph: readonly string[]): RegExpExecArray[] | null {
-  const matches: RegExpExecArray[] = [];
+interface TrailerEntry {
+  key: string;
+  value: string;
+}
+
+function trailerEntries(paragraph: readonly string[]): TrailerEntry[] | null {
+  const entries: TrailerEntry[] = [];
   for (const line of paragraph) {
     const match = TRAILER_LINE.exec(line);
     if (match !== null) {
-      matches.push(match);
+      const key = match[1] as string;
+      if (!RECOGNIZED_TRAILER_KEYS.has(key.toLowerCase())) {
+        return null;
+      }
+      entries.push({ key, value: match[2] as string });
       continue;
     }
     if (/^[ \t]/.test(line)) {
+      const previous = entries.at(-1);
+      if (previous === undefined) {
+        return null;
+      }
+      previous.value = `${previous.value} ${line.trim()}`.trim();
       continue;
     }
     return null;
   }
-  return matches;
+  if (entries.length === 0) {
+    return null;
+  }
+  if (!entries.some((entry) => entry.key.toLowerCase() === STORY_TRAILER_KEY)) {
+    return null;
+  }
+  return entries;
 }
 
 export function parseStoryTrailers(message: string): ParseTrailersResult {
@@ -235,12 +275,11 @@ export function parseStoryTrailers(message: string): ParseTrailersResult {
   if (current.length > 0) paragraphs.push(current);
 
   for (const paragraph of paragraphs) {
-    const matches = trailerMatches(paragraph);
-    if (matches === null) continue;
-    for (const match of matches) {
-      const key = match[1] as string;
-      if (key.toLowerCase() !== "loomcode-story") continue;
-      const value = (match[2] as string).trim();
+    const entries = trailerEntries(paragraph);
+    if (entries === null) continue;
+    for (const entry of entries) {
+      if (entry.key.toLowerCase() !== STORY_TRAILER_KEY) continue;
+      const value = entry.value.trim();
       const id = parsePositiveId(value);
       if (id === null) {
         return {

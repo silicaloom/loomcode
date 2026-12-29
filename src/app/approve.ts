@@ -12,6 +12,7 @@ import {
 } from "../core/approval.ts";
 import { parseConfig } from "../core/config.ts";
 import { normalizeLineEndings } from "../core/hash.ts";
+import { parseReleaseBranch } from "../core/version.ts";
 import type { FsPort } from "../ports/fs.ts";
 import type { GitPort } from "../ports/git.ts";
 import { selectGitHubRemote } from "./github-remote.ts";
@@ -50,7 +51,6 @@ export interface ApproveSuccess {
 export type ApproveResult = ApproveSuccess | ApprovalFailure;
 
 const CONFIG_FILE = "loomcode.config.json";
-const RELEASE_BRANCH = /^release\/v\d+\.\d+\.\d+$/;
 const APPROVAL_COMMIT_MESSAGE = "chore: record LoomCode approval";
 
 function errorDetail(error: unknown): string {
@@ -190,7 +190,7 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
   }
   const branchNames = await git.getBranchNames(root, remote.name);
   const releaseBranches = [
-    ...new Set(branchNames.filter((name) => RELEASE_BRANCH.test(name))),
+    ...new Set(branchNames.filter((name) => parseReleaseBranch(name) !== null)),
   ].sort();
   if (releaseBranches.length > 1) {
     return {

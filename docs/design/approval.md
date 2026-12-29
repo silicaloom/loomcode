@@ -49,7 +49,10 @@ approval, the story-start approval gate, and the simple AI write guard.
   exact `refs/remotes/<remote>/` prefix so remote names containing `/` work. The base
   branch is then resolved from local branches and pruned remote refs scoped to
   that remote: a unique `release/vX.Y.Z` branch wins, otherwise `main`;
-  multiple release branches fail closed as ambiguous. Approval must run on the
+  release branch names are matched with `core/version`'s `parseReleaseBranch`
+  (so invalid versions such as leading zeros are not treated as release
+  branches, keeping approve and story selection identical); multiple release
+  branches fail closed as ambiguous. Approval must run on the
   active base branch (detached HEAD and other branches are rejected) with a
   clean working tree, so approved hashes always correspond to committed
   content visible to clones.

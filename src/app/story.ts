@@ -308,6 +308,31 @@ async function deleteLocalBranchNote(git: GitPort, root: string, branch: string)
   }
 }
 
+async function deleteRemoteBranchNote(
+  git: GitPort,
+  root: string,
+  remoteName: string,
+  branch: string,
+): Promise<string> {
+  try {
+    await git.deleteRemoteBranch(root, remoteName, branch);
+    return "";
+  } catch (error) {
+    return ` Cleanup of remote ${remoteName}/${branch} also failed: ${errorDetail(error)}.`;
+  }
+}
+
+async function cleanupNewReleaseBranch(
+  git: GitPort,
+  root: string,
+  remoteName: string,
+  branch: string,
+): Promise<string> {
+  const localNote = await deleteLocalBranchNote(git, root, branch);
+  const remoteNote = await deleteRemoteBranchNote(git, root, remoteName, branch);
+  return `${localNote}${remoteNote}`;
+}
+
 async function rollbackTaskBranch(
   git: GitPort,
   root: string,
@@ -467,9 +492,9 @@ export async function startStory(
 
   let tags: GitTag[];
   try {
-    tags = await git.getTags(root);
+    tags = await git.getRemoteTags(root, remoteName);
   } catch (error) {
-    return fail(`Cannot read Git tags: ${errorDetail(error)}`);
+    return fail(`Cannot read Git tags from ${remoteName}: ${errorDetail(error)}`);
   }
   const versionTagNames = tags.map((tag) => tag.name).filter((name) => isVersionTag(name));
 
@@ -588,7 +613,7 @@ export async function startStory(
     try {
       await git.createAndSwitchBranch(root, taskBranch, releaseBranch);
     } catch (error) {
-      const cleanupNote = await deleteLocalBranchNote(git, root, releaseBranch);
+      const cleanupNote = await cleanupNewReleaseBranch(git, root, remoteName, releaseBranch);
       return failAfterRestore(
         git,
         root,
@@ -615,7 +640,7 @@ export async function startStory(
       const rollbackError = await rollbackTaskBranch(git, root, previousBranch, taskBranch);
       const rollbackNote =
         rollbackError === null ? "" : ` Rollback of ${taskBranch} failed: ${rollbackError}.`;
-      const cleanupNote = await deleteLocalBranchNote(git, root, releaseBranch);
+      const cleanupNote = await cleanupNewReleaseBranch(git, root, remoteName, releaseBranch);
       return fail(`${written.message}${rollbackNote}${cleanupNote}`);
     }
 

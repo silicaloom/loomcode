@@ -18,9 +18,10 @@ backlog parsing, completion derived from Git trailers, and local state.
   schema with canonical serialization.
 - `app/story` orchestrates `FsPort` and `GitPort`: gates, fetch, branch
   creation/sync, history scan, state write and rollback. `GitPort` gained only
-  the Git operations this story needs (`getTags`, `resolveRef`, `isAncestor`,
-  `getFirstParentCommits`, local branch create/switch/delete, and
-  `syncBranchFromRemote`), implemented by `GitCli`.
+  the Git operations this story needs (`getRemoteTags`, `resolveRef`,
+  `isAncestor`, `getFirstParentCommits`, local branch create/switch/delete,
+  remote branch deletion, and `syncBranchFromRemote`), implemented by
+  `GitCli`.
 - Remote selection was extracted from `app/approve` into the shared
   `app/github-remote` module so both use the same unique GitHub remote rule.
   Story 5 uses `git fetch`/`git push` only and introduces neither `gh` nor
@@ -39,13 +40,16 @@ backlog parsing, completion derived from Git trailers, and local state.
   5-column backlog and the 4-column template parse. The header row must be
   followed by a separator row (`---`, `:---`, `---:`, `:---:`) with the same
   column count. A blank line or any non-table line ends the table.
-- Rows support CRLF and escaped pipes (`\|`) in titles. Leading/trailing pipes
-  are required; cell text is trimmed. Story IDs must be positive safe
-  integers, unique, and stay ordered by backlog position; titles must be
-  non-empty; types must be `behavior`, `refactor`, or `docs`.
+- Rows support CRLF, escaped pipes (`\|`), and escaped backslashes (`\\`) in
+  cells, with escaped backslashes unescaped without consuming a following
+  delimiter.
+  Leading/trailing pipes are required; cell text is trimmed. Story IDs must be
+  positive safe integers, unique, and strictly increasing by backlog row
+  position; titles must be non-empty; types must be `behavior`, `refactor`, or
+  `docs`.
 - Every malformed case fails closed with a line number: missing or multiple
-  story tables, bad separator, wrong column count, invalid/duplicate ID, empty
-  title, invalid type, or zero stories. The approval gate runs before this
+  story tables, bad separator, wrong column count, invalid/duplicate/out-of-order
+  ID, empty title, invalid type, or zero stories. The approval gate runs before this
   parser, so a user-edited unapproved backlog fails as stale approval first;
   an approved backlog with an incompatible template still fails as a parse
   error rather than being guessed at. `test/core/state.test.ts` covers the
@@ -54,36 +58,43 @@ backlog parsing, completion derived from Git trailers, and local state.
 ## Story completion from Git history
 
 - After fetching the selected remote (branches and tags), the completion base
-  is the highest-semver `vX.Y.Z` tag reachable from the release branch commit,
-  checked with `git merge-base --is-ancestor` (equality short-circuits). If
-  version tags exist anywhere but none is reachable from the release branch,
-  the command fails closed (R8.2) instead of scanning unrelated history. When
-  no `vX.Y.Z` tag exists at all, all first-parent history on the release
-  branch is scanned.
-- `GitCli` lists tags with
-  `for-each-ref --format=%(refname:lstrip=2)%00%(*objectname)%00%(objectname)`
-  so tag names are never rewritten as `tags/...` by a same-named branch and
-  annotated tags resolve to their peeled commit; non-version tags are ignored
-  for base selection.
+  is the highest-semver `vX.Y.Z` tag on that remote reachable from the release
+  branch commit, checked with `git merge-base --is-ancestor` (equality
+  short-circuits). Only remote tags count (R5.1/R7.1): local-only tags are
+  preserved locally by fetch but ignored for version selection, fail-closed
+  checks, and base selection, so a stale local tag cannot block a first cycle or
+  hide completed history. If remote version tags exist but none is reachable
+  from the release branch, the command fails closed (R8.2) instead of scanning
+  unrelated history. When no remote `vX.Y.Z` tag exists at all, all
+  first-parent history on the release branch is scanned.
+- `GitCli.getRemoteTags` reads `git ls-remote --tags <remote>` and resolves
+  annotated tags to their peeled `^{}` commit while ignoring local refs;
+  non-version tags are ignored for base selection. Tag names are parsed from
+  the full `refs/tags/` ref so a same-named branch cannot rewrite them.
 - `GitCli.getFirstParentCommits` reads
   `git log -z --first-parent --format=%H%x00%P%x00%B <base>..<releaseHead>`
   (or `<releaseHead>` with no base) and parses the NUL-separated triplets.
+  `runGit` raises `execFile`'s `maxBuffer` to 64 MiB so a full first-parent
+  history with large commit messages does not fail at Node's 1 MiB default.
   Only commits with at least two parents (merged story PR merge commits)
   contribute completed IDs; a `LoomCode-Story` trailer on a normal commit or
   a feature-branch commit is ignored.
 - Trailer parsing is paragraph-scoped rather than scanning prose: the message
-  is split on blank lines, and only a paragraph where every line is either a
-  `LoomCode-Story:` trailer or an indented continuation line is treated as a
-  trailer block. This avoids a prose line or quoted example mentioning
-  `LoomCode-Story:` from being mistaken for a trailer, while still accepting
-  existing Story 1 history where the trailer block is followed by a blank line
-  and `Co-Authored-By` (a separate paragraph). Trailer keys match
-  `^LoomCode-Story:\s*(.*)$` case-insensitively. Invalid values fail closed
-  with the commit SHA. A merge commit may carry multiple trailers; IDs are
-  deduplicated and sorted. This also allows the historical Story 3 merge
-  (which lacked its trailer) to be recorded without rewriting Git history by
-  adding both `LoomCode-Story: 3` and another story's trailer to the merge
-  commit message when merged.
+  is split on blank lines, and a paragraph is a trailer block only when every
+  line is a recognized trailer line (`LoomCode-Story`, `Co-Authored-By`,
+  `Signed-off-by`, `Reviewed-by`, `Acked-by`, `Tested-by`, `Reported-by`,
+  `Helped-by`, matched case-insensitively) or an indented continuation attached
+  to the previous trailer, and the block contains at least one
+  `LoomCode-Story` trailer. Unrecognized keys such as a prose `Example:`
+  followed by `LoomCode-Story:` reject the whole paragraph, so quoted examples
+  do not mark stories complete or fail every future start. Existing Story 1
+  history (a `LoomCode-Story` paragraph followed by a blank line and a separate
+  `Co-Authored-By` paragraph) remains accepted. Continuation lines are appended
+  to the preceding value; invalid values fail closed with the commit SHA. A
+  merge commit may carry multiple trailers; IDs are deduplicated and sorted.
+  This also allows the historical Story 3 merge (which lacked its trailer) to
+  be recorded without rewriting Git history by adding both `LoomCode-Story: 3`
+  and another story's trailer to the merge commit message when merged.
 - Completion is never read from `.loomcode/` and `docs/backlog.md` is never
   edited to track status. The next story is the first backlog row whose ID is
   not in the completed set; if none, the CLI reports all-complete with exit 0.
@@ -99,9 +110,10 @@ backlog parsing, completion derived from Git trailers, and local state.
   `git fetch --prune <remote> +refs/heads/*:refs/remotes/<remote>/* --tags`,
   which prunes stale remote-tracking branches, refreshes every remote branch,
   fetches remote tags and does not delete local-only tags (a regression over an
-  explicit `+refs/tags/*` refspec combined with `--prune`). A unique
-  `release/vX.Y.Z` branch is the active release branch; more than one fails
-  closed as ambiguous.
+  explicit `+refs/tags/*` refspec combined with `--prune`). Version and
+  completion checks still use only remote tags via `getRemoteTags`, so preserved
+  local tags never affect selection. A unique `release/vX.Y.Z` branch is the
+  active release branch; more than one fails closed as ambiguous.
 - Approval, config and backlog validation always run against the target
   branch's working tree after that branch has been synced from the remote and
   checked out, not against whatever branch happened to be checked out at
@@ -110,15 +122,18 @@ backlog parsing, completion derived from Git trailers, and local state.
 - With no release branch (new cycle): `main` is synced from the remote and
   checked out; config, approval and backlog are validated there. If no version
   tags exist, the version is `config.initialVersion` and `--version` is
-  optional but must match if given; if version tags exist, `--version` is
-  required and must be valid and strictly greater than the highest existing
-  version tag. The release head is resolved from synced `main`, progress is
-  derived and the next story and task-branch availability are checked before
-  any new branch exists. Only then is the release branch created locally from
-  `main`, pushed, and used as the base for the new task branch. Any failure
-  before branch creation restores the original checkout branch (and creates no
-  branch); a failed push or task-branch creation deletes the new local release
-  branch and restores the original branch.
+  optional but must match if given; if remote version tags exist, `--version`
+  is required and must be valid and strictly greater than the highest existing
+  remote version tag. The release head is resolved from synced `main`, progress
+  is derived and the next story and task-branch availability are checked before
+  any new release/task branch exists. Only then is the release branch created
+  locally from `main`, pushed, and used as the base for the new task branch.
+  Any failure before a release branch is created restores the original checkout
+  branch and creates no release or task branch (syncing the target may have
+  created or fast-forwarded the local `main` or existing release ref). A failed
+  push deletes the new local release branch; a task-branch creation or
+  state-write failure deletes the new local and remote release branches and
+  restores the original branch. Cleanup failures are included in the error.
 - With an existing release branch: `--version` may be omitted; if supplied it
   must be a valid `vX.Y.Z` matching the active branch, allowing retries of the
   same command after an earlier failure. The branch is synced from the remote
@@ -150,10 +165,11 @@ backlog parsing, completion derived from Git trailers, and local state.
   state (`releaseRun: null`) and reported by the CLI.
 - The CLI switches to the new task branch before writing state (state is
   local and ignored by Git). If writing state fails, it switches back to the
-  previous branch and deletes the task branch (and a release branch created in
-  this run); if that rollback also fails, the error includes the rollback
-  failure. It never writes state when reporting all-complete or failing an
-  earlier gate, and all gates run before a new release branch is created.
+  previous branch and deletes the task branch, plus a release branch created
+  and pushed in this run locally and on the selected remote; if that rollback or
+  cleanup fails, the error includes the failure. It never writes state when
+  reporting all-complete or failing an earlier gate, and all gates run before a
+  new release branch is created.
 - The CLI accepts only `--version <value>`; unknown options, duplicate
   `--version`, and missing values exit 1 with usage. Started and all-complete
   outcomes exit 0 with human-readable stdout; failures print `Error: ...` to
@@ -162,14 +178,17 @@ backlog parsing, completion derived from Git trailers, and local state.
 ## Verification
 
 - `test/core/version.test.ts` and `test/core/state.test.ts` cover pure
-  parsing (including leading zeros and trailer-only paragraphs), selection,
-  slug and state rules; `test/adapters/git-cli.test.ts` exercises real Git
-  tags (including tag/branch name collisions), fetch preserving local-only
-  tags, ancestry, first-parent logs, branch operations and fast-forward sync;
-  `test/app/story.test.ts` uses in-memory ports for every gate, cycle, rollback
-  and failure branch; `test/cli/story.e2e.test.ts` runs the CLI against real
-  temporary repositories and bare remotes, including stale approvals discovered
-  after syncing the target branch and release-branch cleanup on failure.
+  parsing (including leading zeros, escaped backslashes, ordered IDs, and
+  trailer-block boundaries), selection, slug and state rules;
+  `test/adapters/git-cli.test.ts` exercises real Git remote tags (including
+  tag/branch name collisions and exclusion of local-only tags), fetch
+  preserving local-only tags, ancestry, large first-parent logs, remote branch
+  deletion, branch operations and fast-forward sync; `test/app/story.test.ts`
+  uses in-memory ports for every gate, cycle, rollback and failure branch;
+  `test/cli/story.e2e.test.ts` runs the CLI against real temporary repositories
+  and bare remotes, including stale approvals discovered after syncing the
+  target branch, local-only tag ignorance, and release-branch cleanup on
+  failure.
 - `test/plugin/story.test.ts` checks the command/skill/README/design surfaces
   and the deterministic prohibitions (no approve/release CLI calls, no direct
   state or backlog edits).

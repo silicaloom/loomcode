@@ -530,6 +530,10 @@ describe("app/story", () => {
       { cwd: ROOT, branch: "task/1-walking-skeleton" },
       { cwd: ROOT, branch: RELEASE },
     ]);
+    assert.deepEqual(git.calls.deleteRemoteBranch, [
+      { cwd: ROOT, remote: "origin", branch: RELEASE },
+    ]);
+    assert.equal(await git.resolveRef(ROOT, `refs/remotes/origin/${RELEASE}`), null);
 
     const failingRollback = setup();
     failingRollback.fs.writeError = "disk full";
@@ -538,6 +542,21 @@ describe("app/story", () => {
     assert.equal(rollbackResult.ok, false);
     if (rollbackResult.ok) return;
     assert.match(rollbackResult.message, /rollback of task\/1-walking-skeleton failed: locked/i);
+
+    const remoteCleanupFailure = setup();
+    remoteCleanupFailure.fs.writeError = "disk full";
+    remoteCleanupFailure.git.deleteRemoteError = "protected";
+    const remoteCleanupResult = await startStory(remoteCleanupFailure.deps, ROOT);
+    assert.equal(remoteCleanupResult.ok, false);
+    if (remoteCleanupResult.ok) return;
+    assert.match(
+      remoteCleanupResult.message,
+      /cleanup of remote origin\/release\/v0\.1\.0 also failed: protected/i,
+    );
+    assert.equal(
+      await remoteCleanupFailure.git.resolveRef(ROOT, `refs/remotes/origin/${RELEASE}`),
+      MAIN_SHA,
+    );
   });
 
   it("reports all-complete without creating a release branch on a new cycle", async () => {
@@ -612,6 +631,10 @@ describe("app/story", () => {
     assert.equal(await git.resolveRef(ROOT, `refs/heads/${RELEASE}`), null);
     assert.equal(git.currentBranch, "feature");
     assert.deepEqual(git.calls.deleteLocalBranch, [{ cwd: ROOT, branch: RELEASE }]);
+    assert.deepEqual(git.calls.deleteRemoteBranch, [
+      { cwd: ROOT, remote: "origin", branch: RELEASE },
+    ]);
+    assert.equal(await git.resolveRef(ROOT, `refs/remotes/origin/${RELEASE}`), null);
     assert.deepEqual(git.calls.switchBranch, [
       { cwd: ROOT, branch: "main" },
       { cwd: ROOT, branch: "feature" },
@@ -693,6 +716,67 @@ describe("app/story", () => {
     assert.deepEqual(git.calls.deleteLocalBranch, [
       { cwd: ROOT, branch: "task/1-walking-skeleton" },
     ]);
+    assert.deepEqual(git.calls.deleteRemoteBranch, []);
+  });
+
+  it("covers existing-release switch, resolve, collision, and task-creation failures", async () => {
+    const base = {
+      branchNames: ["main", RELEASE],
+      currentBranch: "main",
+      refs: {
+        "refs/heads/release/v0.1.0": RELEASE_SHA,
+        "refs/remotes/origin/release/v0.1.0": RELEASE_SHA,
+      },
+    };
+
+    const switchFailure = setup(base);
+    switchFailure.git.switchError = "checkout refused";
+    const switchResult = await startStory(switchFailure.deps, ROOT);
+    assert.equal(switchResult.ok, false);
+    if (switchResult.ok) return;
+    assert.match(switchResult.message, /cannot switch to release\/v0\.1\.0.*checkout refused/i);
+    assert.equal(switchFailure.git.currentBranch, "main");
+    assert.equal(switchFailure.git.calls.createAndSwitchBranch.length, 0);
+    assert.equal(switchFailure.git.calls.deleteLocalBranch.length, 0);
+
+    const resolveFailure = setup(base);
+    resolveFailure.git.resolveRefError = "resolve failed";
+    const resolveResult = await startStory(resolveFailure.deps, ROOT);
+    assert.equal(resolveResult.ok, false);
+    if (resolveResult.ok) return;
+    assert.match(
+      resolveResult.message,
+      /cannot resolve release branch release\/v0\.1\.0.*resolve failed/i,
+    );
+    assert.equal(resolveFailure.git.currentBranch, "main");
+    assert.deepEqual(resolveFailure.git.calls.switchBranch, [
+      { cwd: ROOT, branch: RELEASE },
+      { cwd: ROOT, branch: "main" },
+    ]);
+
+    const collision = setup({
+      ...base,
+      refs: {
+        ...base.refs,
+        "refs/heads/task/1-walking-skeleton": "task-sha",
+      },
+    });
+    const collisionResult = await startStory(collision.deps, ROOT);
+    assert.equal(collisionResult.ok, false);
+    if (collisionResult.ok) return;
+    assert.match(collisionResult.message, /branch task\/1-walking-skeleton already exists/i);
+    assert.equal(collision.git.currentBranch, "main");
+    assert.equal(collision.git.calls.createAndSwitchBranch.length, 0);
+    assert.equal(collision.git.calls.deleteLocalBranch.length, 0);
+
+    const createFailure = setup(base);
+    createFailure.git.createAndSwitchError = "switch refused";
+    const createResult = await startStory(createFailure.deps, ROOT);
+    assert.equal(createResult.ok, false);
+    if (createResult.ok) return;
+    assert.match(createResult.message, /cannot create task branch.*switch refused/i);
+    assert.equal(createFailure.git.currentBranch, "main");
+    assert.equal(createFailure.git.calls.deleteLocalBranch.length, 0);
   });
 
   it("fails when branch listing or switching to the target branch fails", async () => {

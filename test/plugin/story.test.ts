@@ -74,7 +74,7 @@ describe("story command and skill", () => {
     assert.match(design, /extra columns/i);
     assert.match(design, /escaped pipes/i);
     assert.match(design, /fail(s)? closed/i);
-    assert.match(design, /highest-semver `vX\.Y\.Z` tag reachable/i);
+    assert.match(design, /highest-semver `vX\.Y\.Z` tag on that remote reachable/i);
     assert.match(design, /none is reachable/i);
     assert.match(design, /first-parent/i);
     assert.match(design, /two parents|two or more parents/i);

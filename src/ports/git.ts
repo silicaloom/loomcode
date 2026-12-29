@@ -27,7 +27,8 @@ export interface GitPort {
   isFileCommittedClean(cwd: string, relativePath: string): Promise<boolean>;
   commitFile(cwd: string, relativePath: string, message: string): Promise<void>;
   pushBranch(cwd: string, remote: string, branch: string): Promise<void>;
-  getTags(cwd: string): Promise<GitTag[]>;
+  deleteRemoteBranch(cwd: string, remote: string, branch: string): Promise<void>;
+  getRemoteTags(cwd: string, remote: string): Promise<GitTag[]>;
   resolveRef(cwd: string, ref: string): Promise<string | null>;
   isAncestor(cwd: string, ancestor: string, descendant: string): Promise<boolean>;
   getFirstParentCommits(cwd: string, toRef: string, excludeRef?: string): Promise<GitCommit[]>;
