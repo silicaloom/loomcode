@@ -112,6 +112,8 @@ describe("core/config", () => {
       [{ ...validConfig, initialVersion: "1.0.0" }, /initialVersion/],
       [{ ...validConfig, initialVersion: "v1.0" }, /initialVersion/],
       [{ ...validConfig, initialVersion: "v1.0.0-beta.1" }, /initialVersion/],
+      [{ ...validConfig, initialVersion: "v01.0.0" }, /initialVersion/],
+      [{ ...validConfig, initialVersion: "v99999999999999999999.0.0" }, /initialVersion/],
     ];
     for (const [value, pattern] of invalidCases) {
       expectInvalid(parseConfig(JSON.stringify(value)), pattern);

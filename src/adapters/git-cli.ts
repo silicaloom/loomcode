@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { lstat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import type { GitPort, GitRemote } from "../ports/git.ts";
+import type { GitCommit, GitPort, GitRemote, GitTag } from "../ports/git.ts";
 
 interface GitRunResult {
   code: number;
@@ -9,20 +9,27 @@ interface GitRunResult {
   stderr: string;
 }
 
+const GIT_MAX_BUFFER = 64 * 1024 * 1024;
+
 function runGit(args: string[], cwd: string): Promise<GitRunResult> {
   return new Promise((resolve, reject) => {
-    execFile("git", args, { cwd, encoding: "utf8" }, (error, stdout, stderr) => {
-      if (error === null) {
-        resolve({ code: 0, stdout, stderr });
-        return;
-      }
-      const code = (error as NodeJS.ErrnoException).code;
-      if (typeof code === "number") {
-        resolve({ code, stdout, stderr });
-        return;
-      }
-      reject(error);
-    });
+    execFile(
+      "git",
+      args,
+      { cwd, encoding: "utf8", maxBuffer: GIT_MAX_BUFFER },
+      (error, stdout, stderr) => {
+        if (error === null) {
+          resolve({ code: 0, stdout, stderr });
+          return;
+        }
+        const code = (error as NodeJS.ErrnoException).code;
+        if (typeof code === "number") {
+          resolve({ code, stdout, stderr });
+          return;
+        }
+        reject(error);
+      },
+    );
   });
 }
 
@@ -173,7 +180,7 @@ export class GitCli implements GitPort {
 
   async fetchRemote(cwd: string, remote: string): Promise<void> {
     const result = await runGit(
-      ["fetch", "--prune", remote, `+refs/heads/*:refs/remotes/${remote}/*`],
+      ["fetch", "--prune", remote, `+refs/heads/*:refs/remotes/${remote}/*`, "--tags"],
       cwd,
     );
     if (result.code !== 0) {
@@ -241,5 +248,171 @@ export class GitCli implements GitPort {
     if (result.code !== 0) {
       throw new Error(`git push ${remote} ${branch} failed: ${failureDetail(result)}`);
     }
+  }
+
+  async deleteRemoteBranch(cwd: string, remote: string, branch: string): Promise<void> {
+    const result = await runGit(["push", remote, "--delete", branch], cwd);
+    if (result.code !== 0) {
+      throw new Error(`git push ${remote} --delete ${branch} failed: ${failureDetail(result)}`);
+    }
+  }
+
+  async getRemoteTags(cwd: string, remote: string): Promise<GitTag[]> {
+    const result = await runGit(["ls-remote", "--tags", remote], cwd);
+    if (result.code !== 0) {
+      throw new Error(`git ls-remote --tags ${remote} failed: ${failureDetail(result)}`);
+    }
+    const tags = new Map<string, { direct: string; peeled: string | null }>();
+    for (const rawLine of result.stdout.split(/\r?\n/)) {
+      if (rawLine.length === 0) continue;
+      const match = /^([0-9a-fA-F]+)\trefs\/tags\/(.+)$/.exec(rawLine);
+      if (match === null) continue;
+      const sha = match[1] as string;
+      const rawName = match[2] as string;
+      const peeled = rawName.endsWith("^{}");
+      const name = peeled ? rawName.slice(0, -3) : rawName;
+      if (name.length === 0) continue;
+      const entry = tags.get(name) ?? { direct: sha, peeled: null };
+      if (peeled) {
+        entry.peeled = sha;
+      } else {
+        entry.direct = sha;
+      }
+      tags.set(name, entry);
+    }
+    return [...tags.entries()]
+      .map(([name, entry]) => ({ name, commit: entry.peeled ?? entry.direct }))
+      .filter((tag) => tag.commit.length > 0);
+  }
+
+  async resolveRef(cwd: string, ref: string): Promise<string | null> {
+    const result = await runGit(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], cwd);
+    if (result.code === 0) {
+      const sha = result.stdout.trim();
+      return sha.length > 0 ? sha : null;
+    }
+    if (result.code === 1) {
+      return null;
+    }
+    throw new Error(`git rev-parse ${ref} failed: ${failureDetail(result)}`);
+  }
+
+  async isAncestor(cwd: string, ancestor: string, descendant: string): Promise<boolean> {
+    const result = await runGit(["merge-base", "--is-ancestor", ancestor, descendant], cwd);
+    if (result.code === 0) {
+      return true;
+    }
+    if (result.code === 1) {
+      return false;
+    }
+    throw new Error(
+      `git merge-base --is-ancestor ${ancestor} ${descendant} failed: ${failureDetail(result)}`,
+    );
+  }
+
+  async getFirstParentCommits(
+    cwd: string,
+    toRef: string,
+    excludeRef?: string,
+  ): Promise<GitCommit[]> {
+    const revision = excludeRef === undefined ? toRef : `${excludeRef}..${toRef}`;
+    const result = await runGit(
+      ["log", "-z", "--first-parent", "--format=%H%x00%P%x00%B", revision],
+      cwd,
+    );
+    if (result.code !== 0) {
+      throw new Error(`git log failed: ${failureDetail(result)}`);
+    }
+    if (result.stdout.length === 0) {
+      return [];
+    }
+    const tokens = result.stdout.split("\0");
+    if (tokens[tokens.length - 1] === "") {
+      tokens.pop();
+    }
+    if (tokens.length % 3 !== 0) {
+      throw new Error("git log returned an unexpected record layout");
+    }
+    const commits: GitCommit[] = [];
+    for (let index = 0; index < tokens.length; index += 3) {
+      const sha = tokens[index] as string;
+      const parents = (tokens[index + 1] as string)
+        .split(" ")
+        .filter((parent) => parent.length > 0);
+      const message = tokens[index + 2] as string;
+      commits.push({ sha, parents, message });
+    }
+    return commits;
+  }
+
+  async createLocalBranch(cwd: string, branch: string, startRef: string): Promise<void> {
+    const result = await runGit(["branch", branch, startRef], cwd);
+    if (result.code !== 0) {
+      throw new Error(`git branch ${branch} failed: ${failureDetail(result)}`);
+    }
+  }
+
+  async createAndSwitchBranch(cwd: string, branch: string, startRef: string): Promise<void> {
+    const result = await runGit(["switch", "-c", branch, startRef], cwd);
+    if (result.code !== 0) {
+      throw new Error(`git switch -c ${branch} failed: ${failureDetail(result)}`);
+    }
+  }
+
+  async switchBranch(cwd: string, branch: string): Promise<void> {
+    const result = await runGit(["switch", branch], cwd);
+    if (result.code !== 0) {
+      throw new Error(`git switch ${branch} failed: ${failureDetail(result)}`);
+    }
+  }
+
+  async deleteLocalBranch(cwd: string, branch: string): Promise<void> {
+    const result = await runGit(["branch", "-D", branch], cwd);
+    if (result.code !== 0) {
+      throw new Error(`git branch -D ${branch} failed: ${failureDetail(result)}`);
+    }
+  }
+
+  async syncBranchFromRemote(cwd: string, remote: string, branch: string): Promise<void> {
+    const remoteRef = `refs/remotes/${remote}/${branch}`;
+    const remoteSha = await this.resolveRef(cwd, remoteRef);
+    if (remoteSha === null) {
+      throw new Error(`Remote branch '${remote}/${branch}' not found.`);
+    }
+    const localRef = `refs/heads/${branch}`;
+    const localSha = await this.resolveRef(cwd, localRef);
+    if (localSha === null) {
+      const created = await runGit(["branch", branch, remoteSha], cwd);
+      if (created.code !== 0) {
+        throw new Error(`git branch ${branch} failed: ${failureDetail(created)}`);
+      }
+      return;
+    }
+    if (localSha === remoteSha) {
+      return;
+    }
+    if (await this.isAncestor(cwd, localSha, remoteSha)) {
+      const current = await this.getCurrentBranch(cwd);
+      if (current === branch) {
+        const merged = await runGit(["merge", "--ff-only", remoteSha], cwd);
+        if (merged.code !== 0) {
+          throw new Error(`git merge --ff-only for ${branch} failed: ${failureDetail(merged)}`);
+        }
+      } else {
+        const updated = await runGit(["branch", "-f", branch, remoteSha], cwd);
+        if (updated.code !== 0) {
+          throw new Error(`git branch -f ${branch} failed: ${failureDetail(updated)}`);
+        }
+      }
+      return;
+    }
+    if (await this.isAncestor(cwd, remoteSha, localSha)) {
+      throw new Error(
+        `Local branch '${branch}' is ahead of '${remote}/${branch}'; refusing to sync.`,
+      );
+    }
+    throw new Error(
+      `Local branch '${branch}' has diverged from '${remote}/${branch}'; refusing to sync.`,
+    );
   }
 }

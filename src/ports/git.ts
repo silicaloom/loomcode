@@ -4,6 +4,17 @@ export interface GitRemote {
   pushUrls: string[];
 }
 
+export interface GitTag {
+  name: string;
+  commit: string;
+}
+
+export interface GitCommit {
+  sha: string;
+  parents: string[];
+  message: string;
+}
+
 export interface GitPort {
   getRepositoryRoot(cwd: string): Promise<string | null>;
   getRemoteUrls(cwd: string): Promise<string[]>;
@@ -16,4 +27,14 @@ export interface GitPort {
   isFileCommittedClean(cwd: string, relativePath: string): Promise<boolean>;
   commitFile(cwd: string, relativePath: string, message: string): Promise<void>;
   pushBranch(cwd: string, remote: string, branch: string): Promise<void>;
+  deleteRemoteBranch(cwd: string, remote: string, branch: string): Promise<void>;
+  getRemoteTags(cwd: string, remote: string): Promise<GitTag[]>;
+  resolveRef(cwd: string, ref: string): Promise<string | null>;
+  isAncestor(cwd: string, ancestor: string, descendant: string): Promise<boolean>;
+  getFirstParentCommits(cwd: string, toRef: string, excludeRef?: string): Promise<GitCommit[]>;
+  createLocalBranch(cwd: string, branch: string, startRef: string): Promise<void>;
+  createAndSwitchBranch(cwd: string, branch: string, startRef: string): Promise<void>;
+  switchBranch(cwd: string, branch: string): Promise<void>;
+  deleteLocalBranch(cwd: string, branch: string): Promise<void>;
+  syncBranchFromRemote(cwd: string, remote: string, branch: string): Promise<void>;
 }
