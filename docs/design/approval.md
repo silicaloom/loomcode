@@ -117,8 +117,9 @@ approval, the story-start approval gate, and the simple AI write guard.
   base branch. Any error after switching to the approval branch (inspecting,
   reading, writing, committing, or resolving the branch head) returns to the
   active base branch, restores the previous record bytes when no commit
-  succeeded, deletes a branch created by this run, and reports cleanup
-  problems.
+  succeeded, deletes a branch created by this run when no commit succeeded, and
+  reports cleanup problems. Once a commit succeeds, a branch created by this
+  run is kept so push and pull-request retries can resume.
 - Idempotent retry: if the existing tracked record already equals the desired
   record (ignoring CRLF vs LF line endings), no unmerged pending approval
   branch remains, and the record is committed clean on the base branch, no
@@ -144,7 +145,10 @@ approval, the story-start approval gate, and the simple AI write guard.
   `hash-object --path=<path>`, which applies checkout filters and ignores
   `assume-unchanged`/`skip-worktree` index flags), otherwise the check fails
   closed so a local-only record cannot report approval that clones would not
-  see. It is exposed as
+  see. When the derived state is `approved`, every target must also pass the
+  same committed-clean check, so an untracked or ignored worktree copy cannot
+  satisfy the approval gate when the committed target differs; ordinary
+  worktree drift still reports `stale`. It is exposed as
   `loomcode approval-status`: it prints the derived state and drifted files and
   exits 0 only for `approved`. It is kept separate from the developer-only
   `loomcode approve` subcommand so agent flows can call it without triggering

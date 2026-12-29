@@ -109,7 +109,7 @@ describe("app/approve", () => {
       { cwd: ROOT, path: APPROVAL_FILE, message: "chore: record LoomCode approval" },
     ]);
     assert.deepEqual(git.calls.createAndSwitchBranch, [
-      { cwd: ROOT, branch: APPROVAL_BRANCH, startRef: "release/v0.1.0" },
+      { cwd: ROOT, branch: APPROVAL_BRANCH, startRef: "refs/heads/release/v0.1.0" },
     ]);
     assert.deepEqual(git.calls.pushBranch, [
       { cwd: ROOT, remote: "origin", branch: APPROVAL_BRANCH },
@@ -591,6 +591,30 @@ describe("app/approve", () => {
     assert.equal(check.ok, false);
     if (check.ok) return;
     assert.match(check.message, /loomcode\.approvals\.json.*not committed/i);
+  });
+
+  it("fails closed when an approved target is not committed clean", async () => {
+    const { git, deps } = setup();
+    assert.equal((await approveProject(deps, ROOT)).ok, true);
+    git.dirtyFiles.add("docs/backlog.md");
+    const dirty = await checkApproval(deps, ROOT);
+    assert.equal(dirty.ok, false);
+    if (dirty.ok) return;
+    assert.match(
+      dirty.message,
+      /docs\/backlog\.md is not committed to the current branch; commit it before relying on approval/,
+    );
+
+    const untracked = setup();
+    assert.equal((await approveProject(untracked.deps, ROOT)).ok, true);
+    untracked.git.trackedFiles.delete("docs/requirements.md");
+    const untrackedResult = await checkApproval(untracked.deps, ROOT);
+    assert.equal(untrackedResult.ok, false);
+    if (untrackedResult.ok) return;
+    assert.match(
+      untrackedResult.message,
+      /docs\/requirements\.md is not committed to the current branch/,
+    );
   });
 
   it("fails closed when the approval record does not match HEAD", async () => {

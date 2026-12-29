@@ -162,6 +162,16 @@ export async function checkApproval(
     contents[target] = loadedTarget.content;
   }
   const state = deriveApprovalState(loaded.record, contents);
+  if (loaded.record !== null && state.status === "approved") {
+    for (const target of APPROVAL_TARGETS) {
+      if (!(await git.isFileCommittedClean(root, target))) {
+        return {
+          ok: false,
+          message: `${target} is not committed to the current branch; commit it before relying on approval.`,
+        };
+      }
+    }
+  }
   return {
     ok: true,
     root,
@@ -531,7 +541,7 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
       );
       createdLocalApprovalBranch = true;
     } else {
-      await git.createAndSwitchBranch(root, APPROVAL_BRANCH, baseBranch);
+      await git.createAndSwitchBranch(root, APPROVAL_BRANCH, `refs/heads/${baseBranch}`);
       createdLocalApprovalBranch = true;
     }
   } catch (error) {
