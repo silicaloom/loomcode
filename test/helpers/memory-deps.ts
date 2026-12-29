@@ -6,7 +6,9 @@ import type {
   MergePullRequestInput,
   PullRequestRef,
 } from "../../src/ports/github.ts";
+import type { ClockPort } from "../../src/ports/clock.ts";
 import type { GitCommit, GitPort, GitRemote, GitTag } from "../../src/ports/git.ts";
+import type { ProcessPort, ProcessResult } from "../../src/ports/process.ts";
 
 function stripTrailingSlash(path: string): string {
   return path.length > 1 && path.endsWith("/") ? path.slice(0, -1) : path;
@@ -510,5 +512,55 @@ export class InMemoryGitHub implements GitHubPort {
     if (index !== -1) {
       this.openPullRequests.splice(index, 1);
     }
+  }
+}
+
+export class InMemoryClock implements ClockPort {
+  current: string;
+
+  constructor(current = "2026-12-29T08:00:00.000Z") {
+    this.current = current;
+  }
+
+  now(): string {
+    return this.current;
+  }
+}
+
+export interface InMemoryProcessStep {
+  result?: Partial<ProcessResult>;
+  error?: string;
+  after?: () => void | Promise<void>;
+}
+
+export class InMemoryProcess implements ProcessPort {
+  readonly calls: Array<{ cwd: string; command: string }> = [];
+  private readonly steps = new Map<string, InMemoryProcessStep[]>();
+  defaultExitCode: number | null = 0;
+
+  on(command: string, step: InMemoryProcessStep): this {
+    const queue = this.steps.get(command) ?? [];
+    queue.push(step);
+    this.steps.set(command, queue);
+    return this;
+  }
+
+  async run(cwd: string, command: string): Promise<ProcessResult> {
+    this.calls.push({ cwd, command });
+    const queue = this.steps.get(command);
+    const step = queue?.shift();
+    if (step?.after !== undefined) {
+      await step.after();
+    }
+    if (step?.error !== undefined) {
+      throw new Error(step.error);
+    }
+    const exitCode =
+      step?.result?.exitCode !== undefined ? step.result.exitCode : this.defaultExitCode;
+    return {
+      exitCode,
+      stdoutDigest: step?.result?.stdoutDigest ?? "a".repeat(64),
+      stderrDigest: step?.result?.stderrDigest ?? "b".repeat(64),
+    };
   }
 }

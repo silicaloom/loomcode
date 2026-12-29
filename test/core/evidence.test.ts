@@ -1,0 +1,329 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import type { Check } from "../../src/core/config.ts";
+import {
+  isVerificationPassed,
+  parseVerificationEvidence,
+  serializeVerificationEvidence,
+  validateVerificationEvidence,
+  type VerificationEvidence,
+} from "../../src/core/evidence.ts";
+
+const COMMIT = "1".repeat(40);
+const OTHER_COMMIT = "9".repeat(40);
+const CONFIG_HASH = "2".repeat(64);
+const OTHER_HASH = "8".repeat(64);
+const STDOUT_DIGEST = "3".repeat(64);
+const STDERR_DIGEST = "4".repeat(64);
+const RECORDED_AT = "2026-12-29T08:00:00.000Z";
+
+const CHECKS: Check[] = [
+  { name: "test", kind: "test", command: "npm test" },
+  { name: "lint", kind: "lint", command: "npm run lint" },
+];
+
+function evidence(overrides: Partial<VerificationEvidence> = {}): VerificationEvidence {
+  return {
+    schemaVersion: 1,
+    storyId: 6,
+    commit: COMMIT,
+    configHash: CONFIG_HASH,
+    recordedAt: RECORDED_AT,
+    checks: [
+      {
+        name: "test",
+        kind: "test",
+        command: "npm test",
+        exitCode: 0,
+        stdoutDigest: STDOUT_DIGEST,
+        stderrDigest: STDERR_DIGEST,
+      },
+      {
+        name: "lint",
+        kind: "lint",
+        command: "npm run lint",
+        exitCode: 0,
+        stdoutDigest: STDOUT_DIGEST,
+        stderrDigest: STDERR_DIGEST,
+      },
+    ],
+    ...overrides,
+  };
+}
+
+function rawEvidence(): Record<string, unknown> {
+  return JSON.parse(JSON.stringify(evidence())) as Record<string, unknown>;
+}
+
+function parseMutation(mutate: (raw: Record<string, unknown>) => void): ReturnType<
+  typeof parseVerificationEvidence
+> {
+  const raw = rawEvidence();
+  mutate(raw);
+  return parseVerificationEvidence(JSON.stringify(raw));
+}
+
+function checkMutation(
+  mutate: (check: Record<string, unknown>) => void,
+): ReturnType<typeof parseVerificationEvidence> {
+  return parseMutation((raw) => {
+    mutate(rawCheckEntry(raw, 0));
+  });
+}
+
+function rawCheckEntry(raw: Record<string, unknown>, index: number): Record<string, unknown> {
+  return (raw.checks as Record<string, unknown>[])[index] as Record<string, unknown>;
+}
+
+function expected(overrides: Partial<{ commit: string; configHash: string; checks: Check[] }> = {}) {
+  return {
+    commit: overrides.commit ?? COMMIT,
+    configHash: overrides.configHash ?? CONFIG_HASH,
+    checks: overrides.checks ?? CHECKS,
+  };
+}
+
+describe("core/evidence verification records", () => {
+  it("serializes canonically with a trailing newline and parses round-trips", () => {
+    const text = serializeVerificationEvidence(evidence());
+    assert.equal(
+      text,
+      `${JSON.stringify(
+        {
+          schemaVersion: 1,
+          storyId: 6,
+          commit: COMMIT,
+          configHash: CONFIG_HASH,
+          recordedAt: RECORDED_AT,
+          checks: [
+            {
+              name: "test",
+              kind: "test",
+              command: "npm test",
+              exitCode: 0,
+              stdoutDigest: STDOUT_DIGEST,
+              stderrDigest: STDERR_DIGEST,
+            },
+            {
+              name: "lint",
+              kind: "lint",
+              command: "npm run lint",
+              exitCode: 0,
+              stdoutDigest: STDOUT_DIGEST,
+              stderrDigest: STDERR_DIGEST,
+            },
+          ],
+        },
+        null,
+        2,
+      )}\n`,
+    );
+
+    const parsed = parseVerificationEvidence(text);
+    assert.equal(parsed.ok, true);
+    if (!parsed.ok) return;
+    assert.deepEqual(parsed.evidence, evidence());
+    assert.equal(serializeVerificationEvidence(parsed.evidence), text);
+  });
+
+  it("accepts null exit codes for signal-terminated checks", () => {
+    const raw = rawEvidence();
+    rawCheckEntry(raw, 0).exitCode = null;
+    const parsed = parseVerificationEvidence(JSON.stringify(raw));
+    assert.equal(parsed.ok, true);
+    if (!parsed.ok) return;
+    assert.equal(parsed.evidence.checks[0]?.exitCode, null);
+  });
+
+  it("rejects malformed envelopes and unsupported versions", () => {
+    assert.equal(parseVerificationEvidence("{").ok, false);
+    assert.equal(parseVerificationEvidence("[]").ok, false);
+    assert.equal(parseVerificationEvidence("null").ok, false);
+
+    const cases: Array<[string, (raw: Record<string, unknown>) => void, RegExp]> = [
+      ["unknown top-level field", (raw) => (raw.extra = true), /unknown field.*extra/i],
+      ["missing commit", (raw) => delete raw.commit, /missing field.*commit/i],
+      ["schema version 2", (raw) => (raw.schemaVersion = 2), /schemaVersion/],
+      ["zero story id", (raw) => (raw.storyId = 0), /storyId/],
+      ["non-integer story id", (raw) => (raw.storyId = 1.5), /storyId/],
+      ["string story id", (raw) => (raw.storyId = "6"), /storyId/],
+      ["uppercase commit", (raw) => (raw.commit = COMMIT.toUpperCase()), /commit/],
+      ["short commit", (raw) => (raw.commit = "1".repeat(39)), /commit/],
+      ["non-hex commit", (raw) => (raw.commit = "g".repeat(40)), /commit/],
+      ["uppercase config hash", (raw) => (raw.configHash = CONFIG_HASH.toUpperCase()), /configHash/],
+      ["short config hash", (raw) => (raw.configHash = "2".repeat(63)), /configHash/],
+      ["non-UTC timestamp", (raw) => (raw.recordedAt = "2026-12-29T08:00:00+00:00"), /recordedAt/],
+      ["date-only timestamp", (raw) => (raw.recordedAt = "2026-12-29"), /recordedAt/],
+      ["impossible timestamp", (raw) => (raw.recordedAt = "2026-13-45T99:00:00Z"), /recordedAt/],
+      ["non-string timestamp", (raw) => (raw.recordedAt = 123), /recordedAt/],
+      ["empty checks", (raw) => (raw.checks = []), /checks/i],
+      ["non-array checks", (raw) => (raw.checks = {}), /checks/i],
+      ["non-object check", (raw) => ((raw.checks as unknown[])[0] = "test"), /checks\[0\]/],
+    ];
+    for (const [label, mutate, pattern] of cases) {
+      const parsed = parseMutation(mutate);
+      assert.equal(parsed.ok, false, `${label} should be rejected`);
+      if (parsed.ok) continue;
+      assert.match(parsed.error, pattern, `${label}: ${parsed.error}`);
+    }
+  });
+
+  it("rejects malformed check results", () => {
+    const cases: Array<[string, (check: Record<string, unknown>) => void, RegExp]> = [
+      ["unknown field", (check) => (check.extra = 1), /checks\[0\].*unknown field/i],
+      ["missing command", (check) => delete check.command, /checks\[0\].*missing field.*command/i],
+      ["empty name", (check) => (check.name = "  "), /checks\[0\].*name/],
+      ["invalid kind", (check) => (check.kind = "deploy"), /checks\[0\].*kind/],
+      ["non-test kind", (check) => (check.kind = "manual"), /checks\[0\].*kind/],
+      ["empty command", (check) => (check.command = ""), /checks\[0\].*command/],
+      ["string exit code", (check) => (check.exitCode = "0"), /checks\[0\].*exitCode/],
+      ["fractional exit code", (check) => (check.exitCode = 1.5), /checks\[0\].*exitCode/],
+      ["negative exit code", (check) => (check.exitCode = -1), /checks\[0\].*exitCode/],
+      ["oversized exit code", (check) => (check.exitCode = 256), /checks\[0\].*exitCode/],
+      ["uppercase stdout digest", (check) => (check.stdoutDigest = STDOUT_DIGEST.toUpperCase()), /checks\[0\].*stdoutDigest/],
+      ["short stderr digest", (check) => (check.stderrDigest = "4".repeat(63)), /checks\[0\].*stderrDigest/],
+    ];
+    for (const [label, mutate, pattern] of cases) {
+      const parsed = checkMutation(mutate);
+      assert.equal(parsed.ok, false, `${label} should be rejected`);
+      if (parsed.ok) continue;
+      assert.match(parsed.error, pattern, `${label}: ${parsed.error}`);
+    }
+
+    const duplicate = parseMutation((raw) => {
+      rawCheckEntry(raw, 1).name = "test";
+    });
+    assert.equal(duplicate.ok, false);
+    if (!duplicate.ok) {
+      assert.match(duplicate.error, /duplicate check name.*test/i);
+    }
+  });
+
+  it("derives pass state only when every check exited with zero", () => {
+    assert.equal(isVerificationPassed(evidence()), true);
+    const failed = evidence();
+    failed.checks[1] = { ...(failed.checks[1] as VerificationEvidence["checks"][number]), exitCode: 2 };
+    assert.equal(isVerificationPassed(failed), false);
+    const signalled = evidence();
+    signalled.checks[0] = {
+      ...(signalled.checks[0] as VerificationEvidence["checks"][number]),
+      exitCode: null,
+    };
+    assert.equal(isVerificationPassed(signalled), false);
+  });
+
+  it("validates evidence against the expected commit, config hash, and checks", () => {
+    assert.deepEqual(validateVerificationEvidence(evidence(), expected()), { ok: true });
+
+    const cases: Array<[string, VerificationEvidence, Parameters<typeof expected>[0], string]> = [
+      [
+        "commit mismatch",
+        evidence(),
+        { commit: OTHER_COMMIT },
+        "commit-mismatch",
+      ],
+      [
+        "config mismatch",
+        evidence(),
+        { configHash: OTHER_HASH },
+        "config-mismatch",
+      ],
+      [
+        "check command mismatch",
+        evidence(),
+        { checks: [{ name: "test", kind: "test", command: "npm run test" }, CHECKS[1] as Check] },
+        "checks-mismatch",
+      ],
+      [
+        "check kind mismatch",
+        evidence(),
+        { checks: [{ name: "test", kind: "lint", command: "npm test" }, CHECKS[1] as Check] },
+        "checks-mismatch",
+      ],
+      [
+        "check name mismatch",
+        evidence(),
+        { checks: [{ name: "unit", kind: "test", command: "npm test" }, CHECKS[1] as Check] },
+        "checks-mismatch",
+      ],
+      [
+        "reordered checks",
+        evidence(),
+        { checks: [CHECKS[1] as Check, CHECKS[0] as Check] },
+        "checks-mismatch",
+      ],
+      [
+        "missing configured check",
+        evidence(),
+        { checks: [CHECKS[0] as Check] },
+        "checks-mismatch",
+      ],
+      [
+        "extra configured check",
+        evidence(),
+        {
+          checks: [
+            CHECKS[0] as Check,
+            CHECKS[1] as Check,
+            { name: "format", kind: "format", command: "npm run format" },
+          ],
+        },
+        "checks-mismatch",
+      ],
+    ];
+
+    for (const [label, value, expectedInput, reason] of cases) {
+      const result = validateVerificationEvidence(value, expected(expectedInput));
+      assert.equal(result.ok, false, `${label} should fail validation`);
+      if (result.ok) continue;
+      assert.equal(result.reason, reason, `${label}: ${result.message}`);
+      assert.ok(result.message.length > 0);
+    }
+
+    const failed = evidence();
+    failed.checks[0] = { ...(failed.checks[0] as VerificationEvidence["checks"][number]), exitCode: 1 };
+    const failedResult = validateVerificationEvidence(failed, expected());
+    assert.equal(failedResult.ok, false);
+    if (!failedResult.ok) {
+      assert.equal(failedResult.reason, "failed-checks");
+      assert.match(failedResult.message, /test/);
+    }
+
+    const signalled = evidence();
+    signalled.checks[1] = { ...(signalled.checks[1] as VerificationEvidence["checks"][number]), exitCode: null };
+    const signalledResult = validateVerificationEvidence(signalled, expected());
+    assert.equal(signalledResult.ok, false);
+    if (!signalledResult.ok) {
+      assert.equal(signalledResult.reason, "failed-checks");
+      assert.match(signalledResult.message, /lint/);
+    }
+  });
+
+  it("reports commit, config, and checks mismatches before failed checks", () => {
+    const failed = evidence({ commit: OTHER_COMMIT });
+    failed.checks[0] = { ...(failed.checks[0] as VerificationEvidence["checks"][number]), exitCode: 1 };
+    const commitResult = validateVerificationEvidence(failed, expected());
+    assert.equal(commitResult.ok, false);
+    if (!commitResult.ok) {
+      assert.equal(commitResult.reason, "commit-mismatch");
+    }
+
+    const configResult = validateVerificationEvidence(
+      failed,
+      expected({ commit: OTHER_COMMIT, configHash: OTHER_HASH }),
+    );
+    assert.equal(configResult.ok, false);
+    if (!configResult.ok) {
+      assert.equal(configResult.reason, "config-mismatch");
+    }
+
+    const checksResult = validateVerificationEvidence(
+      evidence({ commit: OTHER_COMMIT, configHash: OTHER_HASH }),
+      expected({ commit: OTHER_COMMIT, configHash: OTHER_HASH, checks: [CHECKS[0] as Check] }),
+    );
+    assert.equal(checksResult.ok, false);
+    if (!checksResult.ok) {
+      assert.equal(checksResult.reason, "checks-mismatch");
+    }
+  });
+});
