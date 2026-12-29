@@ -1,9 +1,12 @@
+import { ClockSystem } from "./adapters/clock-system.ts";
 import { FsNode } from "./adapters/fs-node.ts";
 import { GhCli } from "./adapters/gh-cli.ts";
+import { ProcessNode } from "./adapters/process-node.ts";
 import { GitCli } from "./adapters/git-cli.ts";
 import { approveProject, checkApproval } from "./app/approve.ts";
 import { initProject } from "./app/init.ts";
 import { startStory, type StoryOptions } from "./app/story.ts";
+import { verifyStory } from "./app/verify.ts";
 import type { CheckInput } from "./core/config.ts";
 
 const USAGE = [
@@ -14,6 +17,7 @@ const USAGE = [
   "  approve          Record content-hash approval (developer-only)",
   "  approval-status  Report derived approval state (read-only)",
   "  story            Start the next backlog story on a task branch",
+  "  verify           Run configured checks on a clean tree and record evidence",
   "",
   "Init options:",
   "  --check <kind>:<name>=<shell command>    Record a confirmed check (repeatable)",
@@ -238,6 +242,46 @@ async function runStory(args: string[]): Promise<number> {
   return 0;
 }
 
+async function runVerify(args: string[]): Promise<number> {
+  const optionError = rejectOptions(args);
+  if (optionError !== null) {
+    process.stderr.write(`Error: ${optionError}\n${USAGE}\n`);
+    return 1;
+  }
+
+  const result = await verifyStory(
+    {
+      fs: new FsNode(),
+      git: new GitCli(),
+      runner: new ProcessNode(),
+      clock: new ClockSystem(),
+    },
+    process.cwd(),
+  );
+
+  if (result.checks !== undefined) {
+    for (const check of result.checks) {
+      const status = check.exitCode === null ? "terminated by signal" : `exit ${check.exitCode}`;
+      process.stdout.write(`  check ${check.name} (${check.kind}): ${status}\n`);
+    }
+  }
+  if (!result.ok) {
+    process.stderr.write(`Error: ${result.message}\n`);
+    return 1;
+  }
+
+  const lines = [
+    `Verified story ${result.storyId} at ${result.evidence.commit}`,
+    `  config ${result.evidence.configHash}`,
+    ...result.checks.map(
+      (check) => `  check ${check.name} (${check.kind}): exit ${check.exitCode}`,
+    ),
+    `  evidence ${result.evidencePath}`,
+  ];
+  process.stdout.write(`${lines.join("\n")}\n`);
+  return 0;
+}
+
 async function main(argv: string[]): Promise<number> {
   const [command, ...args] = argv;
   if (command === "init") {
@@ -251,6 +295,9 @@ async function main(argv: string[]): Promise<number> {
   }
   if (command === "story") {
     return runStory(args);
+  }
+  if (command === "verify") {
+    return runVerify(args);
   }
   process.stderr.write(`${USAGE}\n`);
   return 1;

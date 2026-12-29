@@ -145,10 +145,6 @@ describe("cli verify e2e", () => {
         },
       ],
     });
-    assert.match(
-      await readFile(join(dir, ".loomcode/evidence/6/verification.json"), "utf8"),
-      new RegExp(`${JSON.stringify(evidence, null, 2).slice(0, 20)}\n`),
-    );
     assert.equal(
       await readFile(join(dir, ".loomcode/evidence/6/verification.json"), "utf8"),
       serializeVerificationEvidence(evidence),
@@ -181,7 +177,7 @@ describe("cli verify e2e", () => {
     await writeFile(join(dir, "untracked.txt"), "dirty\n");
     const dirty = await runCli(dir, "verify");
     assert.equal(dirty.code, 1);
-    assert.match(dirty.stderr, /Error:.*clean/i);
+    assert.match(dirty.stderr, /Error:.*uncommitted changes/i);
 
     assert.equal((await runGit(["add", "."], dir)).code, 0);
     assert.equal((await runGit(["commit", "-q", "-m", "dirty"], dir)).code, 0);

@@ -7,12 +7,7 @@ import {
   type VerificationEvidence,
 } from "../../src/core/evidence.ts";
 import type { FsEntryKind } from "../../src/ports/fs.ts";
-import {
-  InMemoryClock,
-  InMemoryFs,
-  InMemoryGit,
-  InMemoryProcess,
-} from "../helpers/memory-deps.ts";
+import { InMemoryClock, InMemoryFs, InMemoryGit, InMemoryProcess } from "../helpers/memory-deps.ts";
 
 const ROOT = "/repo";
 const HEAD_SHA = "1".repeat(40);
@@ -112,12 +107,9 @@ function setup(options: SetupOptions = {}) {
   if (options.root === null) {
     (git as { root: string | null }).root = null;
   }
-  if (options.workingTreeClean === undefined) {
-    git.workingTreeClean = true;
-  }
   const process = options.process ?? new InMemoryProcess();
   const clock = new InMemoryClock("2026-12-29T08:00:00.000Z");
-  const deps: VerifyDeps = { fs, git, process, clock };
+  const deps: VerifyDeps = { fs, git, runner: process, clock };
   return { fs, git, process, clock, deps };
 }
 
@@ -242,7 +234,7 @@ describe("app/verify", () => {
     const result = await verifyStory(deps, ROOT);
     assert.equal(result.ok, false);
     if (result.ok) return;
-    assert.match(result.message, /clean/i);
+    assert.match(result.message, /uncommitted changes/i);
     assert.equal(process.calls.length, 0);
     assert.equal(fs.file(EVIDENCE_PATH), undefined);
   });
@@ -251,8 +243,16 @@ describe("app/verify", () => {
     const cases: Array<[string, SetupOptions, RegExp]> = [
       ["missing config", { configText: null }, /loomcode\.config\.json/i],
       ["invalid JSON", { configText: "{" }, /loomcode\.config\.json/i],
-      ["unknown field", { configText: CONFIG_TEXT.replace('"secretScan": true,', '"secretScan": true, "x": 1,') }, /loomcode\.config\.json/i],
-      ["empty checks", { configText: CONFIG_TEXT.replace(/"checks": \[[\s\S]*?\],/, '"checks": [],') }, /check/i],
+      [
+        "unknown field",
+        { configText: CONFIG_TEXT.replace('"secretScan": true,', '"secretScan": true, "x": 1,') },
+        /loomcode\.config\.json/i,
+      ],
+      [
+        "empty checks",
+        { configText: CONFIG_TEXT.replace(/"checks": \[[\s\S]*?\],/, '"checks": [],') },
+        /check/i,
+      ],
     ];
     for (const [label, options, pattern] of cases) {
       const { deps, fs, process } = setup(options);
@@ -313,7 +313,7 @@ describe("app/verify", () => {
     const result = await verifyStory(deps, ROOT);
     assert.equal(result.ok, false);
     if (result.ok) return;
-    assert.match(result.message, /npm test/);
+    assert.match(result.message, /test \(terminated by signal\)/);
     assert.match(result.message, /signal/i);
     const evidence = snapshotEvidence(fs);
     assert.equal(evidence.checks[0]?.exitCode, null);
@@ -384,18 +384,7 @@ describe("app/verify", () => {
     const { fs, deps } = setup({ process });
     process.on("npm test", {
       after: async () => {
-        await fs.writeFile(
-          `${ROOT}/.loomcode/state.json`,
-          stateJson({
-            activeStory: {
-              id: 6,
-              title: "Plugin verification",
-              type: "behavior",
-              branch: BRANCH,
-            },
-            releaseRun: { status: "in-progress" },
-          }),
-        );
+        await fs.writeFile(`${ROOT}/.loomcode/state.json`, "{corrupted state");
       },
     });
     const result = await verifyStory(deps, ROOT);
@@ -549,5 +538,152 @@ describe("app/verify", () => {
     const evidence = snapshotEvidence(fs);
     assert.equal(evidence.checks.length, 2);
     assert.equal(evidence.checks[1]?.exitCode, 0);
+  });
+});
+
+describe("app/verify helper edge cases", () => {
+  it("fails closed on branch, clean-tree, HEAD, and config errors at every stage", async () => {
+    const branchError = setup();
+    branchError.git.calls.getCurrentBranch.pop();
+    branchError.git.getCurrentBranch = async () => {
+      throw new Error("branch boom");
+    };
+    const branchResult = await verifyStory(branchError.deps, ROOT);
+    assert.equal(branchResult.ok, false);
+    if (!branchResult.ok) assert.match(branchResult.message, /branch boom/);
+
+    const cleanError = setup();
+    cleanError.git.isWorkingTreeClean = async () => {
+      throw new Error("clean boom");
+    };
+    const cleanResult = await verifyStory(cleanError.deps, ROOT);
+    assert.equal(cleanResult.ok, false);
+    if (!cleanResult.ok) assert.match(cleanResult.message, /clean boom/);
+
+    const headError = setup();
+    const originalResolve = headError.git.resolveRef.bind(headError.git);
+    headError.git.resolveRef = async (cwd, ref) => {
+      if (ref === "HEAD") throw new Error("head boom");
+      return originalResolve(cwd, ref);
+    };
+    const headResult = await verifyStory(headError.deps, ROOT);
+    assert.equal(headResult.ok, false);
+    if (!headResult.ok) assert.match(headResult.message, /head boom/);
+
+    const missingRoot = setup();
+    missingRoot.git.getRepositoryRoot = async () => {
+      throw new Error("root boom");
+    };
+    const rootResult = await verifyStory(missingRoot.deps, ROOT);
+    assert.equal(rootResult.ok, false);
+    if (!rootResult.ok) assert.match(rootResult.message, /root boom/);
+
+    const reReadHeadMissing = new InMemoryProcess();
+    const afterMiss = setup({ process: reReadHeadMissing });
+    reReadHeadMissing.on("npm test", {
+      after: () => {
+        afterMiss.git.refs.delete("HEAD");
+      },
+    });
+    const afterResult = await verifyStory(afterMiss.deps, ROOT);
+    assert.equal(afterResult.ok, false);
+    if (!afterResult.ok) assert.match(afterResult.message, /HEAD/);
+
+    const reReadConfigInvalid = new InMemoryProcess();
+    const afterConfig = setup({ process: reReadConfigInvalid });
+    reReadConfigInvalid.on("npm test", {
+      after: async () => {
+        await afterConfig.fs.writeFile(`${ROOT}/loomcode.config.json`, "{invalid");
+      },
+    });
+    const afterConfigResult = await verifyStory(afterConfig.deps, ROOT);
+    assert.equal(afterConfigResult.ok, false);
+
+    const afterStateThrows = new InMemoryProcess();
+    const afterState = setup({ process: afterStateThrows });
+    const originalAfterStateRead = afterState.fs.readFile.bind(afterState.fs);
+    let stateReads = 0;
+    afterState.fs.readFile = async (path: string) => {
+      if (path.endsWith(".loomcode/state.json")) {
+        stateReads += 1;
+        if (stateReads > 1) throw new Error("state re-read boom");
+      }
+      return originalAfterStateRead(path);
+    };
+    const afterStateResult = await verifyStory(afterState.deps, ROOT);
+    assert.equal(afterStateResult.ok, false);
+    if (!afterStateResult.ok) assert.match(afterStateResult.message, /state re-read boom/);
+
+    const afterCleanThrows = new InMemoryProcess();
+    const afterClean = setup({ process: afterCleanThrows });
+    let cleanCalls = 0;
+    afterClean.git.isWorkingTreeClean = async () => {
+      cleanCalls += 1;
+      if (cleanCalls > 1) throw new Error("clean recheck boom");
+      return true;
+    };
+    afterCleanThrows.on("npm test", {});
+    const afterCleanResult = await verifyStory(afterClean.deps, ROOT);
+    assert.equal(afterCleanResult.ok, false);
+    if (!afterCleanResult.ok) assert.match(afterCleanResult.message, /clean recheck boom/);
+
+    const afterHeadThrows = new InMemoryProcess();
+    const afterHead = setup({ process: afterHeadThrows });
+    const originalAfterHead = afterHead.git.resolveRef.bind(afterHead.git);
+    let headCalls = 0;
+    afterHead.git.resolveRef = async (cwd, ref) => {
+      if (ref === "HEAD") {
+        headCalls += 1;
+        if (headCalls > 1) throw new Error("head recheck boom");
+      }
+      return originalAfterHead(cwd, ref);
+    };
+    const afterHeadResult = await verifyStory(afterHead.deps, ROOT);
+    assert.equal(afterHeadResult.ok, false);
+    if (!afterHeadResult.ok) assert.match(afterHeadResult.message, /head recheck boom/);
+
+    const configReadThrows = setup();
+    const originalConfigRead = configReadThrows.fs.readFile.bind(configReadThrows.fs);
+    configReadThrows.fs.readFile = async (path: string) => {
+      if (path.endsWith("loomcode.config.json")) throw new Error("config read boom");
+      return originalConfigRead(path);
+    };
+    const configReadResult = await verifyStory(configReadThrows.deps, ROOT);
+    assert.equal(configReadResult.ok, false);
+    if (!configReadResult.ok) assert.match(configReadResult.message, /config read boom/);
+
+    const evidenceInspectThrows = setup();
+    const originalKind = evidenceInspectThrows.fs.entryKind.bind(evidenceInspectThrows.fs);
+    evidenceInspectThrows.fs.entryKind = async (path: string) => {
+      if (path.endsWith(".loomcode/evidence/6")) throw new Error("kind boom");
+      return originalKind(path);
+    };
+    const kindResult = await verifyStory(evidenceInspectThrows.deps, ROOT);
+    assert.equal(kindResult.ok, false);
+    if (!kindResult.ok) assert.match(kindResult.message, /kind boom/);
+
+    const writeFails = setup();
+    const originalWrite = writeFails.fs.writeFile.bind(writeFails.fs);
+    writeFails.fs.writeFile = async () => {
+      throw new Error("write boom");
+    };
+    void originalWrite;
+    const writeResult = await verifyStory(writeFails.deps, ROOT);
+    assert.equal(writeResult.ok, false);
+    if (!writeResult.ok) assert.match(writeResult.message, /write boom/);
+
+    const readBackThrows = setup();
+    const originalReadBack = readBackThrows.fs.readFile.bind(readBackThrows.fs);
+    let evidenceReads = 0;
+    readBackThrows.fs.readFile = async (path: string) => {
+      if (path.endsWith("verification.json")) {
+        evidenceReads += 1;
+        if (evidenceReads > 0) throw new Error("readback boom");
+      }
+      return originalReadBack(path);
+    };
+    const readBackResult = await verifyStory(readBackThrows.deps, ROOT);
+    assert.equal(readBackResult.ok, false);
+    if (!readBackResult.ok) assert.match(readBackResult.message, /readback boom/);
   });
 });

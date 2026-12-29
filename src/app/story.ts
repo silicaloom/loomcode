@@ -1,12 +1,9 @@
 import { parseConfig, type LoomCodeConfig } from "../core/config.ts";
 import {
   completedStoryIds,
-  createEmptyState,
   parseBacklog,
-  parseState,
   selectCompletionBaseTag,
   selectNextStory,
-  serializeState,
   storyTaskBranchName,
   type BacklogStory,
   type LoomCodeState,
@@ -21,6 +18,11 @@ import type { FsPort } from "../ports/fs.ts";
 import type { GitPort, GitTag } from "../ports/git.ts";
 import { checkApproval } from "./approve.ts";
 import { selectGitHubRemote } from "./github-remote.ts";
+import {
+  readRequiredFile,
+  readState as readStateFile,
+  writeState as writeStateFile,
+} from "./state-file.ts";
 
 export interface StoryDeps {
   fs: FsPort;
@@ -70,8 +72,6 @@ interface NextStoryResult {
 
 const CONFIG_FILE = "loomcode.config.json";
 const BACKLOG_FILE = "docs/backlog.md";
-const STATE_DIR = ".loomcode";
-const STATE_FILE = ".loomcode/state.json";
 const MAIN_BRANCH = "main";
 
 function errorDetail(error: unknown): string {
@@ -80,83 +80,6 @@ function errorDetail(error: unknown): string {
 
 function fail(message: string): StoryFailure {
   return { ok: false, message };
-}
-
-async function readRequiredFile(
-  fs: FsPort,
-  root: string,
-  relativePath: string,
-  context: string,
-): Promise<{ ok: true; content: string } | StoryFailure> {
-  const segments = relativePath.split("/");
-  let prefix = root;
-  for (const segment of segments.slice(0, -1)) {
-    prefix = `${prefix}/${segment}`;
-    const kind = await fs.entryKind(prefix);
-    if (kind === "missing") {
-      return fail(`${context}: missing required file ${relativePath}.`);
-    }
-    if (kind !== "directory") {
-      return fail(
-        `${context}: ${relativePath} must be a regular file (found ${kind} in directory component).`,
-      );
-    }
-  }
-  const path = `${root}/${relativePath}`;
-  const kind = await fs.entryKind(path);
-  if (kind === "missing") {
-    return fail(`${context}: missing required file ${relativePath}.`);
-  }
-  if (kind !== "file") {
-    return fail(`${context}: ${relativePath} must be a regular file (found ${kind}).`);
-  }
-  return { ok: true, content: await fs.readFile(path) };
-}
-
-async function readState(
-  fs: FsPort,
-  root: string,
-): Promise<{ ok: true; state: LoomCodeState } | StoryFailure> {
-  const dirKind = await fs.entryKind(`${root}/${STATE_DIR}`);
-  if (dirKind === "missing") {
-    return { ok: true, state: createEmptyState() };
-  }
-  if (dirKind !== "directory") {
-    return fail(`Invalid ${STATE_DIR}: expected a directory but found ${dirKind}.`);
-  }
-  const path = `${root}/${STATE_FILE}`;
-  const fileKind = await fs.entryKind(path);
-  if (fileKind === "missing") {
-    return { ok: true, state: createEmptyState() };
-  }
-  if (fileKind !== "file") {
-    return fail(`Invalid ${STATE_FILE}: expected a regular file but found ${fileKind}.`);
-  }
-  const parsed = parseState(await fs.readFile(path));
-  if (!parsed.ok) {
-    return fail(`Invalid ${STATE_FILE}: ${parsed.error}`);
-  }
-  return { ok: true, state: parsed.state };
-}
-
-async function writeState(
-  fs: FsPort,
-  root: string,
-  state: LoomCodeState,
-): Promise<{ ok: true } | StoryFailure> {
-  const dirPath = `${root}/${STATE_DIR}`;
-  try {
-    const dirKind = await fs.entryKind(dirPath);
-    if (dirKind === "missing") {
-      await fs.mkdir(dirPath);
-    } else if (dirKind !== "directory") {
-      return fail(`Invalid ${STATE_DIR}: expected a directory but found ${dirKind}.`);
-    }
-    await fs.writeFile(`${root}/${STATE_FILE}`, serializeState(state));
-  } catch (error) {
-    return fail(`Failed to write ${STATE_FILE}: ${errorDetail(error)}`);
-  }
-  return { ok: true };
 }
 
 async function loadTargetInputs(
@@ -440,11 +363,11 @@ export async function startStory(
 
   let state: LoomCodeState;
   try {
-    const loadedState = await readState(fs, root);
+    const loadedState = await readStateFile(fs, root);
     if (!loadedState.ok) return loadedState;
     state = loadedState.state;
   } catch (error) {
-    return fail(`Cannot read ${STATE_FILE}: ${errorDetail(error)}`);
+    return fail(`Cannot read .loomcode/state.json: ${errorDetail(error)}`);
   }
   if (state.activeStory !== null) {
     return fail(
@@ -635,7 +558,7 @@ export async function startStory(
       },
       releaseRun: null,
     };
-    const written = await writeState(fs, root, nextState);
+    const written = await writeStateFile(fs, root, nextState);
     if (!written.ok) {
       const rollbackError = await rollbackTaskBranch(git, root, previousBranch, taskBranch);
       const rollbackNote =
@@ -770,7 +693,7 @@ export async function startStory(
     },
     releaseRun: null,
   };
-  const written = await writeState(fs, root, nextState);
+  const written = await writeStateFile(fs, root, nextState);
   if (!written.ok) {
     const rollbackError = await rollbackTaskBranch(git, root, previousBranch, taskBranch);
     const rollbackNote =

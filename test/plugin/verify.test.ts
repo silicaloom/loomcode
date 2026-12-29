@@ -12,7 +12,8 @@ async function read(path: string): Promise<string> {
 describe("verify CLI and design surface", () => {
   it("documents the verify CLI in README and design notes", async () => {
     const readme = await read("README.md");
-    assert.match(readme, /loomcode verify|src\/cli\.ts" verify/);
+    assert.match(readme, /loomcode verify/);
+    assert.match(readme, /src\/cli\.ts" verify/);
     const design = await read("docs/design/evidence.md");
     assert.match(design, /core\/evidence/);
     assert.match(design, /app\/verify/);

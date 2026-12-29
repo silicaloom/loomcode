@@ -21,9 +21,9 @@ describe("adapters/process-node", () => {
   it("captures exit codes and output digests for passing commands", async () => {
     const dir = await makeTempDir();
     dirs.push(dir);
-    const process = new ProcessNode();
+    const runner = new ProcessNode();
 
-    const result = await process.run(dir, "printf 'hello\\n'; printf 'warn\\n' >&2");
+    const result = await runner.run(dir, "printf 'hello\\n'; printf 'warn\\n' >&2");
     assert.deepEqual(result, {
       exitCode: 0,
       stdoutDigest: digest("hello\n"),
@@ -34,31 +34,31 @@ describe("adapters/process-node", () => {
   it("returns non-zero exit codes and empty-output digests", async () => {
     const dir = await makeTempDir();
     dirs.push(dir);
-    const process = new ProcessNode();
+    const runner = new ProcessNode();
 
-    const failed = await process.run(dir, "printf 'out'; printf 'err' >&2; exit 3");
+    const failed = await runner.run(dir, "printf 'out'; printf 'err' >&2; exit 3");
     assert.deepEqual(failed, {
       exitCode: 3,
       stdoutDigest: digest("out"),
       stderrDigest: digest("err"),
     });
 
-    const quiet = await process.run(dir, "true");
+    const quiet = await runner.run(dir, "true");
     assert.deepEqual(quiet, {
       exitCode: 0,
       stdoutDigest: EMPTY_DIGEST,
       stderrDigest: EMPTY_DIGEST,
     });
 
-    const missingCommand = await process.run(dir, "loomcode-command-that-does-not-exist-xyz");
+    const missingCommand = await runner.run(dir, "loomcode-command-that-does-not-exist-xyz");
     assert.equal(missingCommand.exitCode, 127);
   });
 
   it("runs commands in the requested working directory", async () => {
     const dir = await makeTempDir();
     dirs.push(dir);
-    const process = new ProcessNode();
-    const result = await process.run(dir, "pwd");
+    const runner = new ProcessNode();
+    const result = await runner.run(dir, "pwd");
     assert.equal(result.exitCode, 0);
     assert.equal(result.stdoutDigest, digest(`${await realpath(dir)}\n`));
   });
@@ -66,11 +66,12 @@ describe("adapters/process-node", () => {
   it("digests large outputs without buffering them whole", async () => {
     const dir = await makeTempDir();
     dirs.push(dir);
-    const process = new ProcessNode();
-    const repeated = "a".repeat(300000);
-    const result = await process.run(
+    const runner = new ProcessNode();
+    const node = process.execPath;
+    const repeated = "a".repeat(200000);
+    const result = await runner.run(
       dir,
-      `${JSON.stringify(process.execPath)} -e "process.stdout.write('a'.repeat(300000))"`,
+      `${JSON.stringify(node)} -e "process.stdout.write('a'.repeat(200000))"`,
     );
     assert.equal(result.exitCode, 0);
     assert.equal(result.stdoutDigest, digest(repeated));
@@ -82,8 +83,8 @@ describe("adapters/process-node", () => {
     async () => {
       const dir = await makeTempDir();
       dirs.push(dir);
-      const process = new ProcessNode();
-      const result = await process.run(dir, "kill -TERM $$");
+      const runner = new ProcessNode();
+      const result = await runner.run(dir, "kill -TERM $$");
       assert.equal(result.exitCode, null);
       assert.equal(result.stderrDigest, EMPTY_DIGEST);
     },
@@ -92,8 +93,8 @@ describe("adapters/process-node", () => {
   it("reports a missing working directory as a failed run", async () => {
     const dir = await makeTempDir();
     dirs.push(dir);
-    const process = new ProcessNode();
-    const result = await process.run(join(dir, "missing"), "true");
+    const runner = new ProcessNode();
+    const result = await runner.run(join(dir, "missing"), "true");
     assert.equal(result.exitCode, null);
     assert.equal(result.stdoutDigest, EMPTY_DIGEST);
     assert.equal(result.stderrDigest, EMPTY_DIGEST);
