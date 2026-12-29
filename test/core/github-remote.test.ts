@@ -56,6 +56,9 @@ describe("core/github-remote", () => {
       ["git@github.com:acme/demo.git", "acme/demo"],
       ["ssh://git@github.com/acme/demo.git", "acme/demo"],
       ["  https://github.com/acme/demo.git  ", "acme/demo"],
+      ["https://github.com/acme/demo.git.git", "acme/demo.git"],
+      ["git@github.com:acme/demo.git.git", "acme/demo.git"],
+      ["git@github.com:acme/demo.git", "acme/demo"],
     ];
     for (const [url, slug] of cases) {
       assert.equal(githubRepositorySlug(url), slug, `expected slug for: ${url}`);

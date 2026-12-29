@@ -1,6 +1,6 @@
 const ALLOWED_PROTOCOLS = new Set(["http:", "https:", "ssh:"]);
 const GITHUB_HOSTS = new Set(["github.com", "www.github.com"]);
-const SCP_STYLE = /^[^@\s]+@github\.com:([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i;
+const SCP_STYLE = /^[^@\s]+@github\.com:([^/\s]+)\/([^/\s]+)\/?$/i;
 
 function isNonEmptyRepoName(name: string): boolean {
   return name.length > 0 && name !== "." && name !== "..";

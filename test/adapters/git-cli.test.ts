@@ -432,6 +432,35 @@ describe("adapters/git-cli", () => {
     );
   });
 
+  it("returns exact changed paths with whitespace and submodule changes", async () => {
+    const dir = await makeCommittedRepo();
+    const base = (await runGit(["rev-parse", "HEAD"], dir)).stdout.trim();
+    const sub = await makeCommittedRepo();
+    const subSha = (await runGit(["rev-parse", "HEAD"], sub)).stdout.trim();
+    assert.equal((await runGit(["checkout", "-q", "-b", "feature"], dir)).code, 0);
+    await writeFile(join(dir, "loomcode.approvals.json"), "{}\n");
+    await writeFile(join(dir, "loomcode.approvals.json "), "trailing space\n");
+    await writeFile(join(dir, " leading.txt"), "leading space\n");
+    assert.equal((await runGit(["add", "."], dir)).code, 0);
+    const gitlink = await runGit(
+      ["update-index", "--add", "--cacheinfo", `160000,${subSha},vendor/sub`],
+      dir,
+    );
+    assert.equal(gitlink.code, 0, gitlink.stderr);
+    assert.equal((await runGit(["commit", "-q", "-m", "approval"], dir)).code, 0);
+    const feature = (await runGit(["rev-parse", "HEAD"], dir)).stdout.trim();
+    assert.equal((await runGit(["config", "diff.ignoreSubmodules", "all"], dir)).code, 0);
+
+    const git = new GitCli();
+    const changed = await git.getChangedPaths(dir, base, feature);
+    assert.deepEqual(changed.sort(), [
+      " leading.txt",
+      "loomcode.approvals.json",
+      "loomcode.approvals.json ",
+      "vendor/sub",
+    ]);
+  });
+
   it("lists paths changed on a branch relative to its merge base", async () => {
     const dir = await makeCommittedRepo();
     const base = (await runGit(["rev-parse", "HEAD"], dir)).stdout.trim();

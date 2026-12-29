@@ -196,6 +196,30 @@ describe("cli approve e2e", () => {
     assert.equal(await readApprovalMissing(branch.dir), true);
   });
 
+  it("refuses a pending approval branch whose changes include unexpected whitespace paths", async () => {
+    const { dir, origin } = await setupRepo();
+    const baseHead = (await runGit(["rev-parse", "HEAD"], dir)).stdout.trim();
+    assert.equal((await runGit(["checkout", "-q", "-b", "loomcode/approval"], dir)).code, 0);
+    await writeFile(
+      join(dir, APPROVAL_FILE),
+      serializeApprovalRecord(createApprovalRecord(CONTENTS)),
+    );
+    await writeFile(join(dir, "loomcode.approvals.json "), "unexpected\n");
+    assert.equal((await runGit(["add", "."], dir)).code, 0);
+    assert.equal((await runGit(["commit", "-q", "-m", "pending approval"], dir)).code, 0);
+    assert.equal((await runGit(["push", "-q", "origin", "loomcode/approval"], dir)).code, 0);
+    assert.equal((await runGit(["checkout", "-q", "main"], dir)).code, 0);
+    assert.equal((await runGit(["branch", "-D", "loomcode/approval"], dir)).code, 0);
+
+    const result = await runCli(dir, "approve");
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /Refusing to merge pending remote branch/);
+    assert.match(result.stderr, /changes outside loomcode\.approvals\.json/);
+    assert.equal((await runGit(["rev-parse", "HEAD"], dir)).stdout.trim(), baseHead);
+    assert.equal((await runGit(["rev-parse", "refs/heads/main"], origin)).stdout.trim(), baseHead);
+    assert.equal(await readApprovalMissing(dir), true);
+  });
+
   it("keeps the local approval commit when push fails and retries cleanly", async () => {
     const { dir, origin } = await setupRepo();
     const hookPath = join(origin, "hooks", "pre-receive");

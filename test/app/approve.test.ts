@@ -244,6 +244,22 @@ describe("app/approve", () => {
     if (!check.ok) assert.match(check.message, /not a git repository/i);
   });
 
+  it("rejects target files whose working-tree content differs from HEAD", async () => {
+    const { fs, git, github, deps } = setup();
+    fs.seedFile(`${ROOT}/docs/backlog.md`, "# Backlog edited\n");
+    git.dirtyFiles.add("docs/backlog.md");
+    const result = await approveProject(deps, ROOT);
+    assert.equal(result.ok, false);
+    if (result.ok) return;
+    assert.match(
+      result.message,
+      /docs\/backlog\.md in the working tree does not match HEAD; commit or restore it/,
+    );
+    assert.equal(fs.file(`${ROOT}/${APPROVAL_FILE}`), undefined);
+    assert.equal(git.calls.commitFile.length, 0);
+    assert.equal(github.calls.createPullRequest.length, 0);
+  });
+
   it("derives draft, approved, and stale states and reports drifted files", async () => {
     const { fs, deps } = setup();
     const draft = await checkApproval(deps, ROOT);
@@ -705,6 +721,33 @@ describe("app/approve", () => {
     assert.equal(github.calls.mergePullRequest.length, 1);
   });
 
+  it("fast-forwards a lingering merged remote approval branch on re-approval", async () => {
+    const { fs, git, github, deps } = setup();
+    git.deleteRemoteError = "remote branch locked";
+    const first = await approveProject(deps, ROOT);
+    assert.equal(first.ok, true);
+    if (!first.ok) return;
+    assert.equal(first.merged, true);
+    assert.equal(git.refs.get("refs/remotes/origin/loomcode/approval"), "commit-1");
+
+    git.reachableShas.add("commit-1");
+    fs.seedFile(`${ROOT}/docs/requirements.md`, "# Requirements v2\n");
+    const second = await approveProject(deps, ROOT);
+    assert.equal(second.ok, true);
+    if (!second.ok) return;
+    assert.equal(second.merged, true);
+    assert.equal(second.prUrl, "https://github.com/acme/demo/pull/2");
+    assert.ok(
+      second.warnings.some((warning) =>
+        warning.startsWith("Failed to delete merged remote origin/loomcode/approval"),
+      ),
+    );
+    assert.equal(git.refs.get("refs/remotes/origin/loomcode/approval"), "commit-2");
+    assert.equal(git.calls.commitFile.length, 2);
+    assert.equal(git.calls.pushBranch.length, 2);
+    assert.equal(github.calls.createPullRequest.length, 2);
+  });
+
   it("cleans up merged approval branches left behind by earlier runs", async () => {
     const clean = setup({
       refs: {
@@ -881,6 +924,28 @@ describe("app/approve", () => {
     assert.equal(noRecordResult.ok, false);
     if (noRecordResult.ok) return;
     assert.match(noRecordResult.message, /does not change loomcode\.approvals\.json/);
+  });
+
+  it("rejects a pending branch whose approval record is not a regular file", async () => {
+    const { fs, git, deps } = setup();
+    const originalEntryKind = fs.entryKind.bind(fs);
+    fs.entryKind = async (path) => {
+      if (path === `${ROOT}/${APPROVAL_FILE}` && git.currentBranch === APPROVAL_BRANCH) {
+        return "symlink";
+      }
+      return originalEntryKind(path);
+    };
+    const result = await approveProject(deps, ROOT);
+    assert.equal(result.ok, false);
+    if (result.ok) return;
+    assert.match(
+      result.message,
+      /loomcode\.approvals\.json on loomcode\/approval must be a regular file \(found symlink\)/,
+    );
+    assert.equal(git.currentBranch, "release/v0.1.0");
+    assert.equal(git.refs.has(`refs/heads/${APPROVAL_BRANCH}`), false);
+    assert.equal(git.calls.commitFile.length, 0);
+    assert.equal(git.calls.pushBranch.length, 0);
   });
 
   it("reports failures while inspecting pending approval branches", async () => {
@@ -1156,6 +1221,31 @@ describe("app/approve", () => {
     assert.equal(unreadableResult.ok, false);
     if (unreadableResult.ok) return;
     assert.match(unreadableResult.message, /checking loomcode\.approvals\.json.*read failed/);
+
+    const dirtyTarget = setup();
+    const originalDirtyTargetMerge = dirtyTarget.github.mergePullRequest.bind(dirtyTarget.github);
+    dirtyTarget.github.mergePullRequest = async (cwd, input) => {
+      await originalDirtyTargetMerge(cwd, input);
+      dirtyTarget.git.dirtyFiles.add("docs/requirements.md");
+    };
+    const dirtyTargetResult = await approveProject(dirtyTarget.deps, ROOT);
+    assert.equal(dirtyTargetResult.ok, false);
+    if (dirtyTargetResult.ok) return;
+    assert.match(
+      dirtyTargetResult.message,
+      /was merged, but docs\/requirements\.md on .* is not committed clean/,
+    );
+
+    const staleTarget = setup();
+    const originalStaleTargetMerge = staleTarget.github.mergePullRequest.bind(staleTarget.github);
+    staleTarget.github.mergePullRequest = async (cwd, input) => {
+      await originalStaleTargetMerge(cwd, input);
+      staleTarget.fs.seedFile(`${ROOT}/docs/requirements.md`, "# Requirements advanced\n");
+    };
+    const staleTargetResult = await approveProject(staleTarget.deps, ROOT);
+    assert.equal(staleTargetResult.ok, false);
+    if (staleTargetResult.ok) return;
+    assert.match(staleTargetResult.message, /was merged, but .*stale approval/);
   });
 
   it("refuses a remote whose fetch and push URLs point to different repositories", async () => {

@@ -16,7 +16,7 @@ import { normalizeLineEndings } from "../core/hash.ts";
 import { parseReleaseBranch } from "../core/version.ts";
 import type { FsPort } from "../ports/fs.ts";
 import type { GitHubPort, PullRequestRef } from "../ports/github.ts";
-import type { GitPort } from "../ports/git.ts";
+import type { GitPort, GitRemote } from "../ports/git.ts";
 import { selectGitHubRemote } from "./github-remote.ts";
 
 export interface ApprovalCheckDeps {
@@ -190,7 +190,15 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
     };
   }
 
-  const remotes = await git.getRemotes(root);
+  let remotes: GitRemote[];
+  try {
+    remotes = await git.getRemotes(root);
+  } catch (error) {
+    return {
+      ok: false,
+      message: `Failed to list Git remotes: ${errorDetail(error)}`,
+    };
+  }
   const selected = selectGitHubRemote(remotes);
   if (!selected.ok) {
     return selected;
@@ -219,7 +227,15 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
       message: `Failed to fetch ${remote.name} before resolving the active base branch: ${errorDetail(error)}`,
     };
   }
-  const branchNames = await git.getBranchNames(root, remote.name);
+  let branchNames: string[];
+  try {
+    branchNames = await git.getBranchNames(root, remote.name);
+  } catch (error) {
+    return {
+      ok: false,
+      message: `Failed to list branches from ${remote.name}: ${errorDetail(error)}`,
+    };
+  }
   const releaseBranches = [
     ...new Set(branchNames.filter((name) => parseReleaseBranch(name) !== null)),
   ].sort();
@@ -272,6 +288,12 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
         message: `Cannot approve: ${target} is not tracked by Git; commit it before approving.`,
       };
     }
+    if (!(await git.isFileCommittedClean(root, target))) {
+      return {
+        ok: false,
+        message: `Cannot approve: ${target} in the working tree does not match HEAD; commit or restore it before approving.`,
+      };
+    }
     contents[target] = loadedTarget.content;
   }
 
@@ -302,7 +324,15 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
   }
   const recordMatches = existing !== null && normalizeLineEndings(existing) === serialized;
 
-  const baseHead = await git.resolveRef(root, `refs/heads/${baseBranch}`);
+  let baseHead: string | null;
+  try {
+    baseHead = await git.resolveRef(root, `refs/heads/${baseBranch}`);
+  } catch (error) {
+    return {
+      ok: false,
+      message: `Failed to resolve local base branch '${baseBranch}': ${errorDetail(error)}`,
+    };
+  }
   if (baseHead === null) {
     return {
       ok: false,
@@ -311,32 +341,62 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
   }
 
   const warnings: string[] = [];
-  const localBranchHead = await git.resolveRef(root, `refs/heads/${APPROVAL_BRANCH}`);
-  const remoteBranchHead = await git.resolveRef(
-    root,
-    `refs/remotes/${remote.name}/${APPROVAL_BRANCH}`,
-  );
+  let localBranchHead: string | null;
+  let remoteBranchHead: string | null;
+  try {
+    localBranchHead = await git.resolveRef(root, `refs/heads/${APPROVAL_BRANCH}`);
+    remoteBranchHead = await git.resolveRef(root, `refs/remotes/${remote.name}/${APPROVAL_BRANCH}`);
+  } catch (error) {
+    return {
+      ok: false,
+      message: `Failed to inspect approval branch state: ${errorDetail(error)}`,
+    };
+  }
 
   let pendingLocalBranch = localBranchHead;
   let localMergedBranchRemaining = false;
-  if (pendingLocalBranch !== null && (await git.isAncestor(root, pendingLocalBranch, baseHead))) {
-    pendingLocalBranch = null;
+  if (pendingLocalBranch !== null) {
+    let localMerged: boolean;
     try {
-      await git.deleteLocalBranch(root, APPROVAL_BRANCH);
+      localMerged = await git.isAncestor(root, pendingLocalBranch, baseHead);
     } catch (error) {
-      localMergedBranchRemaining = true;
-      warnings.push(`Failed to delete merged local ${APPROVAL_BRANCH}: ${errorDetail(error)}`);
+      return {
+        ok: false,
+        message: `Failed to inspect local branch '${APPROVAL_BRANCH}': ${errorDetail(error)}`,
+      };
+    }
+    if (localMerged) {
+      pendingLocalBranch = null;
+      try {
+        await git.deleteLocalBranch(root, APPROVAL_BRANCH);
+      } catch (error) {
+        localMergedBranchRemaining = true;
+        warnings.push(`Failed to delete merged local ${APPROVAL_BRANCH}: ${errorDetail(error)}`);
+      }
     }
   }
   let pendingRemoteBranch = remoteBranchHead;
-  if (pendingRemoteBranch !== null && (await git.isAncestor(root, pendingRemoteBranch, baseHead))) {
-    pendingRemoteBranch = null;
+  if (pendingRemoteBranch !== null) {
+    let remoteMerged: boolean;
     try {
-      await git.deleteRemoteBranch(root, remote.name, APPROVAL_BRANCH);
+      remoteMerged = await git.isAncestor(root, pendingRemoteBranch, baseHead);
     } catch (error) {
-      warnings.push(
-        `Failed to delete merged remote ${remote.name}/${APPROVAL_BRANCH}: ${errorDetail(error)}`,
-      );
+      return {
+        ok: false,
+        message:
+          `Failed to inspect remote branch '${remote.name}/${APPROVAL_BRANCH}': ` +
+          `${errorDetail(error)}`,
+      };
+    }
+    if (remoteMerged) {
+      pendingRemoteBranch = null;
+      try {
+        await git.deleteRemoteBranch(root, remote.name, APPROVAL_BRANCH);
+      } catch (error) {
+        warnings.push(
+          `Failed to delete merged remote ${remote.name}/${APPROVAL_BRANCH}: ${errorDetail(error)}`,
+        );
+      }
     }
   }
 
@@ -641,19 +701,14 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
     };
   }
 
-  let landedError: string | null = null;
-  try {
-    const landedKind = await fs.entryKind(recordPath);
-    if (landedKind !== "file") {
-      landedError = `${APPROVAL_FILE} is not a regular file on ${baseBranch} (found ${landedKind})`;
-    } else if (normalizeLineEndings(await fs.readFile(recordPath)) !== serialized) {
-      landedError = `${APPROVAL_FILE} on ${baseBranch} does not match the recorded approval`;
-    } else if (!(await git.isFileCommittedClean(root, APPROVAL_FILE))) {
-      landedError = `${APPROVAL_FILE} on ${baseBranch} is not committed clean`;
-    }
-  } catch (error) {
-    landedError = `checking ${APPROVAL_FILE} on ${baseBranch} failed: ${errorDetail(error)}`;
-  }
+  const landedError = await inspectLandedApproval(
+    fs,
+    git,
+    root,
+    baseBranch,
+    recordPath,
+    serialized,
+  );
   if (landedError !== null) {
     return {
       ok: false,
@@ -661,7 +716,12 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
     };
   }
 
-  const localAfterMerge = await git.resolveRef(root, `refs/heads/${APPROVAL_BRANCH}`);
+  let localAfterMerge: string | null = null;
+  try {
+    localAfterMerge = await git.resolveRef(root, `refs/heads/${APPROVAL_BRANCH}`);
+  } catch (error) {
+    warnings.push(`Failed to inspect local ${APPROVAL_BRANCH}: ${errorDetail(error)}`);
+  }
   if (localAfterMerge !== null) {
     try {
       await git.deleteLocalBranch(root, APPROVAL_BRANCH);
@@ -669,10 +729,14 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
       warnings.push(`Failed to delete local ${APPROVAL_BRANCH}: ${errorDetail(error)}`);
     }
   }
-  const remoteAfterMerge = await git.resolveRef(
-    root,
-    `refs/remotes/${remote.name}/${APPROVAL_BRANCH}`,
-  );
+  let remoteAfterMerge: string | null = null;
+  try {
+    remoteAfterMerge = await git.resolveRef(root, `refs/remotes/${remote.name}/${APPROVAL_BRANCH}`);
+  } catch (error) {
+    warnings.push(
+      `Failed to inspect remote ${remote.name}/${APPROVAL_BRANCH}: ${errorDetail(error)}`,
+    );
+  }
   if (remoteAfterMerge !== null) {
     try {
       await git.deleteRemoteBranch(root, remote.name, APPROVAL_BRANCH);
@@ -696,6 +760,48 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
     warnings,
     files: record.files,
   };
+}
+
+async function inspectLandedApproval(
+  fs: FsPort,
+  git: GitPort,
+  root: string,
+  baseBranch: string,
+  recordPath: string,
+  serialized: string,
+): Promise<string | null> {
+  try {
+    const landedKind = await fs.entryKind(recordPath);
+    if (landedKind !== "file") {
+      return `${APPROVAL_FILE} is not a regular file on ${baseBranch} (found ${landedKind})`;
+    }
+    if (normalizeLineEndings(await fs.readFile(recordPath)) !== serialized) {
+      return `${APPROVAL_FILE} on ${baseBranch} does not match the recorded approval`;
+    }
+    if (!(await git.isFileCommittedClean(root, APPROVAL_FILE))) {
+      return `${APPROVAL_FILE} on ${baseBranch} is not committed clean`;
+    }
+    const contents = {} as Record<ApprovalTarget, string>;
+    for (const target of APPROVAL_TARGETS) {
+      const loadedTarget = await readTargetFile(fs, root, target, "Cannot verify landed approval");
+      if (!loadedTarget.ok) {
+        return loadedTarget.message;
+      }
+      if (loadedTarget.content === null) {
+        return `${target} is missing on ${baseBranch}`;
+      }
+      if (!(await git.isFileCommittedClean(root, target))) {
+        return `${target} on ${baseBranch} is not committed clean`;
+      }
+      contents[target] = loadedTarget.content;
+    }
+    if (serializeApprovalRecord(createApprovalRecord(contents)) !== serialized) {
+      return `${APPROVAL_FILE} on ${baseBranch} does not match the current target files (stale approval)`;
+    }
+    return null;
+  } catch (error) {
+    return `checking ${APPROVAL_FILE} on ${baseBranch} failed: ${errorDetail(error)}`;
+  }
 }
 
 async function inspectPendingApprovalBranch(

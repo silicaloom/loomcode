@@ -65,9 +65,12 @@ approval, the story-start approval gate, and the simple AI write guard.
   PR-only branch protection rules that reject direct pushes to `main` and
   `release/*`.
 - All four targets must be regular files, must not traverse a symlinked
-  directory component, and must already be tracked by Git (ignored or
-  untracked targets fail closed so approval is visible to clones);
-  `loomcode.config.json` must pass `parseConfig` before anything is written.
+  directory component, must already be tracked by Git, and their working-tree
+  bytes must match `HEAD` (checked with `isFileCommittedClean`, so
+  `assume-unchanged` or `skip-worktree` entries cannot smuggle uncommitted
+  bytes into the hashes; ignored or untracked targets fail closed so approval is
+  visible to clones); `loomcode.config.json` must pass `parseConfig` before
+  anything is written.
   The existing `loomcode.approvals.json` must be absent or a regular file.
   Symlinks and non-regular entries at the record or target path are rejected
   without following or overwriting them.
@@ -81,15 +84,19 @@ approval, the story-start approval gate, and the simple AI write guard.
   (`gh pr merge --merge --match-head-commit`), all scoped to the selected
   repository with `--repo`. Before reusing or merging any pending local or
   remote `loomcode/approval` branch, approve inspects
-  `git diff --name-only --no-renames <base head>...<branch head>` and refuses
-  to proceed unless the branch's only change relative to the base is
-  `loomcode.approvals.json`; extra or missing changed paths and diff errors
-  fail closed, so unexpected history on a stale branch cannot be merged into
-  the protected base branch. After the merge it fetches and syncs the local
-  base branch from the remote, verifies that `loomcode.approvals.json` is a
-  regular file whose normalized bytes equal the desired record and is
-  committed clean on the base branch, and fails closed if that landing check
-  does not hold. It then deletes the local and remote `loomcode/approval`
+  `git diff --name-only --no-renames --ignore-submodules=none -z <base head>...<branch head>`
+  (NUL-delimited, without trimming or line splitting, so whitespace-bearing
+  paths and submodule changes are preserved) and refuses to proceed unless the
+  branch's only change relative to the base is `loomcode.approvals.json`; extra
+  or missing changed paths and diff errors fail closed, so unexpected history
+  on a stale branch cannot be merged into the protected base branch. After the
+  merge it fetches and syncs the local base branch from the remote, verifies
+  that `loomcode.approvals.json` is a regular file whose normalized bytes equal
+  the desired record and is committed clean on the base branch, then re-reads
+  and re-hashes all four committed-clean targets on the synced base and fails
+  closed if the landed record no longer matches them (catching a concurrent
+  base-branch advance that makes the approval stale). It then deletes the local
+  and remote `loomcode/approval`
   branches best-effort and reports deletion failures as warnings without failing
   approval. Approval branches whose heads are ancestors of the base head are
   treated as already merged regardless of whether best-effort deletion
@@ -232,7 +239,8 @@ approval, the story-start approval gate, and the simple AI write guard.
   selected remote, `status --porcelain --untracked-files=all`,
   `ls-files --error-unmatch`, `ls-files` + `rev-parse HEAD:<path>` +
   `hash-object --path=<path>` for `isFileCommittedClean`, `git diff
---name-only --no-renames <from>...<to>` for `getChangedPaths`, `add` +
+--name-only --no-renames --ignore-submodules=none -z <from>...<to>` for
+  `getChangedPaths`, `add` +
   `commit -- <path>`, and `push <remote> <branch>`. `ports/fs` gains
   `entryKind` (via `lstat`, so symlinks are reported without being followed)
   and atomic writes via a unique temporary file and rename, so writing never
@@ -246,13 +254,18 @@ approval, the story-start approval gate, and the simple AI write guard.
   Git directory and merges PRs into the local bare origin with a merge commit.
   They verify approval branch commit/push/merge, fresh-clone visibility, release
   branches, remote fetch/prune resolution, named remotes, re-approval,
-  dirty-tree rejection, symlink rejection, untracked-target and untracked-record
-  rejection, extra non-GitHub push URLs, push-failure retry, manual-merge rerun,
-  merging a pending PR after the base branch advances, persistent remote branch
-  deletion failure idempotency, and ahead/diverged base
+  dirty-tree rejection, target working-tree mismatch rejection, symlink
+  rejection, untracked-target and untracked-record rejection, extra non-GitHub
+  push URLs, push-failure retry, manual-merge rerun, rejecting pending branches
+  with unexpected whitespace paths and non-regular record entries, re-approval
+  fast-forwarding a lingering merged remote branch, merging a pending PR after
+  the base branch advances, persistent remote branch deletion failure
+  idempotency, post-merge stale-target rejection, and ahead/diverged base
   rejection; adapter tests verify `gh` command arguments, output parsing,
   repository URL matching, cross-repository filtering, duplicate rejection,
-  `getChangedPaths`, repository slug parsing, and failure handling. Hook tests
+  exact NUL-delimited `getChangedPaths` including whitespace paths and
+  submodule changes under diff config, repository slug parsing, and failure
+  handling. Hook tests
   invoke the entrypoint as a subprocess
   with stdin JSON plus pure guard tests covering case variants, multiple path
   fields, cwd-relative paths, Windows forms, nested repositories, Git lookup
