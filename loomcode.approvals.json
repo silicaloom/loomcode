@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "files": {
+    "docs/requirements.md": "117bf68f63d0123cfe37f1957a0de0cfee9aead7a24e89df1ed18f37ffc8c32a",
+    "docs/architecture.md": "151faeb465a99e9822ad13a42b14579421158dde4d9b8993ead9076cb52b7ac2",
+    "docs/backlog.md": "1c6e84d6874707a45e89b99109bcd02eb2436f61694338bb0beb7ae1aa39ae35",
+    "loomcode.config.json": "de5deefab25863d78bb1d8903197f6d0034779b4eab02688d4f12cd337e26d0c"
+  }
+}
