@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { after, afterEach, before, describe, it } from "node:test";
 import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import {
@@ -11,6 +11,7 @@ import {
   type ApprovalTarget,
 } from "../../src/core/approval.ts";
 import { createDefaultConfig, serializeConfig } from "../../src/core/config.ts";
+import { installFakeGh } from "../helpers/fake-gh-install.ts";
 import { makeTempDir, removeTempDir, runGit, runProcess } from "../helpers/temp.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../..");
@@ -24,8 +25,19 @@ const CONTENTS: Record<ApprovalTarget, string> = {
 };
 
 const dirs: string[] = [];
+let fakeGhBinDir: string | null = null;
+before(async () => {
+  const fakeGh = await installFakeGh();
+  fakeGhBinDir = fakeGh.binDir;
+  process.env.PATH = fakeGh.env.PATH;
+});
 afterEach(async () => {
   await Promise.all(dirs.splice(0).map(removeTempDir));
+});
+after(async () => {
+  if (fakeGhBinDir !== null) {
+    await removeTempDir(fakeGhBinDir);
+  }
 });
 
 async function configureIdentity(dir: string): Promise<void> {
@@ -90,7 +102,7 @@ async function readApproval(dir: string): Promise<{
 }
 
 describe("cli approve e2e", () => {
-  it("records, commits, and pushes approval so a fresh clone sees it", async () => {
+  it("commits approval on an approval branch, merges a pull request, and lets a fresh clone see it", async () => {
     const { dir, origin } = await setupRepo();
     const before = await readApprovalMissing(dir);
     assert.equal(before, true);
@@ -100,13 +112,25 @@ describe("cli approve e2e", () => {
     assert.match(result.stdout, /Approval recorded/);
     assert.match(result.stdout, /docs\/requirements\.md/);
     assert.match(result.stdout, /loomcode\.config\.json/);
-    assert.match(result.stdout, /pushed/i);
+    assert.match(result.stdout, /approval branch loomcode\/approval/);
+    assert.match(
+      result.stdout,
+      /merged https:\/\/github\.com\/acme\/loomcode\/pull\/1 into main on origin/,
+    );
 
     const approval = await readApproval(dir);
     assert.equal(Object.keys(approval.files).length, 4);
     assert.equal((await runGit(["status", "--porcelain"], dir)).stdout, "");
     const commit = await runGit(["log", "-1", "--format=%s"], dir);
-    assert.equal(commit.stdout.trim(), "chore: record LoomCode approval");
+    assert.equal(commit.stdout.trim(), "Merge pull request #1 from loomcode/approval");
+    const history = await runGit(["log", "--format=%s", "-3"], dir);
+    assert.match(history.stdout, /chore: record LoomCode approval/);
+    const localHead = await runGit(["rev-parse", "HEAD"], dir);
+    const remoteHead = await runGit(["rev-parse", "refs/heads/main"], origin);
+    assert.equal(localHead.stdout.trim(), remoteHead.stdout.trim());
+    assert.equal((await runGit(["branch", "--list", "loomcode/approval"], dir)).stdout.trim(), "");
+    const remoteRefs = await runGit(["for-each-ref", "--format=%(refname)", "refs/heads"], origin);
+    assert.doesNotMatch(remoteRefs.stdout, /loomcode\/approval/);
 
     const cloneParent = await makeTempDir();
     dirs.push(cloneParent);
@@ -146,6 +170,7 @@ describe("cli approve e2e", () => {
     await writeFile(join(dir, "docs/requirements.md"), "# Requirements v2\n");
     assert.equal((await runGit(["add", "docs/requirements.md"], dir)).code, 0);
     assert.equal((await runGit(["commit", "-q", "-m", "docs: change requirements"], dir)).code, 0);
+    assert.equal((await runGit(["push", "-q", "origin", "main"], dir)).code, 0);
     const stale = await runCli(dir, "approval-status");
     assert.equal(stale.code, 1);
     assert.match(stale.stdout, /Approval state: stale/);
@@ -173,7 +198,7 @@ describe("cli approve e2e", () => {
     assert.equal(await readApprovalMissing(branch.dir), true);
   });
 
-  it("keeps the local commit when push fails and retries cleanly", async () => {
+  it("keeps the local approval commit when push fails and retries cleanly", async () => {
     const { dir } = await setupRepo();
     const failingRewrite = await runGit(
       ["config", `url.${FAILING_LOCAL_REMOTE}.insteadOf`, FAILING_GITHUB_REMOTE],
@@ -189,16 +214,23 @@ describe("cli approve e2e", () => {
     const failed = await runCli(dir, "approve");
     assert.equal(failed.code, 1);
     assert.match(failed.stderr, /push|failed/i);
-    assert.equal(await readApprovalMissing(dir), false);
+    assert.equal(await readApprovalMissing(dir), true);
     assert.equal((await runGit(["status", "--porcelain"], dir)).stdout, "");
+    const branch = await runGit(["branch", "--list", "loomcode/approval"], dir);
+    assert.match(branch.stdout, /loomcode\/approval/);
 
     const fixed = await runGit(["remote", "set-url", "--push", "origin", GITHUB_REMOTE], dir);
     assert.equal(fixed.code, 0, fixed.stderr);
     const retried = await runCli(dir, "approve");
     assert.equal(retried.code, 0, retried.stderr);
-    assert.match(retried.stdout, /already up to date/);
+    assert.match(retried.stdout, /already committed on loomcode\/approval/);
+    assert.match(
+      retried.stdout,
+      /merged https:\/\/github\.com\/acme\/loomcode\/pull\/1 into main on origin/,
+    );
     const commitCount = await runGit(["rev-list", "--count", "HEAD"], dir);
-    assert.equal(commitCount.stdout.trim(), "2");
+    assert.equal(commitCount.stdout.trim(), "3");
+    assert.equal(await readApprovalMissing(dir), false);
   });
 
   it("records approval on the active release branch", async () => {
@@ -208,6 +240,10 @@ describe("cli approve e2e", () => {
     const result = await runCli(dir, "approve");
     assert.equal(result.code, 0, result.stderr);
     assert.match(result.stdout, /base branch release\/v0\.1\.0/);
+    assert.match(
+      result.stdout,
+      /merged https:\/\/github\.com\/acme\/loomcode\/pull\/1 into release\/v0\.1\.0 on origin/,
+    );
 
     const refs = await runGit(["for-each-ref", "--format=%(refname)", "refs/heads"], origin);
     assert.match(refs.stdout, /refs\/heads\/release\/v0\.1\.0/);
@@ -236,7 +272,10 @@ describe("cli approve e2e", () => {
     const { dir, origin } = await setupRepo("main", "upstream");
     const result = await runCli(dir, "approve");
     assert.equal(result.code, 0, result.stderr);
-    assert.match(result.stdout, /pushed main to upstream/);
+    assert.match(
+      result.stdout,
+      /merged https:\/\/github\.com\/acme\/loomcode\/pull\/1 into main on upstream/,
+    );
 
     const cloneParent = await makeTempDir();
     dirs.push(cloneParent);
@@ -261,6 +300,7 @@ describe("cli approve e2e", () => {
         (await runGit(["commit", "-q", "-m", "chore: add approval symlink"], dir)).code,
         0,
       );
+      assert.equal((await runGit(["push", "-q", "origin", "main"], dir)).code, 0);
 
       const result = await runCli(dir, "approve");
       assert.equal(result.code, 1);
@@ -299,6 +339,7 @@ describe("cli approve e2e", () => {
     await writeFile(join(dir, ".gitignore"), "docs/backlog.md\n");
     assert.equal((await runGit(["add", ".gitignore"], dir)).code, 0);
     assert.equal((await runGit(["commit", "-q", "-m", "stop tracking backlog"], dir)).code, 0);
+    assert.equal((await runGit(["push", "-q", "origin", "main"], dir)).code, 0);
 
     const result = await runCli(dir, "approve");
     assert.equal(result.code, 1);

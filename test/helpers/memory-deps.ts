@@ -1,4 +1,10 @@
 import type { FsEntryKind, FsPort } from "../../src/ports/fs.ts";
+import type {
+  CreatePullRequestInput,
+  FindOpenPullRequestInput,
+  GitHubPort,
+  PullRequestRef,
+} from "../../src/ports/github.ts";
 import type { GitCommit, GitPort, GitRemote, GitTag } from "../../src/ports/git.ts";
 
 function stripTrailingSlash(path: string): string {
@@ -150,6 +156,7 @@ export class InMemoryGit implements GitPort {
   createAndSwitchError: string | null = null;
   switchError: string | null = null;
   deleteBranchError: string | null = null;
+  private commitCount = 0;
   readonly calls: InMemoryGitCalls = {
     getRepositoryRoot: [],
     getRemoteUrls: [],
@@ -256,6 +263,10 @@ export class InMemoryGit implements GitPort {
       throw new Error(this.commitError);
     }
     this.trackedFiles.add(relativePath);
+    if (this.currentBranch !== null) {
+      this.commitCount += 1;
+      this.refs.set(`refs/heads/${this.currentBranch}`, `commit-${this.commitCount}`);
+    }
   }
 
   async pushBranch(cwd: string, remote: string, branch: string): Promise<void> {
@@ -403,5 +414,59 @@ export class InMemoryGit implements GitPort {
     throw new Error(
       `Local branch '${branch}' has diverged from '${remote}/${branch}'; refusing to sync.`,
     );
+  }
+}
+
+export interface InMemoryGitHubCalls {
+  findOpenPullRequest: Array<{ cwd: string; input: FindOpenPullRequestInput }>;
+  createPullRequest: Array<{ cwd: string; input: CreatePullRequestInput }>;
+  mergePullRequest: Array<{ cwd: string; number: number; expectedHeadOid: string }>;
+}
+
+export class InMemoryGitHub implements GitHubPort {
+  readonly openPullRequests: PullRequestRef[] = [];
+  findError: string | null = null;
+  createError: string | null = null;
+  mergeError: string | null = null;
+  nextNumber = 1;
+  prUrlPrefix = "https://github.com/acme/demo/pull";
+  readonly calls: InMemoryGitHubCalls = {
+    findOpenPullRequest: [],
+    createPullRequest: [],
+    mergePullRequest: [],
+  };
+
+  async findOpenPullRequest(
+    cwd: string,
+    input: FindOpenPullRequestInput,
+  ): Promise<PullRequestRef | null> {
+    this.calls.findOpenPullRequest.push({ cwd, input });
+    if (this.findError !== null) {
+      throw new Error(this.findError);
+    }
+    return this.openPullRequests.find((pr) => pr.number > 0) ?? null;
+  }
+
+  async createPullRequest(cwd: string, input: CreatePullRequestInput): Promise<PullRequestRef> {
+    this.calls.createPullRequest.push({ cwd, input });
+    if (this.createError !== null) {
+      throw new Error(this.createError);
+    }
+    const number = this.nextNumber;
+    this.nextNumber += 1;
+    const pr = { number, url: `${this.prUrlPrefix}/${number}` };
+    this.openPullRequests.push(pr);
+    return pr;
+  }
+
+  async mergePullRequest(cwd: string, number: number, expectedHeadOid: string): Promise<void> {
+    this.calls.mergePullRequest.push({ cwd, number, expectedHeadOid });
+    if (this.mergeError !== null) {
+      throw new Error(this.mergeError);
+    }
+    const index = this.openPullRequests.findIndex((pr) => pr.number === number);
+    if (index !== -1) {
+      this.openPullRequests.splice(index, 1);
+    }
   }
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { approveProject, checkApproval } from "../../src/app/approve.ts";
+import { APPROVAL_BRANCH, approveProject, checkApproval } from "../../src/app/approve.ts";
 import {
   APPROVAL_FILE,
   APPROVAL_TARGETS,
@@ -11,7 +11,7 @@ import {
 } from "../../src/core/approval.ts";
 import { createDefaultConfig, serializeConfig } from "../../src/core/config.ts";
 import type { GitRemote } from "../../src/ports/git.ts";
-import { InMemoryFs, InMemoryGit } from "../helpers/memory-deps.ts";
+import { InMemoryFs, InMemoryGit, InMemoryGitHub } from "../helpers/memory-deps.ts";
 
 const ROOT = "/repo";
 const GITHUB_URL = "https://github.com/acme/demo.git";
@@ -31,6 +31,7 @@ interface SetupOptions {
   configText?: string;
   remotes?: GitRemote[];
   trackedFiles?: string[];
+  refs?: Record<string, string>;
 }
 
 function setup(options: SetupOptions = {}) {
@@ -44,15 +45,28 @@ function setup(options: SetupOptions = {}) {
     const content = options.contents?.[target] ?? CONTENTS[target];
     fs.seedFile(`${ROOT}/${target}`, content);
   }
+  const branchNames = options.branchNames ?? ["main", "release/v0.1.0"];
+  const remotes = options.remotes ?? [
+    { name: "origin", fetchUrls: [GITHUB_URL], pushUrls: [GITHUB_URL] },
+  ];
+  const refs: Record<string, string> = {};
+  for (const branch of branchNames) {
+    refs[`refs/heads/${branch}`] = "base-sha";
+    for (const remote of remotes) {
+      refs[`refs/remotes/${remote.name}/${branch}`] = "base-sha";
+    }
+  }
   const git = new InMemoryGit(ROOT, [GITHUB_URL], {
     currentBranch: options.currentBranch === undefined ? "release/v0.1.0" : options.currentBranch,
-    branchNames: options.branchNames ?? ["main", "release/v0.1.0"],
+    branchNames,
     workingTreeClean: options.workingTreeClean ?? true,
     trackedFiles: options.trackedFiles ?? [...APPROVAL_TARGETS],
+    refs: { ...refs, ...(options.refs ?? {}) },
     ...(options.remotes === undefined ? {} : { remotes: options.remotes }),
   });
-  const deps = { fs, git };
-  return { fs, git, deps };
+  const github = new InMemoryGitHub();
+  const deps = { fs, git, github };
+  return { fs, git, github, deps };
 }
 
 function expectedRecordText(records: Partial<Record<ApprovalTarget, string>> = {}): string {
@@ -67,8 +81,8 @@ function expectedRecordText(records: Partial<Record<ApprovalTarget, string>> = {
 }
 
 describe("app/approve", () => {
-  it("approves the four files, commits the record, and pushes the active release branch", async () => {
-    const { fs, git, deps } = setup();
+  it("approves the four files on an approval branch and merges a pull request into the active release branch", async () => {
+    const { fs, git, github, deps } = setup();
     const result = await approveProject(deps, `${ROOT}/nested/dir`);
 
     assert.equal(result.ok, true);
@@ -77,8 +91,11 @@ describe("app/approve", () => {
     assert.equal(result.baseBranch, "release/v0.1.0");
     assert.equal(result.remote, "origin");
     assert.equal(result.recordPath, APPROVAL_FILE);
+    assert.equal(result.branch, APPROVAL_BRANCH);
     assert.equal(result.committed, true);
-    assert.equal(result.pushed, true);
+    assert.equal(result.merged, true);
+    assert.equal(result.prUrl, "https://github.com/acme/demo/pull/1");
+    assert.deepEqual(result.warnings, []);
     assert.equal(fs.file(`${ROOT}/${APPROVAL_FILE}`), expectedRecordText());
 
     const parsed = parseApprovalRecord(fs.file(`${ROOT}/${APPROVAL_FILE}`) ?? "");
@@ -89,10 +106,29 @@ describe("app/approve", () => {
     assert.deepEqual(git.calls.commitFile, [
       { cwd: ROOT, path: APPROVAL_FILE, message: "chore: record LoomCode approval" },
     ]);
-    assert.deepEqual(git.calls.fetchRemote, [{ cwd: ROOT, remote: "origin" }]);
-    assert.deepEqual(git.calls.pushBranch, [
-      { cwd: ROOT, remote: "origin", branch: "release/v0.1.0" },
+    assert.deepEqual(git.calls.createAndSwitchBranch, [
+      { cwd: ROOT, branch: APPROVAL_BRANCH, startRef: "release/v0.1.0" },
     ]);
+    assert.deepEqual(git.calls.pushBranch, [
+      { cwd: ROOT, remote: "origin", branch: APPROVAL_BRANCH },
+    ]);
+    assert.deepEqual(github.calls.createPullRequest, [
+      {
+        cwd: ROOT,
+        input: {
+          head: APPROVAL_BRANCH,
+          base: "release/v0.1.0",
+          title: "chore: record LoomCode approval",
+          body: "Records content-hash approval of the planning documents and `loomcode.config.json` in `loomcode.approvals.json`.\n",
+        },
+      },
+    ]);
+    assert.deepEqual(github.calls.mergePullRequest, [
+      { cwd: ROOT, number: 1, expectedHeadOid: "commit-1" },
+    ]);
+    assert.equal(git.currentBranch, "release/v0.1.0");
+    assert.equal(git.refs.has(`refs/heads/${APPROVAL_BRANCH}`), false);
+    assert.equal(git.refs.has(`refs/remotes/origin/${APPROVAL_BRANCH}`), false);
   });
 
   it("falls back to main when no release branch exists", async () => {
@@ -101,7 +137,9 @@ describe("app/approve", () => {
     assert.equal(result.ok, true);
     if (!result.ok) return;
     assert.equal(result.baseBranch, "main");
-    assert.deepEqual(git.calls.pushBranch, [{ cwd: ROOT, remote: "origin", branch: "main" }]);
+    assert.deepEqual(git.calls.pushBranch, [
+      { cwd: ROOT, remote: "origin", branch: APPROVAL_BRANCH },
+    ]);
   });
 
   it("ignores release branch names with invalid version components", async () => {
@@ -113,7 +151,9 @@ describe("app/approve", () => {
     assert.equal(result.ok, true);
     if (!result.ok) return;
     assert.equal(result.baseBranch, "main");
-    assert.deepEqual(git.calls.pushBranch, [{ cwd: ROOT, remote: "origin", branch: "main" }]);
+    assert.deepEqual(git.calls.pushBranch, [
+      { cwd: ROOT, remote: "origin", branch: APPROVAL_BRANCH },
+    ]);
   });
 
   it("fails closed when multiple release branches exist", async () => {
@@ -162,8 +202,15 @@ describe("app/approve", () => {
     const missingGit = new InMemoryGit(ROOT, [GITHUB_URL], {
       currentBranch: "release/v0.1.0",
       branchNames: ["main", "release/v0.1.0"],
+      refs: {
+        "refs/heads/release/v0.1.0": "base-sha",
+        "refs/remotes/origin/release/v0.1.0": "base-sha",
+      },
     });
-    const missing = await approveProject({ fs: missingFs, git: missingGit }, ROOT);
+    const missing = await approveProject(
+      { fs: missingFs, git: missingGit, github: new InMemoryGitHub() },
+      ROOT,
+    );
     assert.equal(missing.ok, false);
     if (missing.ok) return;
     assert.match(missing.message, /docs\/requirements\.md/);
@@ -182,7 +229,7 @@ describe("app/approve", () => {
     const fs = new InMemoryFs();
     fs.seedDir(ROOT);
     const git = new InMemoryGit(null, []);
-    const deps = { fs, git };
+    const deps = { fs, git, github: new InMemoryGitHub() };
     const approve = await approveProject(deps, ROOT);
     assert.equal(approve.ok, false);
     if (!approve.ok) assert.match(approve.message, /not a git repository/i);
@@ -254,8 +301,8 @@ describe("app/approve", () => {
     assert.equal(git.calls.pushBranch.length, 2);
   });
 
-  it("is idempotent when the record is unchanged and still retries the push", async () => {
-    const { fs, git, deps } = setup();
+  it("is idempotent when the record is already committed on the base branch", async () => {
+    const { fs, git, github, deps } = setup();
     assert.equal((await approveProject(deps, ROOT)).ok, true);
     const writes = fs.writeLog.length;
 
@@ -263,10 +310,13 @@ describe("app/approve", () => {
     assert.equal(result.ok, true);
     if (!result.ok) return;
     assert.equal(result.committed, false);
-    assert.equal(result.pushed, true);
+    assert.equal(result.merged, false);
+    assert.equal(result.prUrl, null);
+    assert.equal(result.branch, APPROVAL_BRANCH);
     assert.equal(fs.writeLog.length, writes);
     assert.equal(git.calls.commitFile.length, 1);
-    assert.equal(git.calls.pushBranch.length, 2);
+    assert.equal(git.calls.pushBranch.length, 1);
+    assert.equal(github.calls.mergePullRequest.length, 1);
   });
 
   it("treats a CRLF-checked-out approval record as unchanged", async () => {
@@ -279,7 +329,7 @@ describe("app/approve", () => {
     assert.equal(result.ok, true);
     if (!result.ok) return;
     assert.equal(result.committed, false);
-    assert.equal(result.pushed, true);
+    assert.equal(result.merged, false);
     assert.equal(fs.writeLog.length, writes);
     assert.equal(git.calls.commitFile.length, 0);
   });
@@ -350,7 +400,7 @@ describe("app/approve", () => {
     if (!result.ok) return;
     assert.equal(result.remote, "upstream");
     assert.deepEqual(git.calls.pushBranch, [
-      { cwd: ROOT, remote: "upstream", branch: "release/v0.1.0" },
+      { cwd: ROOT, remote: "upstream", branch: APPROVAL_BRANCH },
     ]);
     assert.deepEqual(git.calls.getBranchNames, [{ cwd: ROOT, remote: "upstream" }]);
   });
@@ -527,5 +577,246 @@ describe("app/approve", () => {
     assert.equal(result.ok, false);
     if (result.ok) return;
     assert.match(result.message, /loomcode\.approvals\.json.*not committed/i);
+  });
+
+  it("reuses an open approval pull request after a merge failure and keeps the head commit", async () => {
+    const { fs, git, github, deps } = setup();
+    github.mergeError = "review required";
+    const first = await approveProject(deps, ROOT);
+    assert.equal(first.ok, false);
+    if (first.ok) return;
+    assert.match(first.message, /pull request .* was not merged: review required/i);
+    assert.equal(git.calls.commitFile.length, 1);
+    assert.equal(git.calls.pushBranch.length, 1);
+    assert.equal(github.calls.createPullRequest.length, 1);
+    assert.equal(github.calls.mergePullRequest.length, 1);
+    assert.equal(git.refs.has(`refs/heads/${APPROVAL_BRANCH}`), true);
+    assert.equal(git.refs.has(`refs/remotes/origin/${APPROVAL_BRANCH}`), true);
+
+    github.mergeError = null;
+    const second = await approveProject(deps, ROOT);
+    assert.equal(second.ok, true);
+    if (!second.ok) return;
+    assert.equal(second.committed, false);
+    assert.equal(second.merged, true);
+    assert.equal(second.prUrl, "https://github.com/acme/demo/pull/1");
+    assert.equal(git.calls.commitFile.length, 1);
+    assert.equal(git.calls.pushBranch.length, 2);
+    assert.equal(github.calls.createPullRequest.length, 1);
+    assert.equal(github.calls.mergePullRequest.length, 2);
+    assert.deepEqual(
+      github.calls.mergePullRequest.map((call) => call.expectedHeadOid),
+      ["commit-1", "commit-1"],
+    );
+    assert.equal(git.refs.has(`refs/heads/${APPROVAL_BRANCH}`), false);
+    assert.equal(git.refs.has(`refs/remotes/origin/${APPROVAL_BRANCH}`), false);
+    assert.equal(fs.file(`${ROOT}/${APPROVAL_FILE}`), expectedRecordText());
+  });
+
+  it("reports pull request lookup and creation failures after pushing the approval branch", async () => {
+    const lookup = setup();
+    lookup.github.findError = "gh unavailable";
+    const lookupResult = await approveProject(lookup.deps, ROOT);
+    assert.equal(lookupResult.ok, false);
+    if (lookupResult.ok) return;
+    assert.match(lookupResult.message, /pushed but querying pull requests failed: gh unavailable/);
+    assert.equal(lookup.git.calls.pushBranch.length, 1);
+    assert.equal(lookup.github.calls.createPullRequest.length, 0);
+
+    const create = setup();
+    create.github.createError = "permission denied";
+    const createResult = await approveProject(create.deps, ROOT);
+    assert.equal(createResult.ok, false);
+    if (createResult.ok) return;
+    assert.match(
+      createResult.message,
+      /pushed but opening a pull request failed: permission denied/,
+    );
+    assert.equal(create.git.calls.commitFile.length, 1);
+    assert.equal(create.github.calls.mergePullRequest.length, 0);
+  });
+
+  it("reports failures after the approval pull request was merged", async () => {
+    const fetchFailure = setup();
+    const originalFetch = fetchFailure.git.fetchRemote.bind(fetchFailure.git);
+    let fetchCalls = 0;
+    fetchFailure.git.fetchRemote = async (cwd, remote) => {
+      fetchCalls += 1;
+      if (fetchCalls === 2) {
+        throw new Error("network after merge");
+      }
+      return originalFetch(cwd, remote);
+    };
+    const fetchResult = await approveProject(fetchFailure.deps, ROOT);
+    assert.equal(fetchResult.ok, false);
+    if (fetchResult.ok) return;
+    assert.match(
+      fetchResult.message,
+      /pull request .* was merged, but fetching origin failed: network after merge/,
+    );
+    assert.equal(fetchFailure.git.calls.pushBranch.length, 1);
+
+    const syncFailure = setup();
+    const originalSync = syncFailure.git.syncBranchFromRemote.bind(syncFailure.git);
+    let syncCalls = 0;
+    syncFailure.git.syncBranchFromRemote = async (cwd, remote, branch) => {
+      syncCalls += 1;
+      if (syncCalls === 2) {
+        throw new Error("sync broke");
+      }
+      return originalSync(cwd, remote, branch);
+    };
+    const syncResult = await approveProject(syncFailure.deps, ROOT);
+    assert.equal(syncResult.ok, false);
+    if (syncResult.ok) return;
+    assert.match(
+      syncResult.message,
+      /pull request .* was merged, but updating local release\/v0\.1\.0 failed: sync broke/,
+    );
+  });
+
+  it("reports branch cleanup warnings after merging without failing approval", async () => {
+    const { git, github, deps } = setup();
+    git.deleteBranchError = "local branch locked";
+    git.deleteRemoteError = "remote branch locked";
+    const result = await approveProject(deps, ROOT);
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    assert.equal(result.merged, true);
+    assert.equal(result.warnings.length, 2);
+    assert.match(
+      result.warnings[0] ?? "",
+      /Failed to delete local loomcode\/approval: local branch locked/,
+    );
+    assert.match(
+      result.warnings[1] ?? "",
+      /Failed to delete remote origin\/loomcode\/approval: remote branch locked/,
+    );
+    assert.equal(github.calls.mergePullRequest.length, 1);
+  });
+
+  it("cleans up merged approval branches left behind by earlier runs", async () => {
+    const clean = setup({
+      refs: {
+        "refs/heads/loomcode/approval": "base-sha",
+        "refs/remotes/origin/loomcode/approval": "base-sha",
+      },
+    });
+    const result = await approveProject(clean.deps, ROOT);
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    assert.deepEqual(result.warnings, []);
+    assert.equal(clean.git.calls.deleteLocalBranch.length, 2);
+    assert.equal(clean.git.calls.deleteRemoteBranch.length, 2);
+    assert.equal(clean.git.refs.has(`refs/heads/${APPROVAL_BRANCH}`), false);
+    assert.equal(clean.git.refs.has(`refs/remotes/origin/${APPROVAL_BRANCH}`), false);
+
+    const locked = setup({
+      refs: { "refs/heads/loomcode/approval": "base-sha" },
+    });
+    locked.git.deleteBranchError = "local branch locked";
+    const lockedResult = await approveProject(locked.deps, ROOT);
+    assert.equal(lockedResult.ok, true);
+    if (!lockedResult.ok) return;
+    assert.ok(
+      lockedResult.warnings.includes(
+        "Failed to delete merged local loomcode/approval: local branch locked",
+      ),
+    );
+    assert.equal(locked.git.calls.deleteLocalBranch.length, 2);
+  });
+
+  it("reuses a remote-only approval branch and its existing commit", async () => {
+    const { fs, git, github, deps } = setup({
+      refs: { "refs/remotes/origin/loomcode/approval": "pending-sha" },
+    });
+    fs.seedFile(`${ROOT}/${APPROVAL_FILE}`, expectedRecordText());
+    git.trackedFiles.add(APPROVAL_FILE);
+    const result = await approveProject(deps, ROOT);
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    assert.equal(result.committed, false);
+    assert.equal(result.merged, true);
+    assert.deepEqual(git.calls.createAndSwitchBranch, [
+      {
+        cwd: ROOT,
+        branch: APPROVAL_BRANCH,
+        startRef: "refs/remotes/origin/loomcode/approval",
+      },
+    ]);
+    assert.equal(git.calls.commitFile.length, 0);
+    assert.deepEqual(github.calls.mergePullRequest, [
+      { cwd: ROOT, number: 1, expectedHeadOid: "pending-sha" },
+    ]);
+    assert.equal(git.refs.has(`refs/remotes/origin/${APPROVAL_BRANCH}`), false);
+  });
+
+  it("fails cleanly when the approval branch cannot be prepared or returned from", async () => {
+    const prepare = setup();
+    prepare.git.createAndSwitchError = "branch lock";
+    const prepareResult = await approveProject(prepare.deps, ROOT);
+    assert.equal(prepareResult.ok, false);
+    if (prepareResult.ok) return;
+    assert.match(
+      prepareResult.message,
+      /Failed to prepare approval branch 'loomcode\/approval': branch lock/,
+    );
+    assert.equal(prepare.fs.writeLog.length, 0);
+    assert.equal(prepare.git.calls.pushBranch.length, 0);
+
+    const stuck = setup();
+    stuck.git.switchError = "checkout blocked";
+    const stuckResult = await approveProject(stuck.deps, ROOT);
+    assert.equal(stuckResult.ok, false);
+    if (stuckResult.ok) return;
+    assert.match(
+      stuckResult.message,
+      /Approval commit exists on loomcode\/approval but returning to release\/v0\.1\.0 failed: checkout blocked/,
+    );
+    assert.equal(stuck.git.calls.commitFile.length, 1);
+    assert.equal(stuck.git.calls.pushBranch.length, 0);
+  });
+
+  it("restores the branch record when a re-approval commit fails", async () => {
+    const { fs, git, github, deps } = setup();
+    github.mergeError = "review required";
+    const first = await approveProject(deps, ROOT);
+    assert.equal(first.ok, false);
+    const oldRecord = expectedRecordText();
+    assert.equal(fs.file(`${ROOT}/${APPROVAL_FILE}`), oldRecord);
+    github.mergeError = null;
+    git.commitError = "hook failed";
+    fs.seedFile(`${ROOT}/docs/requirements.md`, "# Requirements v2\n");
+
+    const second = await approveProject(deps, ROOT);
+    assert.equal(second.ok, false);
+    if (second.ok) return;
+    assert.match(
+      second.message,
+      /Failed to commit loomcode\.approvals\.json on loomcode\/approval: hook failed/,
+    );
+    assert.equal(fs.file(`${ROOT}/${APPROVAL_FILE}`), oldRecord);
+    assert.equal(git.calls.commitFile.length, 2);
+    assert.equal(git.calls.pushBranch.length, 1);
+    assert.equal(git.refs.has(`refs/heads/${APPROVAL_BRANCH}`), true);
+  });
+
+  it("fails cleanly when the approval branch commit cannot be resolved", async () => {
+    const { fs, git, deps } = setup();
+    const originalResolve = git.resolveRef.bind(git);
+    git.resolveRef = async (cwd, ref) => {
+      if (ref === `refs/heads/${APPROVAL_BRANCH}` && git.calls.commitFile.length > 0) {
+        return null;
+      }
+      return originalResolve(cwd, ref);
+    };
+    const result = await approveProject(deps, ROOT);
+    assert.equal(result.ok, false);
+    if (result.ok) return;
+    assert.match(result.message, /Cannot resolve approval branch 'loomcode\/approval'/);
+    assert.equal(result.message.includes("Unable to return"), false);
+    assert.equal(git.currentBranch, "release/v0.1.0");
+    assert.equal(fs.file(`${ROOT}/${APPROVAL_FILE}`), expectedRecordText());
+    assert.equal(git.calls.pushBranch.length, 0);
   });
 });
