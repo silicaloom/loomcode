@@ -85,7 +85,10 @@ describe("core/state parseBacklog", () => {
         "| # | Story | Type |\n| --- | --- | --- |\n| 2 | B | behavior |\n| 1 | A | docs |\n",
         /greater than the previous story ID 2/i,
       ],
-
+      [
+        "| # | Story | Type |\n| --- | --- | --- |\n| 1 | A | behavior |\n3 | B | docs |\n",
+        /Line 4: malformed story table row/i,
+      ],
       ["| # | Story | Type |\n| --- | --- | --- |\n", /no stories/i],
     ];
     for (const [text, expected] of cases) {
@@ -131,6 +134,10 @@ describe("core/state story progress", () => {
       ok: true,
       storyIds: [],
     });
+    assert.deepEqual(
+      parseStoryTrailers("Merge pull request #15\n\nLoomCode-Story: 5\nChange-Id: I123\nFixes: #7"),
+      { ok: true, storyIds: [5] },
+    );
     assert.deepEqual(parseStoryTrailers("Merge\n\nLoomCode-Story: 5\n  continued"), {
       ok: false,
       error: "Invalid LoomCode-Story trailer value '5 continued'.",

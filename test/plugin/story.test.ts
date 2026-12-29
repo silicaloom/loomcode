@@ -80,7 +80,7 @@ describe("story command and skill", () => {
     assert.match(design, /two parents|two or more parents/i);
     assert.match(design, /paragraph-scoped/i);
     assert.match(design, /trailer block/i);
-    assert.match(design, /multiple trailers/i);
+    assert.match(design, /multiple\s+trailers/i);
     assert.match(design, /Story 3/);
     assert.match(design, /initialVersion/);
     assert.match(design, /strictly greater/i);

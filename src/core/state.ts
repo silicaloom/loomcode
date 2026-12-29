@@ -176,6 +176,13 @@ export function parseBacklog(text: string): ParseBacklogResult {
     const line = lines[lineIndex] as string;
     const cells = splitTableRow(line);
     if (cells === null) {
+      const lineNumber = lineIndex + 1;
+      if (line.includes("|")) {
+        return {
+          ok: false,
+          error: `Line ${lineNumber}: malformed story table row; leading and trailing pipes are required.`,
+        };
+      }
       break;
     }
     const lineNumber = lineIndex + 1;
@@ -231,12 +238,18 @@ interface TrailerEntry {
 
 function trailerEntries(paragraph: readonly string[]): TrailerEntry[] | null {
   const entries: TrailerEntry[] = [];
+  let sawRecognized = false;
   for (const line of paragraph) {
     const match = TRAILER_LINE.exec(line);
     if (match !== null) {
       const key = match[1] as string;
-      if (!RECOGNIZED_TRAILER_KEYS.has(key.toLowerCase())) {
+      const normalizedKey = key.toLowerCase();
+      const recognized = RECOGNIZED_TRAILER_KEYS.has(normalizedKey);
+      if (!recognized && !sawRecognized) {
         return null;
+      }
+      if (recognized) {
+        sawRecognized = true;
       }
       entries.push({ key, value: match[2] as string });
       continue;

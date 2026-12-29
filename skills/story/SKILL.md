@@ -16,8 +16,8 @@ Start the next uncompleted backlog story in the repository working copy. The det
 
 The CLI decides whether a version is required and fails closed with instructions when it is missing:
 
-- When no release branch exists and no `vX.Y.Z` tag exists yet (first release cycle), omit `--version`; the CLI uses the configured `initialVersion`.
-- When no release branch exists but at least one `vX.Y.Z` tag exists (later release cycle), the developer must choose the next version. If the developer did not supply `--version vX.Y.Z` as an argument, ask the developer for it and wait for their answer. Pass it as `--version <vX.Y.Z>`; it must be a valid `vX.Y.Z` strictly greater than the highest-semver existing `vX.Y.Z` tag. Never invent or reuse a version yourself.
+- When no release branch exists and no remote `vX.Y.Z` tag exists yet (first release cycle), omit `--version`; the CLI uses the configured `initialVersion`.
+- When no release branch exists but at least one remote `vX.Y.Z` tag exists (later release cycle), the developer must choose the next version. If the developer did not supply `--version vX.Y.Z` as an argument, ask the developer for it and wait for their answer. Pass it as `--version <vX.Y.Z>`; it must be a valid `vX.Y.Z` strictly greater than the highest-semver existing remote `vX.Y.Z` tag. Never invent or reuse a version yourself.
 - When a `release/vX.Y.Z` branch already exists, omit `--version`. If the developer supplied one, it must match the active release branch.
 
 ## 3. Run the story CLI
@@ -43,7 +43,7 @@ The CLI enforces every gate; do not bypass or pre-empt them:
 - exactly one GitHub remote must exist and be fetchable;
 - at most one `release/vX.Y.Z` branch may exist;
 - the next `task/<id>-<slug>` branch must not already exist locally or on the remote;
-- at least one version tag must be reachable from the release branch when version tags exist at all.
+- at least one remote version tag must be reachable from the release branch when remote version tags exist at all.
 
 Only one story runs at a time. The CLI creates or fast-forwards the active release branch from synced `main`/remote, creates and switches to the task branch, and writes `.loomcode/state.json`.
 

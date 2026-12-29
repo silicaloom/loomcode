@@ -248,17 +248,19 @@ describe("cli story e2e", () => {
     assert.match(mismatchedRetry.stderr, /active release branch is release\/v0\.2\.0/i);
   });
 
-  it("excludes prior release history before the reachable highest tag", async () => {
-    const { dir } = await setupRepo();
+  it("excludes prior release history before the highest reachable remote tag", async () => {
+    const { dir, origin } = await setupRepo();
     await pushReleaseBranch(dir);
-    assert.equal((await runGit(["checkout", "-q", "release/v0.1.0"], dir)).code, 0);
-    assert.equal((await runGit(["tag", "v0.1.0"], dir)).code, 0);
     await mergeStoryWithTrailers(dir, "release/v0.1.0", ["1"]);
+    assert.equal((await runGit(["tag", "v0.1.0"], dir)).code, 0);
+    assert.equal((await runGit(["push", "-q", "origin", "v0.1.0"], dir)).code, 0);
+    const remoteTags = await runGit(["ls-remote", "--tags", origin], dir);
+    assert.match(remoteTags.stdout, /refs\/tags\/v0\.1\.0/);
 
     const result = await runCli(dir, "story");
     assert.equal(result.code, 0, result.stderr);
-    assert.match(result.stdout, /Started story 2: Story lifecycle/);
-    assert.match(result.stdout, /branch task\/2-story-lifecycle/);
+    assert.match(result.stdout, /Started story 1: Walking skeleton/);
+    assert.match(result.stdout, /branch task\/1-walking-skeleton/);
   });
 
   it("ignores local-only version tags for first-cycle version selection", async () => {
