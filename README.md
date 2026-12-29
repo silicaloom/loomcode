@@ -36,7 +36,7 @@ claude --plugin-dir .
 | `/loomcode:init`    | Available          | Create `loomcode.config.json` and `.loomcode/`, update `.gitignore` idempotently, and record developer-confirmed project checks (greenfield repositories keep `checks: []`).           |
 | `/loomcode:plan`    | Available          | Brainstorm and clarify an idea, ensure the layout is initialized idempotently, and draft `docs/requirements.md`, `docs/architecture.md`, and `docs/backlog.md` without approving them. |
 | `/loomcode:approve` | Available          | Developer-only: record content-hash approval of the planning docs and config, commit and push `loomcode.approvals.json` to the active base branch, and invalidate approval on drift.   |
-| `/loomcode:story`   | Planned for v0.1.0 | Start the next backlog story on a `task/*` branch and run the story loop.                                                                                                              |
+| `/loomcode:story`   | Available          | Start the next uncompleted backlog story on a `task/<id>-<slug>` branch targeting `release/vX.Y.Z`, deriving completion from Git trailers.                                             |
 | `/loomcode:release` | Planned for v0.1.0 | Developer-only: verify all stories merged and release `vX.Y.Z`.                                                                                                                        |
 
 ## Recommended Claude Code permission rules

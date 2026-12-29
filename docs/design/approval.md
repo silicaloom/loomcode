@@ -41,11 +41,12 @@ approval, the story-start approval gate, and the simple AI write guard.
   or global push destinations cannot hide a non-GitHub destination. Transport
   time `url.*.insteadOf` rewrites are trusted local Git configuration (the e2e
   suite uses them to route GitHub URLs to local bare repositories) and are not
-  validated. The selected remote is fetched with `--prune` and an explicit
-  `+refs/heads/*:refs/remotes/<remote>/*` refspec (fail closed on error) so
-  single-branch clones and remotes without a wildcard fetch refspec still see
-  every remote branch; remote branch names are parsed by stripping the exact
-  `refs/remotes/<remote>/` prefix so remote names containing `/` work. The base
+  validated. The selected remote is fetched with `--prune`, an explicit
+  `+refs/heads/*:refs/remotes/<remote>/*` refspec and `--tags` (fail closed on
+  error) so single-branch clones and remotes without a wildcard fetch refspec
+  still see every remote branch, remote tags are refreshed, and local-only tags
+  are not deleted by prune; remote branch names are parsed by stripping the
+  exact `refs/remotes/<remote>/` prefix so remote names containing `/` work. The base
   branch is then resolved from local branches and pruned remote refs scoped to
   that remote: a unique `release/vX.Y.Z` branch wins, otherwise `main`;
   multiple release branches fail closed as ambiguous. Approval must run on the
@@ -153,7 +154,7 @@ approval, the story-start approval gate, and the simple AI write guard.
   `git symbolic-ref`, `git config --includes --get-regexp` after a
   `rev-parse --git-dir` check (returning all configured fetch and push URLs
   per remote across config scopes), `git fetch --prune <remote>
-+refs/heads/*:refs/remotes/<remote>/*`, `for-each-ref` scoped to the
++refs/heads/*:refs/remotes/<remote>/* --tags`, `for-each-ref` scoped to the
   selected remote, `status --porcelain --untracked-files=all`,
   `ls-files --error-unmatch`, `ls-files` + `rev-parse HEAD:<path>` +
   `hash-object --path=<path>` for `isFileCommittedClean`, `add` +

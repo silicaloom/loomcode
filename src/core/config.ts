@@ -1,4 +1,5 @@
 import { sha256NormalizedHex } from "./hash.ts";
+import { isVersionTag } from "./version.ts";
 
 export const CHECK_KINDS = ["test", "lint", "format", "typecheck", "coverage"] as const;
 
@@ -30,7 +31,6 @@ export type ValidateChecksResult = { ok: true; checks: Check[] } | { ok: false; 
 
 const DEFAULT_COVERAGE_TARGET = 90;
 const DEFAULT_INITIAL_VERSION = "v0.1.0";
-const SEMVER_TAG = /^v\d+\.\d+\.\d+$/;
 const KNOWN_FIELDS = new Set([
   "checks",
   "coverageTarget",
@@ -192,7 +192,7 @@ export function parseConfig(text: string): ParseConfigResult {
 
   if (!("initialVersion" in record)) {
     errors.push("missing field: initialVersion");
-  } else if (typeof record.initialVersion !== "string" || !SEMVER_TAG.test(record.initialVersion)) {
+  } else if (typeof record.initialVersion !== "string" || !isVersionTag(record.initialVersion)) {
     errors.push("initialVersion must match vX.Y.Z");
   }
 

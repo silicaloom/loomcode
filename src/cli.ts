@@ -2,6 +2,7 @@ import { FsNode } from "./adapters/fs-node.ts";
 import { GitCli } from "./adapters/git-cli.ts";
 import { approveProject, checkApproval } from "./app/approve.ts";
 import { initProject } from "./app/init.ts";
+import { startStory, type StoryOptions } from "./app/story.ts";
 import type { CheckInput } from "./core/config.ts";
 
 const USAGE = [
@@ -11,10 +12,14 @@ const USAGE = [
   "  init             Initialize LoomCode in the current repository",
   "  approve          Record content-hash approval (developer-only)",
   "  approval-status  Report derived approval state (read-only)",
+  "  story            Start the next backlog story on a task branch",
   "",
   "Init options:",
   "  --check <kind>:<name>=<shell command>    Record a confirmed check (repeatable)",
   "                                           kind: test, lint, format, typecheck, coverage",
+  "",
+  "Story options:",
+  "  --version <vX.Y.Z>    Next release version when creating a new release branch",
 ].join("\n");
 
 type CheckArgResult = { ok: true; check: CheckInput } | { ok: false; error: string };
@@ -161,6 +166,64 @@ async function runApprovalStatus(args: string[]): Promise<number> {
   return result.status === "approved" ? 0 : 1;
 }
 
+function parseStoryArgs(
+  args: string[],
+): { ok: true; options: StoryOptions } | { ok: false; error: string } {
+  let version: string | undefined;
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (arg !== "--version") {
+      return { ok: false, error: `Unknown option: ${arg}` };
+    }
+    if (version !== undefined) {
+      return { ok: false, error: "Duplicate option: --version" };
+    }
+    const value = args[index + 1];
+    if (value === undefined) {
+      return { ok: false, error: "Missing value for --version: expected vX.Y.Z" };
+    }
+    version = value;
+    index += 1;
+  }
+  return { ok: true, options: version === undefined ? {} : { version } };
+}
+
+async function runStory(args: string[]): Promise<number> {
+  const parsedArgs = parseStoryArgs(args);
+  if (!parsedArgs.ok) {
+    process.stderr.write(`Error: ${parsedArgs.error}\n${USAGE}\n`);
+    return 1;
+  }
+
+  const result = await startStory(
+    { fs: new FsNode(), git: new GitCli() },
+    process.cwd(),
+    parsedArgs.options,
+  );
+  if (!result.ok) {
+    process.stderr.write(`Error: ${result.message}\n`);
+    return 1;
+  }
+  if (result.status === "all-complete") {
+    process.stdout.write(
+      `All backlog stories are complete on ${result.releaseBranch}. Run /loomcode:release.\n`,
+    );
+    return 0;
+  }
+
+  const lines = [
+    `Started story ${result.story.id}: ${result.story.title}`,
+    `  branch ${result.branch}`,
+    `  base ${result.releaseBranch}${result.releaseBranchCreated ? " (created from synced main)" : " (synced from remote)"}`,
+    `  remote ${result.remote}`,
+  ];
+  if (result.clearedCompletedReleaseRun) {
+    lines.push("  cleared completed release run record");
+  }
+  process.stdout.write(`${lines.join("\n")}\n`);
+  return 0;
+}
+
 async function main(argv: string[]): Promise<number> {
   const [command, ...args] = argv;
   if (command === "init") {
@@ -171,6 +234,9 @@ async function main(argv: string[]): Promise<number> {
   }
   if (command === "approval-status") {
     return runApprovalStatus(args);
+  }
+  if (command === "story") {
+    return runStory(args);
   }
   process.stderr.write(`${USAGE}\n`);
   return 1;

@@ -1,0 +1,486 @@
+import { highestVersionTag, isVersionTag, parseReleaseBranch } from "./version.ts";
+
+export const STORY_TYPES = ["behavior", "refactor", "docs"] as const;
+
+export type StoryType = (typeof STORY_TYPES)[number];
+
+export interface BacklogStory {
+  id: number;
+  title: string;
+  type: StoryType;
+}
+
+export type ParseBacklogResult =
+  { ok: true; stories: BacklogStory[] } | { ok: false; error: string };
+
+export interface StoryHistoryCommit {
+  sha: string;
+  parents: readonly string[];
+  message: string;
+}
+
+export interface ActiveStoryState {
+  id: number;
+  title: string;
+  type: StoryType;
+  branch: string;
+}
+
+export type ReleaseRunStatus = "in-progress" | "completed";
+
+export interface ReleaseRunState {
+  status: ReleaseRunStatus;
+}
+
+export interface LoomCodeState {
+  schemaVersion: 1;
+  releaseBranch: string | null;
+  activeStory: ActiveStoryState | null;
+  releaseRun: ReleaseRunState | null;
+}
+
+export type ParseStateResult = { ok: true; state: LoomCodeState } | { ok: false; error: string };
+
+export type CompletionBaseResult =
+  { ok: true; baseTag: string | null } | { ok: false; error: string };
+
+export type CompletedStoriesResult =
+  { ok: true; completedIds: number[] } | { ok: false; error: string };
+
+export type ParseTrailersResult = { ok: true; storyIds: number[] } | { ok: false; error: string };
+
+const STORY_TYPE_SET = new Set<string>(STORY_TYPES);
+const STORY_TABLE_COLUMNS = ["#", "Story", "Type"] as const;
+const SEPARATOR_CELL = /^:?-+:?$/;
+const TRAILER_LINE = /^([A-Za-z][A-Za-z0-9-]*):[ \t]*(.*)$/;
+const STATE_FIELDS = new Set(["schemaVersion", "releaseBranch", "activeStory", "releaseRun"]);
+const ACTIVE_STORY_FIELDS = new Set(["id", "title", "type", "branch"]);
+const RELEASE_RUN_FIELDS = new Set(["status"]);
+const RELEASE_RUN_STATUSES = new Set<string>(["in-progress", "completed"]);
+const TASK_BRANCH = /^task\/([1-9]\d*)-[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const MAX_SLUG_LENGTH = 60;
+
+function parsePositiveId(raw: string): number | null {
+  if (!/^[1-9]\d*$/.test(raw)) {
+    return null;
+  }
+  const value = Number(raw);
+  return Number.isSafeInteger(value) ? value : null;
+}
+
+function splitTableRow(line: string): string[] | null {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith("|") || !trimmed.endsWith("|") || trimmed.length < 2) {
+    return null;
+  }
+  const inner = trimmed.slice(1, -1);
+  const cells: string[] = [];
+  let current = "";
+  for (let index = 0; index < inner.length; index += 1) {
+    const char = inner[index] as string;
+    if (char === "\\" && inner[index + 1] === "|") {
+      current += "|";
+      index += 1;
+      continue;
+    }
+    if (char === "|") {
+      cells.push(current.trim());
+      current = "";
+      continue;
+    }
+    current += char;
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+function columnIndexes(cells: string[]): Record<string, number> | null {
+  const indexes: Record<string, number> = {};
+  for (const required of STORY_TABLE_COLUMNS) {
+    const matches: number[] = [];
+    for (let index = 0; index < cells.length; index += 1) {
+      if (cells[index] === required) {
+        matches.push(index);
+      }
+    }
+    if (matches.length !== 1) {
+      return null;
+    }
+    indexes[required] = matches[0] as number;
+  }
+  return indexes;
+}
+
+function isSeparatorRow(cells: string[]): boolean {
+  return cells.length > 0 && cells.every((cell) => SEPARATOR_CELL.test(cell));
+}
+
+export function parseBacklog(text: string): ParseBacklogResult {
+  const lines = text.split(/\r?\n/);
+  const headers: Array<{ lineIndex: number; indexes: Record<string, number> }> = [];
+  for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
+    const cells = splitTableRow(lines[lineIndex] as string);
+    if (cells === null) continue;
+    const indexes = columnIndexes(cells);
+    if (indexes !== null) {
+      headers.push({ lineIndex, indexes });
+    }
+  }
+
+  if (headers.length === 0) {
+    return {
+      ok: false,
+      error: "No story table found with required columns #, Story, Type.",
+    };
+  }
+  if (headers.length > 1) {
+    const lineNumbers = headers.map((header) => header.lineIndex + 1).join(", ");
+    return {
+      ok: false,
+      error: `Multiple story tables found (lines ${lineNumbers}); expected exactly one.`,
+    };
+  }
+
+  const header = headers[0] as { lineIndex: number; indexes: Record<string, number> };
+  const headerCells = splitTableRow(lines[header.lineIndex] as string) as string[];
+  const separatorIndex = header.lineIndex + 1;
+  const separatorCells =
+    separatorIndex < lines.length ? splitTableRow(lines[separatorIndex] as string) : null;
+  if (
+    separatorCells === null ||
+    separatorCells.length !== headerCells.length ||
+    !isSeparatorRow(separatorCells)
+  ) {
+    return {
+      ok: false,
+      error: `Line ${separatorIndex + 1}: expected the story table separator row after the header.`,
+    };
+  }
+
+  const stories: BacklogStory[] = [];
+  const seenIds = new Set<number>();
+  for (let lineIndex = separatorIndex + 1; lineIndex < lines.length; lineIndex += 1) {
+    const line = lines[lineIndex] as string;
+    const cells = splitTableRow(line);
+    if (cells === null) {
+      break;
+    }
+    const lineNumber = lineIndex + 1;
+    if (cells.length !== headerCells.length) {
+      return {
+        ok: false,
+        error: `Line ${lineNumber}: expected ${headerCells.length} columns, found ${cells.length}.`,
+      };
+    }
+    const idText = cells[header.indexes["#"] as number] as string;
+    const title = cells[header.indexes["Story"] as number] as string;
+    const typeText = cells[header.indexes["Type"] as number] as string;
+    const id = parsePositiveId(idText);
+    if (id === null) {
+      return {
+        ok: false,
+        error: `Line ${lineNumber}: story ID must be a positive integer.`,
+      };
+    }
+    if (seenIds.has(id)) {
+      return { ok: false, error: `Line ${lineNumber}: duplicate story ID ${id}.` };
+    }
+    if (title.length === 0) {
+      return { ok: false, error: `Line ${lineNumber}: story title must not be empty.` };
+    }
+    if (!STORY_TYPE_SET.has(typeText)) {
+      return {
+        ok: false,
+        error: `Line ${lineNumber}: invalid story type '${typeText}' (expected ${STORY_TYPES.join(", ")}).`,
+      };
+    }
+    seenIds.add(id);
+    stories.push({ id, title, type: typeText as StoryType });
+  }
+
+  if (stories.length === 0) {
+    return { ok: false, error: "Story table has no stories." };
+  }
+  return { ok: true, stories };
+}
+
+function trailerMatches(paragraph: readonly string[]): RegExpExecArray[] | null {
+  const matches: RegExpExecArray[] = [];
+  for (const line of paragraph) {
+    const match = TRAILER_LINE.exec(line);
+    if (match !== null) {
+      matches.push(match);
+      continue;
+    }
+    if (/^[ \t]/.test(line)) {
+      continue;
+    }
+    return null;
+  }
+  return matches;
+}
+
+export function parseStoryTrailers(message: string): ParseTrailersResult {
+  const storyIds: number[] = [];
+  const paragraphs: string[][] = [];
+  let current: string[] = [];
+  for (const line of message.split(/\r?\n/)) {
+    if (line.trim().length === 0) {
+      if (current.length > 0) paragraphs.push(current);
+      current = [];
+    } else {
+      current.push(line);
+    }
+  }
+  if (current.length > 0) paragraphs.push(current);
+
+  for (const paragraph of paragraphs) {
+    const matches = trailerMatches(paragraph);
+    if (matches === null) continue;
+    for (const match of matches) {
+      const key = match[1] as string;
+      if (key.toLowerCase() !== "loomcode-story") continue;
+      const value = (match[2] as string).trim();
+      const id = parsePositiveId(value);
+      if (id === null) {
+        return {
+          ok: false,
+          error: `Invalid LoomCode-Story trailer value '${value}'.`,
+        };
+      }
+      storyIds.push(id);
+    }
+  }
+  return { ok: true, storyIds };
+}
+
+export function completedStoryIds(commits: readonly StoryHistoryCommit[]): CompletedStoriesResult {
+  const completed = new Set<number>();
+  for (const commit of commits) {
+    if (commit.parents.length < 2) {
+      continue;
+    }
+    const parsed = parseStoryTrailers(commit.message);
+    if (!parsed.ok) {
+      return { ok: false, error: `Commit ${commit.sha}: ${parsed.error}` };
+    }
+    for (const id of parsed.storyIds) {
+      completed.add(id);
+    }
+  }
+  return { ok: true, completedIds: [...completed].sort((a, b) => a - b) };
+}
+
+export function selectCompletionBaseTag(
+  tags: readonly string[],
+  reachableTags: readonly string[],
+): CompletionBaseResult {
+  const versionTags = tags.filter((tag) => isVersionTag(tag));
+  if (versionTags.length === 0) {
+    return { ok: true, baseTag: null };
+  }
+  const reachable = new Set(reachableTags.filter((tag) => isVersionTag(tag)));
+  const reachableVersionTags = versionTags.filter((tag) => reachable.has(tag));
+  if (reachableVersionTags.length === 0) {
+    return {
+      ok: false,
+      error: `Version tags exist (${[...versionTags].sort().join(", ")}) but none is reachable from the release branch.`,
+    };
+  }
+  return { ok: true, baseTag: highestVersionTag(reachableVersionTags) };
+}
+
+export function selectNextStory(
+  stories: readonly BacklogStory[],
+  completedIds: readonly number[],
+): BacklogStory | null {
+  const completed = new Set(completedIds);
+  for (const story of stories) {
+    if (!completed.has(story.id)) {
+      return story;
+    }
+  }
+  return null;
+}
+
+export function storyTaskBranchName(story: BacklogStory): string {
+  const normalized = story.title
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  const truncated = normalized.slice(0, MAX_SLUG_LENGTH).replace(/-+$/g, "");
+  const slug = truncated.length > 0 ? truncated : "story";
+  return `task/${story.id}-${slug}`;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function checkKeys(
+  record: Record<string, unknown>,
+  allowed: ReadonlySet<string>,
+  required: readonly string[],
+  prefix: string,
+  errors: string[],
+): void {
+  const unknown = Object.keys(record).filter((key) => !allowed.has(key));
+  if (unknown.length > 0) {
+    errors.push(`${prefix} has unknown field(s): ${unknown.join(", ")}`);
+  }
+  const missing = required.filter((key) => !(key in record));
+  if (missing.length > 0) {
+    errors.push(`${prefix} is missing field(s): ${missing.join(", ")}`);
+  }
+}
+
+export function parseState(text: string): ParseStateResult {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    return { ok: false, error: `Invalid JSON: ${detail}` };
+  }
+  if (!isRecord(value)) {
+    return { ok: false, error: "State must be a JSON object" };
+  }
+
+  const errors: string[] = [];
+  checkKeys(
+    value,
+    STATE_FIELDS,
+    ["schemaVersion", "releaseBranch", "activeStory", "releaseRun"],
+    "state",
+    errors,
+  );
+  if ("schemaVersion" in value && value.schemaVersion !== 1) {
+    errors.push("schemaVersion must be 1");
+  }
+
+  let releaseBranch: string | null = null;
+  if ("releaseBranch" in value) {
+    if (value.releaseBranch === null) {
+      releaseBranch = null;
+    } else if (
+      typeof value.releaseBranch === "string" &&
+      parseReleaseBranch(value.releaseBranch) !== null
+    ) {
+      releaseBranch = value.releaseBranch;
+    } else {
+      errors.push("releaseBranch must be null or a release/vX.Y.Z branch name");
+    }
+  }
+
+  let activeStory: ActiveStoryState | null = null;
+  if ("activeStory" in value) {
+    if (value.activeStory === null) {
+      activeStory = null;
+    } else if (!isRecord(value.activeStory)) {
+      errors.push("activeStory must be null or an object");
+    } else {
+      const story = value.activeStory;
+      checkKeys(
+        story,
+        ACTIVE_STORY_FIELDS,
+        ["id", "title", "type", "branch"],
+        "activeStory",
+        errors,
+      );
+      const id = story.id;
+      const title = story.title;
+      const type = story.type;
+      const branch = story.branch;
+      const validId = typeof id === "number" && Number.isSafeInteger(id) && id > 0;
+      if (!validId) errors.push("activeStory.id must be a positive integer");
+      if (typeof title !== "string" || title.trim().length === 0) {
+        errors.push("activeStory.title must be a non-empty string");
+      }
+      if (typeof type !== "string" || !STORY_TYPE_SET.has(type)) {
+        errors.push(`activeStory.type must be one of ${STORY_TYPES.join(", ")}`);
+      }
+      if (typeof branch !== "string") {
+        errors.push("activeStory.branch must be a string");
+      } else {
+        const match = TASK_BRANCH.exec(branch);
+        if (match === null) {
+          errors.push("activeStory.branch must match task/<id>-<slug>");
+        } else if (validId && Number(match[1]) !== id) {
+          errors.push("activeStory.branch story ID must match activeStory.id");
+        }
+      }
+      if (
+        validId &&
+        typeof title === "string" &&
+        typeof type === "string" &&
+        typeof branch === "string"
+      ) {
+        activeStory = {
+          id,
+          title,
+          type: type as StoryType,
+          branch,
+        };
+      }
+    }
+  }
+
+  let releaseRun: ReleaseRunState | null = null;
+  if ("releaseRun" in value) {
+    if (value.releaseRun === null) {
+      releaseRun = null;
+    } else if (!isRecord(value.releaseRun)) {
+      errors.push("releaseRun must be null or an object");
+    } else {
+      checkKeys(value.releaseRun, RELEASE_RUN_FIELDS, ["status"], "releaseRun", errors);
+      const status = value.releaseRun.status;
+      if (typeof status !== "string" || !RELEASE_RUN_STATUSES.has(status)) {
+        errors.push("releaseRun.status must be 'in-progress' or 'completed'");
+      } else {
+        releaseRun = { status: status as ReleaseRunStatus };
+      }
+    }
+  }
+
+  if (errors.length > 0) {
+    return { ok: false, error: errors.join("; ") };
+  }
+  return {
+    ok: true,
+    state: {
+      schemaVersion: 1,
+      releaseBranch,
+      activeStory,
+      releaseRun,
+    },
+  };
+}
+
+export function createEmptyState(): LoomCodeState {
+  return {
+    schemaVersion: 1,
+    releaseBranch: null,
+    activeStory: null,
+    releaseRun: null,
+  };
+}
+
+export function serializeState(state: LoomCodeState): string {
+  const canonical = {
+    schemaVersion: 1,
+    releaseBranch: state.releaseBranch,
+    activeStory:
+      state.activeStory === null
+        ? null
+        : {
+            id: state.activeStory.id,
+            title: state.activeStory.title,
+            type: state.activeStory.type,
+            branch: state.activeStory.branch,
+          },
+    releaseRun: state.releaseRun === null ? null : { status: state.releaseRun.status },
+  };
+  return `${JSON.stringify(canonical, null, 2)}\n`;
+}

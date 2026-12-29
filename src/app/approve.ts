@@ -12,9 +12,9 @@ import {
 } from "../core/approval.ts";
 import { parseConfig } from "../core/config.ts";
 import { normalizeLineEndings } from "../core/hash.ts";
-import { isGitHubRemoteUrl } from "../core/github-remote.ts";
 import type { FsPort } from "../ports/fs.ts";
-import type { GitPort, GitRemote } from "../ports/git.ts";
+import type { GitPort } from "../ports/git.ts";
+import { selectGitHubRemote } from "./github-remote.ts";
 
 export interface ApproveDeps {
   fs: FsPort;
@@ -112,36 +112,6 @@ async function readTargetFile(
     };
   }
   return { ok: true, content: await fs.readFile(path) };
-}
-
-function selectGitHubRemote(
-  remotes: GitRemote[],
-): { ok: true; remote: GitRemote } | { ok: false; message: string } {
-  const githubRemotes = remotes.filter(
-    (remote) =>
-      remote.fetchUrls.length > 0 &&
-      remote.pushUrls.length > 0 &&
-      remote.fetchUrls.every(isGitHubRemoteUrl) &&
-      remote.pushUrls.every(isGitHubRemoteUrl),
-  );
-  if (githubRemotes.length === 0) {
-    return {
-      ok: false,
-      message:
-        "No GitHub remote found with GitHub fetch and push URLs. LoomCode requires a GitHub remote to push approval.",
-    };
-  }
-  if (githubRemotes.length > 1) {
-    const names = githubRemotes
-      .map((remote) => remote.name)
-      .sort()
-      .join(", ");
-    return {
-      ok: false,
-      message: `Multiple GitHub remotes found (${names}); cannot determine where to push approval.`,
-    };
-  }
-  return { ok: true, remote: githubRemotes[0] as GitRemote };
 }
 
 export async function checkApproval(deps: ApproveDeps, cwd: string): Promise<ApprovalCheckResult> {

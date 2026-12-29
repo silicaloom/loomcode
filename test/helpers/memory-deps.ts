@@ -1,5 +1,5 @@
 import type { FsEntryKind, FsPort } from "../../src/ports/fs.ts";
-import type { GitPort, GitRemote } from "../../src/ports/git.ts";
+import type { GitCommit, GitPort, GitRemote, GitTag } from "../../src/ports/git.ts";
 
 function stripTrailingSlash(path: string): string {
   return path.length > 1 && path.endsWith("/") ? path.slice(0, -1) : path;
@@ -10,6 +10,7 @@ export class InMemoryFs implements FsPort {
   readonly dirs = new Set<string>();
   readonly symlinks = new Map<string, string>();
   readonly writeLog: string[] = [];
+  writeError: string | null = null;
 
   seedFile(path: string, content: string): void {
     const normalized = stripTrailingSlash(path);
@@ -63,6 +64,9 @@ export class InMemoryFs implements FsPort {
   }
 
   async writeFile(path: string, content: string): Promise<void> {
+    if (this.writeError !== null) {
+      throw new Error(this.writeError);
+    }
     const normalized = stripTrailingSlash(path);
     this.symlinks.delete(normalized);
     this.files.set(normalized, content);
@@ -89,6 +93,10 @@ export interface InMemoryGitOptions {
   workingTreeClean?: boolean;
   remotes?: GitRemote[];
   trackedFiles?: string[];
+  tags?: GitTag[];
+  refs?: Record<string, string>;
+  historyCommits?: GitCommit[];
+  reachableShas?: string[];
 }
 
 export interface InMemoryGitCalls {
@@ -103,6 +111,15 @@ export interface InMemoryGitCalls {
   isFileCommittedClean: Array<{ cwd: string; path: string }>;
   commitFile: Array<{ cwd: string; path: string; message: string }>;
   pushBranch: Array<{ cwd: string; remote: string; branch: string }>;
+  getTags: string[];
+  resolveRef: Array<{ cwd: string; ref: string }>;
+  isAncestor: Array<{ cwd: string; ancestor: string; descendant: string }>;
+  getFirstParentCommits: Array<{ cwd: string; toRef: string; excludeRef: string | null }>;
+  createLocalBranch: Array<{ cwd: string; branch: string; startRef: string }>;
+  createAndSwitchBranch: Array<{ cwd: string; branch: string; startRef: string }>;
+  switchBranch: Array<{ cwd: string; branch: string }>;
+  deleteLocalBranch: Array<{ cwd: string; branch: string }>;
+  syncBranchFromRemote: Array<{ cwd: string; remote: string; branch: string }>;
 }
 
 export class InMemoryGit implements GitPort {
@@ -111,12 +128,26 @@ export class InMemoryGit implements GitPort {
   readonly remotes: GitRemote[];
   readonly trackedFiles: Set<string>;
   readonly dirtyFiles = new Set<string>();
+  readonly tags: GitTag[];
+  readonly refs = new Map<string, string>();
+  readonly historyCommits: GitCommit[];
+  readonly reachableShas: Set<string>;
   currentBranch: string | null;
   branchNames: string[];
   workingTreeClean: boolean;
   commitError: string | null = null;
   fetchError: string | null = null;
   pushError: string | null = null;
+  tagError: string | null = null;
+  resolveRefError: string | null = null;
+  ancestorError: string | null = null;
+  historyError: string | null = null;
+  syncError: string | null = null;
+  branchNamesError: string | null = null;
+  createBranchError: string | null = null;
+  createAndSwitchError: string | null = null;
+  switchError: string | null = null;
+  deleteBranchError: string | null = null;
   readonly calls: InMemoryGitCalls = {
     getRepositoryRoot: [],
     getRemoteUrls: [],
@@ -129,6 +160,15 @@ export class InMemoryGit implements GitPort {
     isFileCommittedClean: [],
     commitFile: [],
     pushBranch: [],
+    getTags: [],
+    resolveRef: [],
+    isAncestor: [],
+    getFirstParentCommits: [],
+    createLocalBranch: [],
+    createAndSwitchBranch: [],
+    switchBranch: [],
+    deleteLocalBranch: [],
+    syncBranchFromRemote: [],
   };
 
   constructor(root: string | null, remoteUrls: string[], options: InMemoryGitOptions = {}) {
@@ -145,6 +185,16 @@ export class InMemoryGit implements GitPort {
     this.currentBranch = options.currentBranch === undefined ? "main" : options.currentBranch;
     this.branchNames = options.branchNames ?? ["main"];
     this.workingTreeClean = options.workingTreeClean ?? true;
+    this.tags = (options.tags ?? []).map((tag) => ({ ...tag }));
+    this.historyCommits = (options.historyCommits ?? []).map((commit) => ({
+      sha: commit.sha,
+      parents: [...commit.parents],
+      message: commit.message,
+    }));
+    this.reachableShas = new Set(options.reachableShas ?? []);
+    for (const [ref, sha] of Object.entries(options.refs ?? {})) {
+      this.refs.set(ref, sha);
+    }
   }
 
   async getRepositoryRoot(cwd: string): Promise<string | null> {
@@ -169,6 +219,9 @@ export class InMemoryGit implements GitPort {
 
   async getBranchNames(cwd: string, remote?: string): Promise<string[]> {
     this.calls.getBranchNames.push({ cwd, remote: remote ?? null });
+    if (this.branchNamesError !== null) {
+      throw new Error(this.branchNamesError);
+    }
     return [...this.branchNames];
   }
 
@@ -207,5 +260,134 @@ export class InMemoryGit implements GitPort {
     if (this.pushError !== null) {
       throw new Error(this.pushError);
     }
+    const local = this.refs.get(`refs/heads/${branch}`);
+    if (local !== undefined) {
+      this.refs.set(`refs/remotes/${remote}/${branch}`, local);
+    }
+  }
+
+  async getTags(cwd: string): Promise<GitTag[]> {
+    this.calls.getTags.push(cwd);
+    if (this.tagError !== null) {
+      throw new Error(this.tagError);
+    }
+    return this.tags.map((tag) => ({ ...tag }));
+  }
+
+  async resolveRef(cwd: string, ref: string): Promise<string | null> {
+    this.calls.resolveRef.push({ cwd, ref });
+    if (this.resolveRefError !== null) {
+      throw new Error(this.resolveRefError);
+    }
+    return this.refs.get(ref) ?? null;
+  }
+
+  async isAncestor(cwd: string, ancestor: string, descendant: string): Promise<boolean> {
+    this.calls.isAncestor.push({ cwd, ancestor, descendant });
+    if (this.ancestorError !== null) {
+      throw new Error(this.ancestorError);
+    }
+    return ancestor === descendant || this.reachableShas.has(ancestor);
+  }
+
+  async getFirstParentCommits(
+    cwd: string,
+    toRef: string,
+    excludeRef?: string,
+  ): Promise<GitCommit[]> {
+    this.calls.getFirstParentCommits.push({
+      cwd,
+      toRef,
+      excludeRef: excludeRef ?? null,
+    });
+    if (this.historyError !== null) {
+      throw new Error(this.historyError);
+    }
+    return this.historyCommits.map((commit) => ({
+      sha: commit.sha,
+      parents: [...commit.parents],
+      message: commit.message,
+    }));
+  }
+
+  async createLocalBranch(cwd: string, branch: string, startRef: string): Promise<void> {
+    this.calls.createLocalBranch.push({ cwd, branch, startRef });
+    if (this.createBranchError !== null) {
+      throw new Error(this.createBranchError);
+    }
+    const ref = `refs/heads/${branch}`;
+    if (this.refs.has(ref)) {
+      throw new Error(`branch ${branch} already exists`);
+    }
+    const start = this.refs.get(`refs/heads/${startRef}`) ?? this.refs.get(startRef) ?? startRef;
+    this.refs.set(ref, start);
+  }
+
+  async createAndSwitchBranch(cwd: string, branch: string, startRef: string): Promise<void> {
+    this.calls.createAndSwitchBranch.push({ cwd, branch, startRef });
+    if (this.createAndSwitchError !== null) {
+      throw new Error(this.createAndSwitchError);
+    }
+    const ref = `refs/heads/${branch}`;
+    if (this.refs.has(ref)) {
+      throw new Error(`branch ${branch} already exists`);
+    }
+    const start = this.refs.get(`refs/heads/${startRef}`) ?? this.refs.get(startRef) ?? startRef;
+    this.refs.set(ref, start);
+    this.currentBranch = branch;
+  }
+
+  async switchBranch(cwd: string, branch: string): Promise<void> {
+    this.calls.switchBranch.push({ cwd, branch });
+    if (this.switchError !== null) {
+      throw new Error(this.switchError);
+    }
+    if (!this.refs.has(`refs/heads/${branch}`)) {
+      throw new Error(`branch ${branch} does not exist`);
+    }
+    this.currentBranch = branch;
+  }
+
+  async deleteLocalBranch(cwd: string, branch: string): Promise<void> {
+    this.calls.deleteLocalBranch.push({ cwd, branch });
+    if (this.deleteBranchError !== null) {
+      throw new Error(this.deleteBranchError);
+    }
+    if (this.currentBranch === branch) {
+      throw new Error(`cannot delete checked out branch ${branch}`);
+    }
+    const ref = `refs/heads/${branch}`;
+    if (!this.refs.delete(ref)) {
+      throw new Error(`branch ${branch} does not exist`);
+    }
+  }
+
+  async syncBranchFromRemote(cwd: string, remote: string, branch: string): Promise<void> {
+    this.calls.syncBranchFromRemote.push({ cwd, remote, branch });
+    if (this.syncError !== null) {
+      throw new Error(this.syncError);
+    }
+    const remoteSha = this.refs.get(`refs/remotes/${remote}/${branch}`);
+    if (remoteSha === undefined) {
+      throw new Error(`Remote branch '${remote}/${branch}' not found.`);
+    }
+    const localRef = `refs/heads/${branch}`;
+    const localSha = this.refs.get(localRef);
+    if (localSha === undefined || localSha === remoteSha) {
+      this.refs.set(localRef, remoteSha);
+      return;
+    }
+    if (this.reachableShas.has(localSha)) {
+      this.refs.set(localRef, remoteSha);
+      return;
+    }
+    if (this.reachableShas.has(remoteSha)) {
+      throw new Error(
+        `Local branch '${branch}' is ahead of '${remote}/${branch}'; refusing to sync.`,
+      );
+    }
+    throw new Error(
+      `Local branch '${branch}' has diverged from '${remote}/${branch}'; refusing to sync.`,
+    );
   }
 }
