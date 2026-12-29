@@ -1,36 +1,45 @@
 const ALLOWED_PROTOCOLS = new Set(["http:", "https:", "ssh:"]);
 const GITHUB_HOSTS = new Set(["github.com", "www.github.com"]);
-const SCP_STYLE = /^[^@\s]+@github\.com:([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i;
+const SCP_STYLE = /^[^@\s]+@github\.com:([^/\s]+)\/([^/\s]+)\/?$/i;
 
 function isNonEmptyRepoName(name: string): boolean {
   return name.length > 0 && name !== "." && name !== "..";
 }
 
-export function isGitHubRemoteUrl(url: string): boolean {
+function repositorySlug(owner: string, repo: string): string | null {
+  const normalized = repo.replace(/\.git$/, "");
+  if (!isNonEmptyRepoName(owner) || !isNonEmptyRepoName(normalized)) {
+    return null;
+  }
+  return `${owner}/${normalized}`;
+}
+
+export function githubRepositorySlug(url: string): string | null {
   const trimmed = url.trim();
-  if (trimmed.length === 0) return false;
+  if (trimmed.length === 0) return null;
 
   const scpMatch = SCP_STYLE.exec(trimmed);
   if (scpMatch !== null) {
-    return isNonEmptyRepoName(scpMatch[1] ?? "") && isNonEmptyRepoName(scpMatch[2] ?? "");
+    return repositorySlug(scpMatch[1] ?? "", scpMatch[2] ?? "");
   }
 
   let parsed: URL;
   try {
     parsed = new URL(trimmed);
   } catch {
-    return false;
+    return null;
   }
 
-  if (!ALLOWED_PROTOCOLS.has(parsed.protocol)) return false;
-  if (!GITHUB_HOSTS.has(parsed.hostname.toLowerCase())) return false;
-  if (parsed.port !== "" && parsed.protocol !== "ssh:") return false;
-  if (parsed.search !== "" || parsed.hash !== "") return false;
+  if (!ALLOWED_PROTOCOLS.has(parsed.protocol)) return null;
+  if (!GITHUB_HOSTS.has(parsed.hostname.toLowerCase())) return null;
+  if (parsed.port !== "" && parsed.protocol !== "ssh:") return null;
+  if (parsed.search !== "" || parsed.hash !== "") return null;
 
   const segments = parsed.pathname.split("/").filter((segment) => segment.length > 0);
-  if (segments.length !== 2) return false;
+  if (segments.length !== 2) return null;
+  return repositorySlug(segments[0] ?? "", segments[1] ?? "");
+}
 
-  const owner = segments[0] ?? "";
-  const repo = (segments[1] ?? "").replace(/\.git$/, "");
-  return isNonEmptyRepoName(owner) && isNonEmptyRepoName(repo);
+export function isGitHubRemoteUrl(url: string): boolean {
+  return githubRepositorySlug(url) !== null;
 }

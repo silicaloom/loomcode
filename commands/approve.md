@@ -13,4 +13,4 @@ After confirmation, run the approval CLI as a normal Bash command so Claude Code
 node "${CLAUDE_PLUGIN_ROOT}/src/cli.ts" approve
 ```
 
-Show the command output or error and stop. The CLI owns `loomcode.approvals.json`, the commit on the active base branch, and the push; never edit `loomcode.approvals.json` or the planning documents yourself. Re-running approval after a confirmed change replaces the recorded hashes.
+Show the command output or error and stop. The CLI owns `loomcode.approvals.json`, the `loomcode/approval` branch, the approval commit, the push, and opening and merging the approval pull request into the active base branch through the GitHub CLI; never edit `loomcode.approvals.json` or the planning documents yourself. Re-running approval after a confirmed change replaces the recorded hashes. If the pull request cannot be merged automatically (for example, branch protection requires review), merge the reported pull request and re-run approval.

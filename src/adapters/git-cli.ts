@@ -345,6 +345,31 @@ export class GitCli implements GitPort {
     return commits;
   }
 
+  async getChangedPaths(cwd: string, fromRef: string, toRef: string): Promise<string[]> {
+    const result = await runGit(
+      [
+        "diff",
+        "--name-only",
+        "--no-renames",
+        "--ignore-submodules=none",
+        "-z",
+        `${fromRef}...${toRef}`,
+      ],
+      cwd,
+    );
+    if (result.code !== 0) {
+      throw new Error(`git diff ${fromRef}...${toRef} failed: ${failureDetail(result)}`);
+    }
+    if (result.stdout.length === 0) {
+      return [];
+    }
+    const paths = result.stdout.split("\0");
+    if (paths[paths.length - 1] === "") {
+      paths.pop();
+    }
+    return paths;
+  }
+
   async createLocalBranch(cwd: string, branch: string, startRef: string): Promise<void> {
     const result = await runGit(["branch", branch, startRef], cwd);
     if (result.code !== 0) {

@@ -1,4 +1,5 @@
 import { FsNode } from "./adapters/fs-node.ts";
+import { GhCli } from "./adapters/gh-cli.ts";
 import { GitCli } from "./adapters/git-cli.ts";
 import { approveProject, checkApproval } from "./app/approve.ts";
 import { initProject } from "./app/init.ts";
@@ -122,7 +123,10 @@ async function runApprove(args: string[]): Promise<number> {
     return 1;
   }
 
-  const result = await approveProject({ fs: new FsNode(), git: new GitCli() }, process.cwd());
+  const result = await approveProject(
+    { fs: new FsNode(), git: new GitCli(), github: new GhCli() },
+    process.cwd(),
+  );
   if (!result.ok) {
     process.stderr.write(`Error: ${result.message}\n`);
     return 1;
@@ -132,9 +136,19 @@ async function runApprove(args: string[]): Promise<number> {
     `Approval recorded at ${result.root}`,
     `  base branch ${result.baseBranch}`,
     ...Object.entries(result.files).map(([path, hash]) => `  ${path} ${hash}`),
-    `  ${result.recordPath} ${result.committed ? "committed" : "already up to date"}`,
-    `  pushed ${result.baseBranch} to ${result.remote}`,
   ];
+  if (result.merged) {
+    lines.push(`  approval branch ${result.branch}`);
+    lines.push(
+      `  ${result.recordPath} ${result.committed ? "committed" : "already committed"} on ${result.branch}`,
+    );
+    lines.push(`  merged ${result.prUrl} into ${result.baseBranch} on ${result.remote}`);
+  } else {
+    lines.push(`  ${result.recordPath} already on ${result.baseBranch}`);
+  }
+  for (const warning of result.warnings) {
+    lines.push(`  warning: ${warning}`);
+  }
   process.stdout.write(`${lines.join("\n")}\n`);
   return 0;
 }

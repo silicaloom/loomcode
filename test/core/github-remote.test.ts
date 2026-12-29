@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { isGitHubRemoteUrl } from "../../src/core/github-remote.ts";
+import { githubRepositorySlug, isGitHubRemoteUrl } from "../../src/core/github-remote.ts";
 
 describe("core/github-remote", () => {
   it("accepts common GitHub remote forms", () => {
@@ -44,6 +44,36 @@ describe("core/github-remote", () => {
     ];
     for (const url of invalid) {
       assert.equal(isGitHubRemoteUrl(url), false, `expected invalid: ${url}`);
+    }
+  });
+
+  it("extracts owner/repository slugs from GitHub remote forms", () => {
+    const cases: Array<[string, string]> = [
+      ["https://github.com/acme/demo.git", "acme/demo"],
+      ["https://github.com/Acme/Demo/", "Acme/Demo"],
+      ["https://token@github.com/acme/demo.git", "acme/demo"],
+      ["https://GITHUB.COM/acme/demo", "acme/demo"],
+      ["git@github.com:acme/demo.git", "acme/demo"],
+      ["ssh://git@github.com/acme/demo.git", "acme/demo"],
+      ["  https://github.com/acme/demo.git  ", "acme/demo"],
+      ["https://github.com/acme/demo.git.git", "acme/demo.git"],
+      ["git@github.com:acme/demo.git.git", "acme/demo.git"],
+      ["git@github.com:acme/demo.git", "acme/demo"],
+    ];
+    for (const [url, slug] of cases) {
+      assert.equal(githubRepositorySlug(url), slug, `expected slug for: ${url}`);
+    }
+    for (const url of [
+      "",
+      "not-a-url",
+      "https://gitlab.com/acme/demo.git",
+      "https://github.com/acme",
+      "https://github.com/acme/demo/extra",
+      "https://github.com/acme/..",
+      "https://github.com/acme/.git",
+      "git@github.com:acme/.git",
+    ]) {
+      assert.equal(githubRepositorySlug(url), null, `expected no slug for: ${url}`);
     }
   });
 });
