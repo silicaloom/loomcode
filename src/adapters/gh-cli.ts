@@ -3,6 +3,7 @@ import type {
   CreatePullRequestInput,
   FindOpenPullRequestInput,
   GitHubPort,
+  MergePullRequestInput,
   PullRequestRef,
 } from "../ports/github.ts";
 
@@ -13,6 +14,7 @@ interface GhRunResult {
 }
 
 const GH_MAX_BUFFER = 64 * 1024 * 1024;
+const GITHUB_HOSTS = new Set(["github.com", "www.github.com"]);
 
 function runGh(args: string[], cwd: string): Promise<GhRunResult> {
   return new Promise((resolve, reject) => {
@@ -50,6 +52,7 @@ interface ListedPullRequest {
   url: unknown;
   headRefName: unknown;
   baseRefName: unknown;
+  isCrossRepository: unknown;
 }
 
 function parsePullRequest(value: unknown): PullRequestRef {
@@ -69,6 +72,27 @@ function parsePullRequest(value: unknown): PullRequestRef {
   return { number: entry.number, url: entry.url };
 }
 
+function pullRequestUrlMatchesRepository(url: string, repository: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  if (
+    (parsed.protocol !== "https:" && parsed.protocol !== "http:") ||
+    !GITHUB_HOSTS.has(parsed.hostname.toLowerCase())
+  ) {
+    return false;
+  }
+  const segments = parsed.pathname.split("/").filter((segment) => segment.length > 0);
+  if (segments.length !== 4 || segments[2] !== "pull") {
+    return false;
+  }
+  const actual = `${segments[0] ?? ""}/${segments[1] ?? ""}`;
+  return actual.toLowerCase() === repository.toLowerCase();
+}
+
 export class GhCli implements GitHubPort {
   async findOpenPullRequest(
     cwd: string,
@@ -78,6 +102,8 @@ export class GhCli implements GitHubPort {
       [
         "pr",
         "list",
+        "--repo",
+        input.repository,
         "--head",
         input.head,
         "--base",
@@ -85,9 +111,9 @@ export class GhCli implements GitHubPort {
         "--state",
         "open",
         "--json",
-        "number,url,headRefName,baseRefName",
+        "number,url,headRefName,baseRefName,isCrossRepository",
         "--limit",
-        "100",
+        "1000",
       ],
       cwd,
     );
@@ -112,7 +138,13 @@ export class GhCli implements GitHubPort {
         throw new Error("gh returned an unexpected pull request shape");
       }
       const entry = item as ListedPullRequest;
+      if (typeof entry.isCrossRepository !== "boolean") {
+        throw new Error("gh returned an unexpected pull request shape");
+      }
       if (entry.headRefName !== input.head || entry.baseRefName !== input.base) {
+        continue;
+      }
+      if (entry.isCrossRepository) {
         continue;
       }
       matches.push(parsePullRequest(item));
@@ -130,6 +162,8 @@ export class GhCli implements GitHubPort {
       [
         "pr",
         "create",
+        "--repo",
+        input.repository,
         "--base",
         input.base,
         "--head",
@@ -152,16 +186,30 @@ export class GhCli implements GitHubPort {
     if (!Number.isInteger(number) || number <= 0) {
       throw new Error(`gh pr create returned an unexpected pull request number: ${match[2]}`);
     }
+    if (!pullRequestUrlMatchesRepository(match[1], input.repository)) {
+      throw new Error(
+        `gh pr create returned a pull request URL outside ${input.repository}: ${match[1]}`,
+      );
+    }
     return { number, url: match[1] };
   }
 
-  async mergePullRequest(cwd: string, number: number, expectedHeadOid: string): Promise<void> {
+  async mergePullRequest(cwd: string, input: MergePullRequestInput): Promise<void> {
     const result = await runGh(
-      ["pr", "merge", String(number), "--merge", "--match-head-commit", expectedHeadOid],
+      [
+        "pr",
+        "merge",
+        String(input.number),
+        "--repo",
+        input.repository,
+        "--merge",
+        "--match-head-commit",
+        input.expectedHeadOid,
+      ],
       cwd,
     );
     if (result.code !== 0) {
-      throw new Error(`gh pr merge ${number} failed: ${failureDetail(result)}`);
+      throw new Error(`gh pr merge ${input.number} failed: ${failureDetail(result)}`);
     }
   }
 }

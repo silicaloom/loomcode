@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, afterEach, before, describe, it } from "node:test";
-import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import {
   APPROVAL_FILE,
@@ -59,8 +59,6 @@ async function writePlanningFiles(dir: string): Promise<void> {
 }
 
 const GITHUB_REMOTE = "https://github.com/acme/loomcode.git";
-const FAILING_GITHUB_REMOTE = "https://github.com/acme/failing.git";
-const FAILING_LOCAL_REMOTE = "/nonexistent/loomcode.git";
 
 async function setupRepo(
   branch = "main",
@@ -199,17 +197,10 @@ describe("cli approve e2e", () => {
   });
 
   it("keeps the local approval commit when push fails and retries cleanly", async () => {
-    const { dir } = await setupRepo();
-    const failingRewrite = await runGit(
-      ["config", `url.${FAILING_LOCAL_REMOTE}.insteadOf`, FAILING_GITHUB_REMOTE],
-      dir,
-    );
-    assert.equal(failingRewrite.code, 0, failingRewrite.stderr);
-    const broken = await runGit(
-      ["remote", "set-url", "--push", "origin", FAILING_GITHUB_REMOTE],
-      dir,
-    );
-    assert.equal(broken.code, 0, broken.stderr);
+    const { dir, origin } = await setupRepo();
+    const hookPath = join(origin, "hooks", "pre-receive");
+    await writeFile(hookPath, "#!/bin/sh\necho 'push rejected by test' >&2\nexit 1\n");
+    await chmod(hookPath, 0o755);
 
     const failed = await runCli(dir, "approve");
     assert.equal(failed.code, 1);
@@ -219,8 +210,7 @@ describe("cli approve e2e", () => {
     const branch = await runGit(["branch", "--list", "loomcode/approval"], dir);
     assert.match(branch.stdout, /loomcode\/approval/);
 
-    const fixed = await runGit(["remote", "set-url", "--push", "origin", GITHUB_REMOTE], dir);
-    assert.equal(fixed.code, 0, fixed.stderr);
+    await rm(hookPath);
     const retried = await runCli(dir, "approve");
     assert.equal(retried.code, 0, retried.stderr);
     assert.match(retried.stdout, /already committed on loomcode\/approval/);
@@ -231,6 +221,176 @@ describe("cli approve e2e", () => {
     const commitCount = await runGit(["rev-list", "--count", "HEAD"], dir);
     assert.equal(commitCount.stdout.trim(), "3");
     assert.equal(await readApprovalMissing(dir), false);
+  });
+
+  it("reruns idempotently after an approval pull request is merged manually", async () => {
+    const { dir } = await setupRepo();
+    process.env.FAKE_GH_FAIL = "merge";
+    let failed;
+    try {
+      failed = await runCli(dir, "approve");
+    } finally {
+      delete process.env.FAKE_GH_FAIL;
+    }
+    assert.equal(failed.code, 1);
+    assert.match(failed.stderr, /was not merged/);
+    assert.equal(await readApprovalMissing(dir), true);
+    const approvalHead = (await runGit(["rev-parse", "loomcode/approval"], dir)).stdout.trim();
+    const manual = await runProcess(
+      "gh",
+      [
+        "pr",
+        "merge",
+        "1",
+        "--repo",
+        "acme/loomcode",
+        "--merge",
+        "--match-head-commit",
+        approvalHead,
+      ],
+      dir,
+    );
+    assert.equal(manual.code, 0, manual.stderr);
+    assert.equal(
+      (await runGit(["push", "-q", "origin", "--delete", "loomcode/approval"], dir)).code,
+      0,
+    );
+
+    const rerun = await runCli(dir, "approve");
+    assert.equal(rerun.code, 0, rerun.stderr);
+    assert.match(rerun.stdout, /already on main/);
+    assert.doesNotMatch(rerun.stdout, /merged/);
+    assert.equal(await readApprovalMissing(dir), false);
+    const commits = await runGit(["rev-list", "--count", "HEAD"], dir);
+    assert.equal(commits.stdout.trim(), "3");
+    const branches = await runGit(["branch", "--list", "loomcode/approval"], dir);
+    assert.equal(branches.stdout.trim(), "");
+  });
+
+  it("merges an approval pull request after the base branch advances", async () => {
+    const { dir, origin } = await setupRepo();
+    process.env.FAKE_GH_FAIL = "merge";
+    let failed;
+    try {
+      failed = await runCli(dir, "approve");
+    } finally {
+      delete process.env.FAKE_GH_FAIL;
+    }
+    assert.equal(failed.code, 1);
+    assert.match(failed.stderr, /was not merged/);
+
+    const cloneParent = await makeTempDir();
+    dirs.push(cloneParent);
+    const clone = join(cloneParent, "clone");
+    assert.equal((await runGit(["clone", "-q", origin, clone], cloneParent)).code, 0);
+    await configureIdentity(clone);
+    await writeFile(join(clone, "notes.txt"), "base advance\n");
+    assert.equal((await runGit(["add", "notes.txt"], clone)).code, 0);
+    assert.equal((await runGit(["commit", "-q", "-m", "base advance"], clone)).code, 0);
+    assert.equal((await runGit(["push", "-q", "origin", "main"], clone)).code, 0);
+
+    const retried = await runCli(dir, "approve");
+    assert.equal(retried.code, 0, retried.stderr);
+    assert.match(
+      retried.stdout,
+      /merged https:\/\/github\.com\/acme\/loomcode\/pull\/1 into main on origin/,
+    );
+    const remoteNotes = await runGit(["show", "main:notes.txt"], origin);
+    assert.equal(remoteNotes.code, 0, remoteNotes.stderr);
+    assert.equal(remoteNotes.stdout.trim(), "base advance");
+    assert.equal(await readApprovalMissing(dir), false);
+    const parents = await runGit(["rev-list", "--parents", "-1", "main"], dir);
+    assert.equal(parents.stdout.trim().split(/\s+/).length, 3);
+  });
+
+  it("stays idempotent when merged remote approval branch cleanup keeps failing", async () => {
+    const { dir, origin } = await setupRepo();
+    const hookPath = join(origin, "hooks", "pre-receive");
+    await writeFile(
+      hookPath,
+      [
+        "#!/bin/sh",
+        "status=0",
+        "while read old new ref; do",
+        '  if [ "$new" = "0000000000000000000000000000000000000000" ] && [ "$ref" = "refs/heads/loomcode/approval" ]; then',
+        "    echo 'delete forbidden' >&2",
+        "    status=1",
+        "  fi",
+        "done",
+        "exit $status",
+        "",
+      ].join("\n"),
+    );
+    await chmod(hookPath, 0o755);
+
+    const first = await runCli(dir, "approve");
+    assert.equal(first.code, 0, first.stderr);
+    assert.match(
+      first.stdout,
+      /merged https:\/\/github\.com\/acme\/loomcode\/pull\/1 into main on origin/,
+    );
+    assert.match(
+      first.stdout,
+      /warning: Failed to delete remote origin\/loomcode\/approval: .*delete forbidden/,
+    );
+
+    const second = await runCli(dir, "approve");
+    assert.equal(second.code, 0, second.stderr);
+    assert.match(second.stdout, /already on main/);
+    assert.doesNotMatch(second.stdout, /merged https/);
+    assert.match(
+      second.stdout,
+      /warning: Failed to delete merged remote origin\/loomcode\/approval: .*delete forbidden/,
+    );
+    const prs = await runProcess(
+      "gh",
+      [
+        "pr",
+        "list",
+        "--repo",
+        "acme/loomcode",
+        "--state",
+        "open",
+        "--json",
+        "number,url,headRefName,baseRefName,isCrossRepository",
+      ],
+      dir,
+    );
+    assert.equal(prs.code, 0, prs.stderr);
+    assert.deepEqual(JSON.parse(prs.stdout), []);
+    const commits = await runGit(["rev-list", "--count", "HEAD"], dir);
+    assert.equal(commits.stdout.trim(), "3");
+  });
+
+  it("refuses to approve when the base branch is ahead of or diverged from the remote", async () => {
+    const ahead = await setupRepo();
+    await writeFile(join(ahead.dir, "local.txt"), "ahead\n");
+    assert.equal((await runGit(["add", "local.txt"], ahead.dir)).code, 0);
+    assert.equal((await runGit(["commit", "-q", "-m", "local"], ahead.dir)).code, 0);
+    const aheadResult = await runCli(ahead.dir, "approve");
+    assert.equal(aheadResult.code, 1);
+    assert.match(aheadResult.stderr, /ahead of .*refusing to sync/);
+    assert.equal(await readApprovalMissing(ahead.dir), true);
+    const aheadBranches = await runGit(["branch", "--list", "loomcode/approval"], ahead.dir);
+    assert.equal(aheadBranches.stdout.trim(), "");
+
+    const diverged = await setupRepo();
+    const cloneParent = await makeTempDir();
+    dirs.push(cloneParent);
+    const clone = join(cloneParent, "clone");
+    assert.equal((await runGit(["clone", "-q", diverged.origin, clone], cloneParent)).code, 0);
+    await configureIdentity(clone);
+    await writeFile(join(clone, "remote.txt"), "remote\n");
+    assert.equal((await runGit(["add", "remote.txt"], clone)).code, 0);
+    assert.equal((await runGit(["commit", "-q", "-m", "remote"], clone)).code, 0);
+    assert.equal((await runGit(["push", "-q", "origin", "main"], clone)).code, 0);
+    await writeFile(join(diverged.dir, "local.txt"), "local\n");
+    assert.equal((await runGit(["add", "local.txt"], diverged.dir)).code, 0);
+    assert.equal((await runGit(["commit", "-q", "-m", "local"], diverged.dir)).code, 0);
+    const divergedResult = await runCli(diverged.dir, "approve");
+    assert.equal(divergedResult.code, 1);
+    assert.match(divergedResult.stderr, /diverged from .*refusing to sync/);
+    assert.equal(await readApprovalMissing(diverged.dir), true);
   });
 
   it("records approval on the active release branch", async () => {

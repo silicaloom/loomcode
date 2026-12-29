@@ -432,6 +432,29 @@ describe("adapters/git-cli", () => {
     );
   });
 
+  it("lists paths changed on a branch relative to its merge base", async () => {
+    const dir = await makeCommittedRepo();
+    const base = (await runGit(["rev-parse", "HEAD"], dir)).stdout.trim();
+    assert.equal((await runGit(["checkout", "-q", "-b", "feature"], dir)).code, 0);
+    await writeFile(join(dir, "loomcode.approvals.json"), "{}\n");
+    await writeFile(join(dir, "evil.txt"), "unexpected\n");
+    assert.equal((await runGit(["add", "."], dir)).code, 0);
+    assert.equal((await runGit(["commit", "-q", "-m", "approval"], dir)).code, 0);
+    const feature = (await runGit(["rev-parse", "HEAD"], dir)).stdout.trim();
+    assert.equal((await runGit(["checkout", "-q", "main"], dir)).code, 0);
+    await writeFile(join(dir, "file.txt"), "later\n");
+    assert.equal((await runGit(["add", "."], dir)).code, 0);
+    assert.equal((await runGit(["commit", "-q", "-m", "later"], dir)).code, 0);
+    const later = (await runGit(["rev-parse", "HEAD"], dir)).stdout.trim();
+
+    const git = new GitCli();
+    const changed = await git.getChangedPaths(dir, later, feature);
+    assert.deepEqual(changed.sort(), ["evil.txt", "loomcode.approvals.json"]);
+    assert.equal(changed.includes("file.txt"), false);
+    assert.deepEqual(await git.getChangedPaths(dir, base, base), []);
+    await assert.rejects(git.getChangedPaths(dir, "missing-ref", later), /git diff/);
+  });
+
   it("reads first-parent history larger than the default execFile buffer", async () => {
     const dir = await makeCommittedRepo();
     const messagePath = join(dir, "message.txt");

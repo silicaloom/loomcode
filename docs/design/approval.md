@@ -41,7 +41,11 @@ approval, the story-start approval gate, and the simple AI write guard.
   or global push destinations cannot hide a non-GitHub destination. Transport
   time `url.*.insteadOf` rewrites are trusted local Git configuration (the e2e
   suite uses them to route GitHub URLs to local bare repositories) and are not
-  validated. The selected remote is fetched with `--prune`, an explicit
+  validated. All fetch and push URLs of the selected remote must also resolve
+  through `core/github-remote.ts`'s `githubRepositorySlug` to a single
+  `owner/repository` slug (compared case-insensitively); that slug is passed to
+  every `gh pr` call as `--repo` so `gh` cannot target a different repository
+  from the selected remote. The selected remote is fetched with `--prune`, an explicit
   `+refs/heads/*:refs/remotes/<remote>/*` refspec and `--tags` (fail closed on
   error) so single-branch clones and remotes without a wildcard fetch refspec
   still see every remote branch, remote tags are refreshed, and local-only tags
@@ -74,32 +78,59 @@ approval, the story-start approval gate, and the simple AI write guard.
   an existing open pull request for `loomcode/approval -> <base branch>` or
   creates one (`chore: record LoomCode approval`), and merges it with an
   explicit merge commit matched to the exact approval branch head SHA
-  (`gh pr merge --merge --match-head-commit`). After the merge it fetches and
-  syncs the local base branch from the remote, then deletes the local and
-  remote `loomcode/approval` branches best-effort and reports deletion failures
-  as warnings without failing the approval. Branch names merged into the base
-  branch (ancestors of the base head) are cleaned up before starting a new
-  attempt; a pending local approval branch is switched to, a remote-only
-  pending branch is recreated locally from its remote-tracking ref, and
-  otherwise the branch is created from the base branch.
+  (`gh pr merge --merge --match-head-commit`), all scoped to the selected
+  repository with `--repo`. Before reusing or merging any pending local or
+  remote `loomcode/approval` branch, approve inspects
+  `git diff --name-only --no-renames <base head>...<branch head>` and refuses
+  to proceed unless the branch's only change relative to the base is
+  `loomcode.approvals.json`; extra or missing changed paths and diff errors
+  fail closed, so unexpected history on a stale branch cannot be merged into
+  the protected base branch. After the merge it fetches and syncs the local
+  base branch from the remote, verifies that `loomcode.approvals.json` is a
+  regular file whose normalized bytes equal the desired record and is
+  committed clean on the base branch, and fails closed if that landing check
+  does not hold. It then deletes the local and remote `loomcode/approval`
+  branches best-effort and reports deletion failures as warnings without failing
+  approval. Approval branches whose heads are ancestors of the base head are
+  treated as already merged regardless of whether best-effort deletion
+  succeeds: if the record is current and committed clean, the early idempotent
+  return succeeds with warnings rather than retrying a no-op pull request; a
+  lingering merged local branch blocks creating a new approval branch until it
+  is deleted, while a lingering merged remote branch is safely fast-forwarded
+  by the next push.
+- Pending branch preparation reconciles local and remote `loomcode/approval`
+  branches instead of dead-ending retries: equal heads reuse the local branch;
+  when the local branch is an ancestor of the remote branch, the remote content
+  is validated and the stale local branch is replaced from
+  `refs/remotes/<remote>/loomcode/approval`; when the remote branch is an
+  ancestor of the local branch, the local branch is reused and the push
+  fast-forwards the remote; diverged branches fail closed and instruct the
+  developer to delete one. A remote-only pending branch is created locally
+  from its remote-tracking ref, and otherwise the branch is created from the
+  base branch. Any error after switching to the approval branch (inspecting,
+  reading, writing, committing, or resolving the branch head) returns to the
+  active base branch, restores the previous record bytes when no commit
+  succeeded, deletes a branch created by this run, and reports cleanup
+  problems.
 - Idempotent retry: if the existing tracked record already equals the desired
-  record (ignoring CRLF vs LF line endings), no pending approval branch
-  remains, and the record is committed clean on the base branch, no write,
-  commit, push, or pull request happens and the command reports the record as
-  already on the base branch. An existing untracked record (including an
-  ignored one) fails closed before any write or push; non-ignored untracked
+  record (ignoring CRLF vs LF line endings), no unmerged pending approval
+  branch remains, and the record is committed clean on the base branch, no
+  write, commit, push, or pull request happens and the command reports the
+  record as already on the base branch. An existing untracked record (including
+  an ignored one) fails closed before any write or push; non-ignored untracked
   files already fail the clean-tree gate. If pushing fails after a commit, the
   local approval branch commit remains (the base worktree stays clean) and a
   retry only pushes and continues with the pull request. If pull-request
   lookup, creation, or merging fails after the push, the branch and any open
   pull request remain for a retry; the merge error names the pull request so
   the developer can merge it manually (for example when branch protection
-  requires review) and re-run approval. If the merge succeeds but fetching or
-  syncing the base fails, a retry reconciles the base branch. If the commit
-  fails, the previous record bytes are restored (or the new file is removed)
-  before failing, and `adapters/git-cli` unstages the path so the clean-tree
-  precondition holds for the retry; a newly created approval branch is deleted
-  and an existing pending branch is kept.
+  requires review) and re-run approval, after which the merged local branch is
+  cleaned up and the already-landed record returns idempotently. If the merge
+  succeeds but fetching or syncing the base fails, a retry reconciles the base
+  branch. If the commit fails, the previous record bytes are restored (or the
+  new file is removed) before failing, and `adapters/git-cli` unstages the path
+  so the clean-tree precondition holds for the retry; a branch created by this
+  run is deleted and an existing pending branch is kept.
 - `checkApproval` is the read-only gate used by story start (Story 5) and by
   the plan skill. When a record exists it must be tracked and its worktree blob
   hash must equal the `HEAD` blob hash (`rev-parse --verify HEAD:<path>` versus
@@ -178,26 +209,31 @@ approval, the story-start approval gate, and the simple AI write guard.
 ## Ports, adapters, and tests
 
 - `ports/github` defines the minimal GitHub pull request port used by approve:
-  find an open pull request by head/base, create a pull request, and merge a
-  pull request matched to the expected head commit. `adapters/gh-cli`
-  implements it through the `gh` CLI (`gh pr list --state open --json ...`
-  with exact head/base filtering and duplicate rejection, `gh pr create
---base --head --title --body` parsing the resulting URL, and `gh pr merge
-<number> --merge --match-head-commit <sha>`), fails closed on non-zero exits
-  or malformed output, and does not use `process` itself.
+  find an open pull request by repository/head/base, create a pull request for
+  a repository/head/base, and merge a pull request matched to the repository,
+  number, and expected head commit. `adapters/gh-cli` implements it through the
+  `gh` CLI: `gh pr list --repo <owner/repo> --head <head> --base <base>
+--state open --json number,url,headRefName,baseRefName,isCrossRepository
+--limit 1000` with exact head/base filtering, cross-repository PR skipping,
+  shape validation, and duplicate rejection; `gh pr create --repo <owner/repo>
+--base <base> --head <head> --title <title> --body <body>` parsing and
+  validating that the resulting URL belongs to the target repository; and
+  `gh pr merge <number> --repo <owner/repo> --merge --match-head-commit <sha>`.
+  It fails closed on non-zero exits or malformed output and does not use
+  `process` itself.
 - `ports/git` gains current-branch, remote, fetch/prune, branch-name,
   clean-tree, tracked-file, committed-clean-file, single-path commit,
-  branch-switch/creation/deletion, ref/ancestor queries, remote sync, and
-  branch-push operations; `adapters/git-cli` implements them with
-  `git symbolic-ref`, `git config --includes --get-regexp` after a
+  changed-path queries, branch-switch/creation/deletion, ref/ancestor queries,
+  remote sync, and branch-push operations; `adapters/git-cli` implements them
+  with `git symbolic-ref`, `git config --includes --get-regexp` after a
   `rev-parse --git-dir` check (returning all configured fetch and push URLs
   per remote across config scopes), `git fetch --prune <remote>
 +refs/heads/*:refs/remotes/<remote>/* --tags`, `for-each-ref` scoped to the
   selected remote, `status --porcelain --untracked-files=all`,
   `ls-files --error-unmatch`, `ls-files` + `rev-parse HEAD:<path>` +
-  `hash-object --path=<path>` for `isFileCommittedClean`, `add` +
-  `commit -- <path>`, and
-  `push <remote> <branch>`. `ports/fs` gains
+  `hash-object --path=<path>` for `isFileCommittedClean`, `git diff
+--name-only --no-renames <from>...<to>` for `getChangedPaths`, `add` +
+  `commit -- <path>`, and `push <remote> <branch>`. `ports/fs` gains
   `entryKind` (via `lstat`, so symlinks are reported without being followed)
   and atomic writes via a unique temporary file and rename, so writing never
   follows a final-component symlink; the temporary file is removed if either
@@ -211,9 +247,13 @@ approval, the story-start approval gate, and the simple AI write guard.
   They verify approval branch commit/push/merge, fresh-clone visibility, release
   branches, remote fetch/prune resolution, named remotes, re-approval,
   dirty-tree rejection, symlink rejection, untracked-target and untracked-record
-  rejection, extra non-GitHub push URLs, and push-failure retry; adapter tests
-  verify `gh` command arguments, output parsing, filtering, duplicate
-  rejection, and failure handling. Hook tests invoke the entrypoint as a subprocess
+  rejection, extra non-GitHub push URLs, push-failure retry, manual-merge rerun,
+  merging a pending PR after the base branch advances, persistent remote branch
+  deletion failure idempotency, and ahead/diverged base
+  rejection; adapter tests verify `gh` command arguments, output parsing,
+  repository URL matching, cross-repository filtering, duplicate rejection,
+  `getChangedPaths`, repository slug parsing, and failure handling. Hook tests
+  invoke the entrypoint as a subprocess
   with stdin JSON plus pure guard tests covering case variants, multiple path
   fields, cwd-relative paths, Windows forms, nested repositories, Git lookup
   failures, and symlink aliases. Packaging tests assert the command

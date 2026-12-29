@@ -34,6 +34,15 @@ function git(args: string[], cwd: string): string {
   }
 }
 
+function gitSucceeds(args: string[], cwd: string): boolean {
+  try {
+    execFileSync("git", args, { cwd, stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function gitDir(cwd: string): string {
   return git(["rev-parse", "--git-dir"], cwd);
 }
@@ -110,6 +119,7 @@ function listPullRequests(args: string[]): void {
       url: pr.url,
       headRefName: pr.head,
       baseRefName: pr.base,
+      isCrossRepository: false,
     }));
   process.stdout.write(`${JSON.stringify(matches)}\n`);
 }
@@ -131,7 +141,17 @@ function createPullRequest(args: string[]): void {
   if (headOid === null) {
     fail(`fake gh pr create: remote branch ${head} does not exist`);
   }
+  const baseOid = remoteSha(cwd, remote, `refs/heads/${base}`);
+  if (baseOid === null) {
+    fail(`fake gh pr create: remote base branch ${base} does not exist`);
+  }
+  if (gitSucceeds(["merge-base", "--is-ancestor", headOid, baseOid], cwd)) {
+    fail(`fake gh pr create: head branch ${head} has no new commits relative to ${base}`);
+  }
   const state = loadState(cwd);
+  if (state.pullRequests.some((candidate) => candidate.head === head && candidate.base === base)) {
+    fail(`fake gh pr create: a pull request for ${head} -> ${base} already exists`);
+  }
   const number = state.nextNumber;
   state.nextNumber += 1;
   const url = `https://github.com/acme/loomcode/pull/${number}`;
@@ -154,20 +174,23 @@ function mergePullRequest(args: string[]): void {
   if (pr === undefined) {
     fail(`fake gh pr merge: no open pull request #${number}`);
   }
-  const expectedHead = option(args, "--match-head-commit");
-  if (expectedHead !== null && expectedHead !== pr.headOid) {
-    fail(`fake gh pr merge: head commit ${expectedHead} does not match ${pr.headOid}`);
-  }
   const remote = remoteFor(cwd, pr.base);
   const headNow = remoteSha(cwd, remote, `refs/heads/${pr.head}`);
-  if (headNow !== pr.headOid) {
-    fail(`fake gh pr merge: remote head branch ${pr.head} moved`);
+  if (headNow === null) {
+    fail(`fake gh pr merge: remote head branch ${pr.head} does not exist`);
+  }
+  const expectedHead = option(args, "--match-head-commit");
+  if (expectedHead !== null && expectedHead !== headNow) {
+    fail(`fake gh pr merge: head commit ${expectedHead} does not match ${headNow}`);
   }
   const baseOid = remoteSha(cwd, remote, `refs/heads/${pr.base}`);
   if (baseOid === null) {
     fail(`fake gh pr merge: remote base branch ${pr.base} does not exist`);
   }
-  const tree = git(["rev-parse", `${pr.headOid}^{tree}`], cwd);
+  const tree = git(["merge-tree", "--write-tree", baseOid, headNow], cwd).split(/\r?\n/)[0];
+  if (tree === undefined || tree.length === 0) {
+    fail("fake gh pr merge: merge-tree did not produce a tree");
+  }
   const mergeOid = git(
     [
       "commit-tree",
@@ -175,7 +198,7 @@ function mergePullRequest(args: string[]): void {
       "-p",
       baseOid,
       "-p",
-      pr.headOid,
+      headNow,
       "-m",
       `Merge pull request #${pr.number} from ${pr.head}`,
     ],

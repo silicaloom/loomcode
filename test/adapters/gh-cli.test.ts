@@ -6,6 +6,9 @@ import { GhCli } from "../../src/adapters/gh-cli.ts";
 import { installFakeGh } from "../helpers/fake-gh-install.ts";
 import { makeTempDir, removeTempDir, runGit } from "../helpers/temp.ts";
 
+const REPOSITORY = "acme/loomcode";
+const DUMMY_SHA = "0000000000000000000000000000000000000000";
+
 const dirs: string[] = [];
 const originalPath = process.env.PATH;
 let fakeGhBinDir: string | null = null;
@@ -70,6 +73,25 @@ async function readLog(path: string): Promise<Array<{ cwd: string; args: string[
     .map((line) => JSON.parse(line) as { cwd: string; args: string[] });
 }
 
+function listArgs(head: string, base: string): string[] {
+  return [
+    "pr",
+    "list",
+    "--repo",
+    REPOSITORY,
+    "--head",
+    head,
+    "--base",
+    base,
+    "--state",
+    "open",
+    "--json",
+    "number,url,headRefName,baseRefName,isCrossRepository",
+    "--limit",
+    "1000",
+  ];
+}
+
 describe("adapters/gh-cli", () => {
   it("finds, creates, and merges pull requests with exact head matching", async () => {
     const { dir, headSha } = await setupRepo();
@@ -78,10 +100,15 @@ describe("adapters/gh-cli", () => {
     const gh = new GhCli();
 
     assert.equal(
-      await gh.findOpenPullRequest(dir, { head: "loomcode/approval", base: "main" }),
+      await gh.findOpenPullRequest(dir, {
+        repository: REPOSITORY,
+        head: "loomcode/approval",
+        base: "main",
+      }),
       null,
     );
     const created = await gh.createPullRequest(dir, {
+      repository: REPOSITORY,
       head: "loomcode/approval",
       base: "main",
       title: "chore: record LoomCode approval",
@@ -92,18 +119,42 @@ describe("adapters/gh-cli", () => {
       url: "https://github.com/acme/loomcode/pull/1",
     });
     assert.deepEqual(
-      await gh.findOpenPullRequest(dir, { head: "loomcode/approval", base: "main" }),
+      await gh.findOpenPullRequest(dir, {
+        repository: REPOSITORY,
+        head: "loomcode/approval",
+        base: "main",
+      }),
       created,
     );
-    assert.deepEqual(await gh.findOpenPullRequest(dir, { head: "other", base: "main" }), null);
+    assert.deepEqual(
+      await gh.findOpenPullRequest(dir, {
+        repository: REPOSITORY,
+        head: "other",
+        base: "main",
+      }),
+      null,
+    );
 
     await assert.rejects(
-      () => gh.mergePullRequest(dir, 1, "0000000000000000000000000000000000000000"),
+      () =>
+        gh.mergePullRequest(dir, {
+          repository: REPOSITORY,
+          number: 1,
+          expectedHeadOid: DUMMY_SHA,
+        }),
       /gh pr merge 1 failed: fake gh pr merge: head commit/,
     );
-    await gh.mergePullRequest(dir, 1, headSha);
+    await gh.mergePullRequest(dir, {
+      repository: REPOSITORY,
+      number: 1,
+      expectedHeadOid: headSha,
+    });
     assert.equal(
-      await gh.findOpenPullRequest(dir, { head: "loomcode/approval", base: "main" }),
+      await gh.findOpenPullRequest(dir, {
+        repository: REPOSITORY,
+        head: "loomcode/approval",
+        base: "main",
+      }),
       null,
     );
 
@@ -111,23 +162,12 @@ describe("adapters/gh-cli", () => {
     assert.deepEqual(
       calls.map((call) => call.args),
       [
-        [
-          "pr",
-          "list",
-          "--head",
-          "loomcode/approval",
-          "--base",
-          "main",
-          "--state",
-          "open",
-          "--json",
-          "number,url,headRefName,baseRefName",
-          "--limit",
-          "100",
-        ],
+        listArgs("loomcode/approval", "main"),
         [
           "pr",
           "create",
+          "--repo",
+          REPOSITORY,
           "--base",
           "main",
           "--head",
@@ -137,57 +177,11 @@ describe("adapters/gh-cli", () => {
           "--body",
           "Approval body\n",
         ],
-        [
-          "pr",
-          "list",
-          "--head",
-          "loomcode/approval",
-          "--base",
-          "main",
-          "--state",
-          "open",
-          "--json",
-          "number,url,headRefName,baseRefName",
-          "--limit",
-          "100",
-        ],
-        [
-          "pr",
-          "list",
-          "--head",
-          "other",
-          "--base",
-          "main",
-          "--state",
-          "open",
-          "--json",
-          "number,url,headRefName,baseRefName",
-          "--limit",
-          "100",
-        ],
-        [
-          "pr",
-          "merge",
-          "1",
-          "--merge",
-          "--match-head-commit",
-          "0000000000000000000000000000000000000000",
-        ],
-        ["pr", "merge", "1", "--merge", "--match-head-commit", headSha],
-        [
-          "pr",
-          "list",
-          "--head",
-          "loomcode/approval",
-          "--base",
-          "main",
-          "--state",
-          "open",
-          "--json",
-          "number,url,headRefName,baseRefName",
-          "--limit",
-          "100",
-        ],
+        listArgs("loomcode/approval", "main"),
+        listArgs("other", "main"),
+        ["pr", "merge", "1", "--repo", REPOSITORY, "--merge", "--match-head-commit", DUMMY_SHA],
+        ["pr", "merge", "1", "--repo", REPOSITORY, "--merge", "--match-head-commit", headSha],
+        listArgs("loomcode/approval", "main"),
       ],
     );
   });
@@ -196,7 +190,7 @@ describe("adapters/gh-cli", () => {
     const dir = await makeTempDir();
     dirs.push(dir);
     const gh = new GhCli();
-    const input = { head: "loomcode/approval", base: "main" };
+    const input = { repository: REPOSITORY, head: "loomcode/approval", base: "main" };
 
     process.env.FAKE_GH_LIST_STDOUT = "not json";
     await assert.rejects(() => gh.findOpenPullRequest(dir, input), /invalid JSON/);
@@ -208,23 +202,31 @@ describe("adapters/gh-cli", () => {
     await assert.rejects(() => gh.findOpenPullRequest(dir, input), /unexpected pull request shape/);
 
     process.env.FAKE_GH_LIST_STDOUT =
-      '[{"number":1,"url":"https://github.com/acme/demo/pull/1","headRefName":"other","baseRefName":"main"}]';
+      '[{"number":1,"url":"https://github.com/acme/loomcode/pull/1","headRefName":"other","baseRefName":"main","isCrossRepository":false}]';
     assert.equal(await gh.findOpenPullRequest(dir, input), null);
 
     process.env.FAKE_GH_LIST_STDOUT =
-      '[{"number":0,"url":"https://github.com/acme/demo/pull/0","headRefName":"loomcode/approval","baseRefName":"main"}]';
+      '[{"number":1,"url":"https://github.com/acme/loomcode/pull/1","headRefName":"loomcode/approval","baseRefName":"main"}]';
     await assert.rejects(() => gh.findOpenPullRequest(dir, input), /unexpected pull request shape/);
 
     process.env.FAKE_GH_LIST_STDOUT =
-      '[{"number":1,"url":"https://github.com/acme/demo/pull/1","headRefName":"loomcode/approval","baseRefName":"main"},' +
-      '{"number":2,"url":"https://github.com/acme/demo/pull/2","headRefName":"loomcode/approval","baseRefName":"main"}]';
+      '[{"number":1,"url":"https://github.com/alice/loomcode/pull/1","headRefName":"loomcode/approval","baseRefName":"main","isCrossRepository":true}]';
+    assert.equal(await gh.findOpenPullRequest(dir, input), null);
+
+    process.env.FAKE_GH_LIST_STDOUT =
+      '[{"number":0,"url":"https://github.com/acme/loomcode/pull/0","headRefName":"loomcode/approval","baseRefName":"main","isCrossRepository":false}]';
+    await assert.rejects(() => gh.findOpenPullRequest(dir, input), /unexpected pull request shape/);
+
+    process.env.FAKE_GH_LIST_STDOUT =
+      '[{"number":1,"url":"https://github.com/acme/loomcode/pull/1","headRefName":"loomcode/approval","baseRefName":"main","isCrossRepository":false},' +
+      '{"number":2,"url":"https://github.com/acme/loomcode/pull/2","headRefName":"loomcode/approval","baseRefName":"main","isCrossRepository":false}]';
     await assert.rejects(() => gh.findOpenPullRequest(dir, input), /Multiple open pull requests/);
 
     process.env.FAKE_GH_LIST_STDOUT =
-      '[{"number":3,"url":"https://github.com/acme/demo/pull/3","headRefName":"loomcode/approval","baseRefName":"main"}]';
+      '[{"number":3,"url":"https://github.com/acme/loomcode/pull/3","headRefName":"loomcode/approval","baseRefName":"main","isCrossRepository":false}]';
     assert.deepEqual(await gh.findOpenPullRequest(dir, input), {
       number: 3,
-      url: "https://github.com/acme/demo/pull/3",
+      url: "https://github.com/acme/loomcode/pull/3",
     });
   });
 
@@ -232,7 +234,7 @@ describe("adapters/gh-cli", () => {
     const dir = await makeTempDir();
     dirs.push(dir);
     const gh = new GhCli();
-    const input = { head: "loomcode/approval", base: "main" };
+    const input = { repository: REPOSITORY, head: "loomcode/approval", base: "main" };
 
     process.env.FAKE_GH_FAIL = "list";
     await assert.rejects(
@@ -269,20 +271,30 @@ describe("adapters/gh-cli", () => {
       () => gh.createPullRequest(dir, { ...input, title: "title", body: "body" }),
       /unexpected URL/,
     );
-    process.env.FAKE_GH_CREATE_STDOUT = "https://github.com/acme/demo/pull/0";
+    process.env.FAKE_GH_CREATE_STDOUT = "https://github.com/acme/loomcode/pull/0";
     await assert.rejects(
       () => gh.createPullRequest(dir, { ...input, title: "title", body: "body" }),
       /unexpected pull request number/,
     );
-    process.env.FAKE_GH_CREATE_STDOUT = "https://github.com/acme/demo/pull/7\n";
+    process.env.FAKE_GH_CREATE_STDOUT = "https://github.com/other/repo/pull/7\n";
+    await assert.rejects(
+      () => gh.createPullRequest(dir, { ...input, title: "title", body: "body" }),
+      /outside acme\/loomcode/,
+    );
+    process.env.FAKE_GH_CREATE_STDOUT = "https://github.com/acme/loomcode/pull/7\n";
     assert.deepEqual(await gh.createPullRequest(dir, { ...input, title: "title", body: "body" }), {
       number: 7,
-      url: "https://github.com/acme/demo/pull/7",
+      url: "https://github.com/acme/loomcode/pull/7",
     });
 
     process.env.FAKE_GH_FAIL = "merge";
     await assert.rejects(
-      () => gh.mergePullRequest(dir, 4, "abc"),
+      () =>
+        gh.mergePullRequest(dir, {
+          repository: REPOSITORY,
+          number: 4,
+          expectedHeadOid: "abc",
+        }),
       /gh pr merge 4 failed: fake gh simulated merge failure/,
     );
   });
@@ -295,7 +307,12 @@ describe("adapters/gh-cli", () => {
     process.env.PATH = emptyBin;
     const gh = new GhCli();
     await assert.rejects(
-      () => gh.findOpenPullRequest(dir, { head: "loomcode/approval", base: "main" }),
+      () =>
+        gh.findOpenPullRequest(dir, {
+          repository: REPOSITORY,
+          head: "loomcode/approval",
+          base: "main",
+        }),
       /ENOENT|spawn gh/,
     );
     process.env.PATH = `${fakeGhBinDir ?? ""}:${originalPath ?? ""}`;

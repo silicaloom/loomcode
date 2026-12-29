@@ -3,6 +3,7 @@ import type {
   CreatePullRequestInput,
   FindOpenPullRequestInput,
   GitHubPort,
+  MergePullRequestInput,
   PullRequestRef,
 } from "../../src/ports/github.ts";
 import type { GitCommit, GitPort, GitRemote, GitTag } from "../../src/ports/git.ts";
@@ -103,6 +104,7 @@ export interface InMemoryGitOptions {
   refs?: Record<string, string>;
   historyCommits?: GitCommit[];
   reachableShas?: string[];
+  changedPaths?: Record<string, string[]>;
 }
 
 export interface InMemoryGitCalls {
@@ -122,6 +124,7 @@ export interface InMemoryGitCalls {
   resolveRef: Array<{ cwd: string; ref: string }>;
   isAncestor: Array<{ cwd: string; ancestor: string; descendant: string }>;
   getFirstParentCommits: Array<{ cwd: string; toRef: string; excludeRef: string | null }>;
+  getChangedPaths: Array<{ cwd: string; fromRef: string; toRef: string }>;
   createLocalBranch: Array<{ cwd: string; branch: string; startRef: string }>;
   createAndSwitchBranch: Array<{ cwd: string; branch: string; startRef: string }>;
   switchBranch: Array<{ cwd: string; branch: string }>;
@@ -139,6 +142,7 @@ export class InMemoryGit implements GitPort {
   readonly refs = new Map<string, string>();
   readonly historyCommits: GitCommit[];
   readonly reachableShas: Set<string>;
+  readonly changedPathsByRange = new Map<string, string[]>();
   currentBranch: string | null;
   branchNames: string[];
   workingTreeClean: boolean;
@@ -174,6 +178,7 @@ export class InMemoryGit implements GitPort {
     resolveRef: [],
     isAncestor: [],
     getFirstParentCommits: [],
+    getChangedPaths: [],
     createLocalBranch: [],
     createAndSwitchBranch: [],
     switchBranch: [],
@@ -202,6 +207,9 @@ export class InMemoryGit implements GitPort {
       message: commit.message,
     }));
     this.reachableShas = new Set(options.reachableShas ?? []);
+    for (const [range, paths] of Object.entries(options.changedPaths ?? {})) {
+      this.changedPathsByRange.set(range, [...paths]);
+    }
     for (const [ref, sha] of Object.entries(options.refs ?? {})) {
       this.refs.set(ref, sha);
     }
@@ -335,6 +343,11 @@ export class InMemoryGit implements GitPort {
     }));
   }
 
+  async getChangedPaths(cwd: string, fromRef: string, toRef: string): Promise<string[]> {
+    this.calls.getChangedPaths.push({ cwd, fromRef, toRef });
+    return [...(this.changedPathsByRange.get(`${fromRef}...${toRef}`) ?? [])];
+  }
+
   async createLocalBranch(cwd: string, branch: string, startRef: string): Promise<void> {
     this.calls.createLocalBranch.push({ cwd, branch, startRef });
     if (this.createBranchError !== null) {
@@ -420,11 +433,17 @@ export class InMemoryGit implements GitPort {
 export interface InMemoryGitHubCalls {
   findOpenPullRequest: Array<{ cwd: string; input: FindOpenPullRequestInput }>;
   createPullRequest: Array<{ cwd: string; input: CreatePullRequestInput }>;
-  mergePullRequest: Array<{ cwd: string; number: number; expectedHeadOid: string }>;
+  mergePullRequest: Array<{ cwd: string; input: MergePullRequestInput }>;
+}
+
+interface StoredPullRequest extends PullRequestRef {
+  repository: string;
+  head: string;
+  base: string;
 }
 
 export class InMemoryGitHub implements GitHubPort {
-  readonly openPullRequests: PullRequestRef[] = [];
+  readonly openPullRequests: StoredPullRequest[] = [];
   findError: string | null = null;
   createError: string | null = null;
   mergeError: string | null = null;
@@ -444,7 +463,13 @@ export class InMemoryGitHub implements GitHubPort {
     if (this.findError !== null) {
       throw new Error(this.findError);
     }
-    return this.openPullRequests.find((pr) => pr.number > 0) ?? null;
+    const match = this.openPullRequests.find(
+      (pr) =>
+        pr.repository.toLowerCase() === input.repository.toLowerCase() &&
+        pr.head === input.head &&
+        pr.base === input.base,
+    );
+    return match === undefined ? null : { number: match.number, url: match.url };
   }
 
   async createPullRequest(cwd: string, input: CreatePullRequestInput): Promise<PullRequestRef> {
@@ -452,19 +477,36 @@ export class InMemoryGitHub implements GitHubPort {
     if (this.createError !== null) {
       throw new Error(this.createError);
     }
+    const existing = this.openPullRequests.find(
+      (pr) =>
+        pr.repository.toLowerCase() === input.repository.toLowerCase() &&
+        pr.head === input.head &&
+        pr.base === input.base,
+    );
+    if (existing !== undefined) {
+      throw new Error(
+        `a pull request for ${input.head} -> ${input.base} already exists (#${existing.number})`,
+      );
+    }
     const number = this.nextNumber;
     this.nextNumber += 1;
-    const pr = { number, url: `${this.prUrlPrefix}/${number}` };
+    const pr: StoredPullRequest = {
+      number,
+      url: `${this.prUrlPrefix}/${number}`,
+      repository: input.repository,
+      head: input.head,
+      base: input.base,
+    };
     this.openPullRequests.push(pr);
-    return pr;
+    return { number, url: pr.url };
   }
 
-  async mergePullRequest(cwd: string, number: number, expectedHeadOid: string): Promise<void> {
-    this.calls.mergePullRequest.push({ cwd, number, expectedHeadOid });
+  async mergePullRequest(cwd: string, input: MergePullRequestInput): Promise<void> {
+    this.calls.mergePullRequest.push({ cwd, input });
     if (this.mergeError !== null) {
       throw new Error(this.mergeError);
     }
-    const index = this.openPullRequests.findIndex((pr) => pr.number === number);
+    const index = this.openPullRequests.findIndex((pr) => pr.number === input.number);
     if (index !== -1) {
       this.openPullRequests.splice(index, 1);
     }
