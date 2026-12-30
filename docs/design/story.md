@@ -29,8 +29,10 @@ backlog parsing, completion derived from Git trailers, and local state.
 - `commands/story.md` is a thin wrapper and `skills/story/SKILL.md` holds the
   agent procedure. The skill asks the developer for `--version` only when the
   CLI is in a later release cycle without an active release branch, invokes
-  the story CLI, reports the result, and stops. It never calls approve/release
-  subcommands and never writes state, branches, approvals or planning docs.
+  the story CLI, reports the result, and then continues with the story TDD loop
+  (just-in-time design, red-test evidence, green, and mandatory refactor) when
+  a story was started. It never calls approve/release subcommands and never
+  writes state, branches, approvals, planning docs, or evidence files directly.
 
 ## Backlog parsing contract
 

@@ -64,7 +64,7 @@ interface SetupOptions {
   evidenceDirKind?: FsEntryKind;
   seedEvidenceDirs?: boolean;
   storyType?: "behavior" | "refactor" | "docs";
-  redEvidenceText?: string | null;
+  redEvidence?: string | null;
   redEvidenceKind?: FsEntryKind;
   redCommit?: string;
   reachableShas?: string[];
@@ -139,11 +139,8 @@ function setup(options: SetupOptions = {}) {
       fs.seedDir(RED_EVIDENCE_PATH);
     } else if (options.redEvidenceKind === "symlink") {
       fs.seedSymlink(RED_EVIDENCE_PATH, "/outside/red.json");
-    } else if (options.redEvidenceText !== null) {
-      const redText =
-        options.redEvidenceText ??
-        defaultRedEvidenceText(6, configText ?? CONFIG_TEXT, options.redCommit ?? HEAD_SHA);
-      fs.seedFile(RED_EVIDENCE_PATH, redText);
+    } else if (options.redEvidence !== undefined && options.redEvidence !== null) {
+      fs.seedFile(RED_EVIDENCE_PATH, options.redEvidence);
     }
   }
 
@@ -452,6 +449,63 @@ describe("app/verify", () => {
     const result = await verifyStory(deps, ROOT);
     assert.equal(result.ok, false);
     assert.equal(fs.file(EVIDENCE_PATH), undefined);
+  });
+
+  it("fails closed when the active story type changes while checks run", async () => {
+    const process = new InMemoryProcess();
+    const { fs, deps } = setup({
+      process,
+      storyType: "behavior",
+      redEvidence: defaultRedEvidenceText(6, CONFIG_TEXT, HEAD_SHA),
+    });
+    process.on("npm test", {
+      after: async () => {
+        await fs.writeFile(
+          `${ROOT}/.loomcode/state.json`,
+          stateJson({
+            activeStory: { id: 6, title: "Plugin verification", type: "refactor", branch: BRANCH },
+          }),
+        );
+      },
+    });
+    const result = await verifyStory(deps, ROOT);
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.match(result.message, /state changed/i);
+    assert.equal(fs.file(EVIDENCE_PATH), undefined);
+  });
+
+  it("fails closed when red-test evidence changes while checks run", async () => {
+    const removed = new InMemoryProcess();
+    const removedSetup = setup({
+      process: removed,
+      storyType: "behavior",
+      redEvidence: defaultRedEvidenceText(6, CONFIG_TEXT, HEAD_SHA),
+    });
+    removed.on("npm test", {
+      after: () => {
+        removedSetup.fs.removeFile(RED_EVIDENCE_PATH);
+      },
+    });
+    const removedResult = await verifyStory(removedSetup.deps, ROOT);
+    assert.equal(removedResult.ok, false);
+    if (!removedResult.ok) assert.match(removedResult.message, /red-test evidence/i);
+    assert.equal(removedSetup.fs.file(EVIDENCE_PATH), undefined);
+
+    const corrupted = new InMemoryProcess();
+    const corruptedSetup = setup({
+      process: corrupted,
+      storyType: "behavior",
+      redEvidence: defaultRedEvidenceText(6, CONFIG_TEXT, HEAD_SHA),
+    });
+    corrupted.on("npm test", {
+      after: async () => {
+        await corruptedSetup.fs.writeFile(RED_EVIDENCE_PATH, "{not json");
+      },
+    });
+    const corruptedResult = await verifyStory(corruptedSetup.deps, ROOT);
+    assert.equal(corruptedResult.ok, false);
+    if (!corruptedResult.ok) assert.match(corruptedResult.message, /red-test evidence/i);
+    assert.equal(corruptedSetup.fs.file(EVIDENCE_PATH), undefined);
   });
 
   it("fails closed when a check switches away from the active story branch", async () => {
@@ -880,7 +934,7 @@ describe("app/verify red-test mode", () => {
     assert.equal(green.fs.file(RED_EVIDENCE_PATH), undefined);
   });
 
-  it("requires an active behavior story, a matching branch, a clean tree, a HEAD commit, and a test check", async () => {
+  it("requires an active story, a matching branch, a clean tree, and a HEAD commit", async () => {
     const cases: Array<[string, SetupOptions, RegExp]> = [
       [
         "no active story",
@@ -895,14 +949,6 @@ describe("app/verify red-test mode", () => {
       ],
       ["dirty tree", { workingTreeClean: false, storyType: "behavior" }, /uncommitted changes/i],
       ["unresolved head", { commit: null, storyType: "behavior" }, /HEAD|commit/i],
-      [
-        "no test check",
-        {
-          configText: CONFIG_TEXT.replace(/"checks": \[[\s\S]*?\],/, '"checks": [],'),
-          storyType: "behavior",
-        },
-        /check/i,
-      ],
     ];
     for (const [label, options, pattern] of cases) {
       const { deps, process, fs } = setup(options);
@@ -913,6 +959,36 @@ describe("app/verify red-test mode", () => {
       assert.equal(process.calls.length, 0, `${label} must not run checks`);
       assert.equal(fs.file(RED_EVIDENCE_PATH), undefined, `${label} must not write red evidence`);
     }
+  });
+
+  it("requires at least one configured test check", async () => {
+    const process = new InMemoryProcess();
+    process.on("npm test", { result: { exitCode: 1 } });
+    const configured = setup({ configText: CONFIG_TEXT, process, storyType: "behavior" });
+    const result = await verifyRedStory(configured.deps, ROOT);
+    assert.equal(result.ok, true);
+
+    const noChecks = setup({
+      configText: CONFIG_TEXT.replace(/"checks": \[[\s\S]*?\],/, '"checks": [],'),
+      storyType: "behavior",
+    });
+    const noChecksResult = await verifyRedStory(noChecks.deps, ROOT);
+    assert.equal(noChecksResult.ok, false);
+    if (!noChecksResult.ok) assert.match(noChecksResult.message, /no checks are configured/i);
+    assert.equal(noChecks.process.calls.length, 0);
+
+    const lintOnly = setup({
+      configText: CONFIG_TEXT.replace(
+        /"checks": \[[\s\S]*?\],/,
+        '"checks": [{ "name": "lint", "kind": "lint", "command": "npm run lint" }],',
+      ),
+      storyType: "behavior",
+    });
+    const lintOnlyResult = await verifyRedStory(lintOnly.deps, ROOT);
+    assert.equal(lintOnlyResult.ok, false);
+    if (!lintOnlyResult.ok) assert.match(lintOnlyResult.message, /test check/i);
+    assert.equal(lintOnly.process.calls.length, 0);
+    assert.equal(lintOnly.fs.file(RED_EVIDENCE_PATH), undefined);
   });
 
   it("fails closed when red-test evidence cannot be written or read back", async () => {
@@ -1000,13 +1076,27 @@ describe("app/verify red-test mode", () => {
   });
 
   it("fails closed when red-test evidence is corrupted or not a regular file", async () => {
-    const corrupted = setup({ redEvidenceText: "{not json", storyType: "behavior" });
+    const corrupted = setup({ redEvidence: "{not json", storyType: "behavior" });
     const work = new InMemoryProcess();
     work.on("npm test", { result: { exitCode: 1 } });
     const result = await verifyRedStory({ ...corrupted.deps, runner: work }, ROOT);
     assert.equal(result.ok, false);
     if (!result.ok) assert.match(result.message, /red.*evidence|evidence/i);
     assert.equal(work.calls.length, 0);
+
+    for (const kind of ["directory", "symlink"] as const) {
+      const nonRegular = setup({
+        redEvidenceKind: kind,
+        storyType: "behavior",
+      });
+      const work2 = new InMemoryProcess();
+      work2.on("npm test", { result: { exitCode: 1 } });
+      const nonRegularResult = await verifyRedStory({ ...nonRegular.deps, runner: work2 }, ROOT);
+      assert.equal(nonRegularResult.ok, false, `${kind} must fail closed`);
+      if (!nonRegularResult.ok) assert.match(nonRegularResult.message, /regular file/i);
+      assert.equal(work2.calls.length, 0, `${kind} must not run checks`);
+      assert.equal(nonRegular.fs.file(RED_EVIDENCE_PATH), undefined);
+    }
   });
 
   it("replaces a valid prior red-test record on a new red run", async () => {
@@ -1018,7 +1108,7 @@ describe("app/verify red-test mode", () => {
     const { fs, deps, clock } = setup({
       process,
       storyType: "behavior",
-      redEvidenceText: serializeRedTestEvidence(prior),
+      redEvidence: serializeRedTestEvidence(prior),
     });
 
     const result = await verifyRedStory(deps, ROOT);
@@ -1044,7 +1134,7 @@ describe("app/verify red-test evidence gate in normal verification", () => {
   it("accepts red-test evidence whose red commit is an ancestor of the verified commit", async () => {
     const setupResult = setup({
       storyType: "behavior",
-      redEvidenceText: defaultRedEvidenceText(6, CONFIG_TEXT, RED_SHA),
+      redEvidence: defaultRedEvidenceText(6, CONFIG_TEXT, RED_SHA),
       redCommit: RED_SHA,
       reachableShas: [RED_SHA],
     });
@@ -1063,7 +1153,7 @@ describe("app/verify red-test evidence gate in normal verification", () => {
   it("accepts red-test evidence whose red commit equals the verified commit", async () => {
     const setupResult = setup({
       storyType: "behavior",
-      redEvidenceText: defaultRedEvidenceText(6, CONFIG_TEXT, HEAD_SHA),
+      redEvidence: defaultRedEvidenceText(6, CONFIG_TEXT, HEAD_SHA),
       redCommit: HEAD_SHA,
     });
     const result = await verifyStory(setupResult.deps, ROOT);
@@ -1072,13 +1162,13 @@ describe("app/verify red-test evidence gate in normal verification", () => {
 
   it("rejects missing, corrupted, mismatched, non-configured, or non-ancestor red evidence", async () => {
     const cases: Array<[string, SetupOptions, RegExp]> = [
-      ["missing", { storyType: "behavior", redEvidenceText: null }, /red/i],
-      ["corrupted", { storyType: "behavior", redEvidenceText: "{not json" }, /red|evidence/i],
+      ["missing", { storyType: "behavior", redEvidence: null }, /red/i],
+      ["corrupted", { storyType: "behavior", redEvidence: "{not json" }, /red|evidence/i],
       [
         "config hash mismatch",
         {
           storyType: "behavior",
-          redEvidenceText: defaultRedEvidenceText(6, CONFIG_TEXT, HEAD_SHA).replace(
+          redEvidence: defaultRedEvidenceText(6, CONFIG_TEXT, HEAD_SHA).replace(
             /"configHash": "[0-9a-f]{64}"/,
             `"configHash": "${"a".repeat(64)}"`,
           ),
@@ -1089,7 +1179,7 @@ describe("app/verify red-test evidence gate in normal verification", () => {
         "failing check no longer configured",
         {
           storyType: "behavior",
-          redEvidenceText: defaultRedEvidenceText(6, CONFIG_TEXT, HEAD_SHA).replace(
+          redEvidence: defaultRedEvidenceText(6, CONFIG_TEXT, HEAD_SHA).replace(
             '"name": "test"',
             '"name": "old-test"',
           ),
@@ -1100,7 +1190,7 @@ describe("app/verify red-test evidence gate in normal verification", () => {
         "red commit not an ancestor",
         {
           storyType: "behavior",
-          redEvidenceText: defaultRedEvidenceText(6, CONFIG_TEXT, RED_SHA),
+          redEvidence: defaultRedEvidenceText(6, CONFIG_TEXT, RED_SHA),
           redCommit: RED_SHA,
           reachableShas: [],
         },
@@ -1136,7 +1226,7 @@ describe("app/verify red-test evidence gate in normal verification", () => {
 
   it("exempts refactor and docs stories from red-test evidence", async () => {
     for (const storyType of ["refactor", "docs"] as const) {
-      const { deps, process, fs } = setup({ storyType, redEvidenceText: null });
+      const { deps, process, fs } = setup({ storyType, redEvidence: null });
       const result = await verifyStory(deps, ROOT);
       assert.equal(result.ok, true, `${storyType} should verify without red evidence`);
       assert.ok(process.calls.length > 0);
@@ -1148,7 +1238,7 @@ describe("app/verify red-test evidence gate in normal verification", () => {
   it("fails closed when the ancestry query throws", async () => {
     const setupResult = setup({
       storyType: "behavior",
-      redEvidenceText: defaultRedEvidenceText(6, CONFIG_TEXT, RED_SHA),
+      redEvidence: defaultRedEvidenceText(6, CONFIG_TEXT, RED_SHA),
       redCommit: RED_SHA,
       reachableShas: [RED_SHA],
     });

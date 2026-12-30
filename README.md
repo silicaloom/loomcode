@@ -31,13 +31,13 @@ claude --plugin-dir .
 
 ## Commands
 
-| Command             | Status             | Purpose                                                                                                                                                                                                |
-| ------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `/loomcode:init`    | Available          | Create `loomcode.config.json` and `.loomcode/`, update `.gitignore` idempotently, and record developer-confirmed project checks (greenfield repositories keep `checks: []`).                           |
-| `/loomcode:plan`    | Available          | Brainstorm and clarify an idea, ensure the layout is initialized idempotently, and draft `docs/requirements.md`, `docs/architecture.md`, and `docs/backlog.md` without approving them.                 |
-| `/loomcode:approve` | Available          | Developer-only: record content-hash approval of the planning docs and config in `loomcode.approvals.json` through a pull request merged into the active base branch, and invalidate approval on drift. |
-| `/loomcode:story`   | Available          | Start the next uncompleted backlog story on a `task/<id>-<slug>` branch targeting `release/vX.Y.Z`, deriving completion from Git trailers.                                                             |
-| `/loomcode:release` | Planned for v0.1.0 | Developer-only: verify all stories merged and release `vX.Y.Z`.                                                                                                                                        |
+| Command             | Status             | Purpose                                                                                                                                                                                                                                     |
+| ------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/loomcode:init`    | Available          | Create `loomcode.config.json` and `.loomcode/`, update `.gitignore` idempotently, and record developer-confirmed project checks (greenfield repositories keep `checks: []`).                                                                |
+| `/loomcode:plan`    | Available          | Brainstorm and clarify an idea, ensure the layout is initialized idempotently, and draft `docs/requirements.md`, `docs/architecture.md`, and `docs/backlog.md` without approving them.                                                      |
+| `/loomcode:approve` | Available          | Developer-only: record content-hash approval of the planning docs and config in `loomcode.approvals.json` through a pull request merged into the active base branch, and invalidate approval on drift.                                      |
+| `/loomcode:story`   | Available          | Start the next uncompleted backlog story on a `task/<id>-<slug>` branch targeting `release/vX.Y.Z`, deriving completion from Git trailers, then run the story TDD loop (just-in-time design, red-test evidence, green, mandatory refactor). |
+| `/loomcode:release` | Planned for v0.1.0 | Developer-only: verify all stories merged and release `vX.Y.Z`.                                                                                                                                                                             |
 
 ## `loomcode verify` CLI
 
@@ -53,6 +53,26 @@ verification evidence in `.loomcode/evidence/<story-id>/verification.json`
 bound to the commit SHA and config hash, and exits non-zero when any check
 fails (failing evidence is still recorded so an older passing record cannot be
 mistaken for verification of the current commit).
+
+For `behavior` stories, normal verification also requires valid red-test
+evidence (see below) bound to the same config hash, with a red commit that is
+an ancestor of the verified commit and a failing test check that is still
+configured. `refactor` and `docs` stories are exempt.
+
+### `verify --red` (TDD red phase)
+
+After committing a failing test for the story acceptance criteria, run:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/src/cli.ts" verify --red
+```
+
+Red-test mode runs only the configured `test` checks on the clean task branch,
+records the failing checks in `.loomcode/evidence/<story-id>/red.json` bound to
+the current commit SHA and config hash, and exits non-zero without writing red
+evidence when every test check passes or no `test` check is configured. Red-test
+evidence is recorded only through this CLI mode; never write or edit evidence
+files by hand.
 
 ## Recommended Claude Code permission rules
 

@@ -50,6 +50,7 @@ async function setupRepo(
   options: {
     checks?: Array<{ name: string; kind: string; command: string }>;
     activeStory?: boolean;
+    storyType?: string;
   } = {},
 ): Promise<{ dir: string; config: string }> {
   const dir = await makeTempDir();
@@ -75,7 +76,7 @@ async function setupRepo(
           activeStory: {
             id: 6,
             title: "Plugin verification",
-            type: "behavior",
+            type: options.storyType ?? "refactor",
             branch: BRANCH,
           },
           releaseRun: null,
@@ -264,46 +265,81 @@ describe("cli verify --red e2e", () => {
   });
 
   it("requires red-test evidence for normal behavior verification", async () => {
-    const { dir } = await setupRepo();
+    const { dir } = await setupRepo({
+      storyType: "behavior",
+      checks: [
+        { name: "test", kind: "test", command: "test -f fixed.txt" },
+        { name: "lint", kind: "lint", command: "printf 'lint ok\\n'" },
+      ],
+    });
     const missing = await runCli(dir, "verify");
     assert.equal(missing.code, 1);
     assert.match(missing.stderr, /Error:.*red/i);
 
-    await writeFile(join(dir, "red-command.sh"), "#!/bin/sh\nexit 1\n");
-    assert.equal((await runGit(["add", "red-command.sh"], dir)).code, 0);
-    assert.equal((await runGit(["commit", "-q", "-m", "red test"], dir)).code, 0);
-    const { dir: redDir } = await setupRepo({
-      checks: [
-        { name: "test", kind: "test", command: "exit 1" },
-        { name: "lint", kind: "lint", command: "printf 'lint ok\\n'" },
-      ],
-    });
-    const red = await runCli(redDir, "verify", "--red");
+    const red = await runCli(dir, "verify", "--red");
     assert.equal(red.code, 0, red.stderr);
 
+    await writeFile(join(dir, "fixed.txt"), "implemented\n");
+    assert.equal((await runGit(["add", "fixed.txt"], dir)).code, 0);
+    assert.equal((await runGit(["commit", "-q", "-m", "implement"], dir)).code, 0);
+    const verified = await runCli(dir, "verify");
+    assert.equal(verified.code, 0, verified.stderr);
+    assert.match(verified.stdout, /Verified story 6/);
+
     await writeFile(
-      join(redDir, "loomcode.config.json"),
+      join(dir, "loomcode.config.json"),
       configText([
         { name: "test", kind: "test", command: "printf 'test ok\\n'" },
         { name: "lint", kind: "lint", command: "printf 'lint ok\\n'" },
       ]),
     );
-    const changed = await runCli(redDir, "verify");
+    assert.equal((await runGit(["add", "loomcode.config.json"], dir)).code, 0);
+    assert.equal((await runGit(["commit", "-q", "-m", "change config"], dir)).code, 0);
+    const changed = await runCli(dir, "verify");
     assert.equal(changed.code, 1);
     assert.match(changed.stderr, /Error:.*config|red/i);
   });
 
-  it("rejects unknown options and requires a test check", async () => {
+  it("rejects unknown options, duplicate --red, and missing config checks", async () => {
     const { dir } = await setupRepo();
     const unknown = await runCli(dir, "verify", "--red", "--force");
     assert.equal(unknown.code, 1);
     assert.match(unknown.stderr, /Error: Unknown option/);
 
+    const duplicate = await runCli(dir, "verify", "--red", "--red");
+    assert.equal(duplicate.code, 1);
+    assert.match(duplicate.stderr, /Error: Duplicate option: --red/);
+    await assert.rejects(readFile(join(dir, ".loomcode/evidence/6/red.json"), "utf8"));
+
     const noTest = await setupRepo({
       checks: [{ name: "lint", kind: "lint", command: "printf 'lint ok\\n'" }],
     });
-    const result = await runCli(noTest.dir, "verify", "--red");
-    assert.equal(result.code, 1);
-    assert.match(result.stderr, /Error:/);
+    const lintOnly = await runCli(noTest.dir, "verify", "--red");
+    assert.equal(lintOnly.code, 1);
+    assert.match(lintOnly.stderr, /Error:.*test check/i);
+
+    const empty = await setupRepo({ checks: [] });
+    const emptyResult = await runCli(empty.dir, "verify", "--red");
+    assert.equal(emptyResult.code, 1);
+    assert.match(emptyResult.stderr, /Error:.*no checks are configured/i);
   });
+
+  it(
+    "prints signal-terminated red checks with the same formatting as verification",
+    { skip: process.platform === "win32" },
+    async () => {
+      const { dir } = await setupRepo({
+        storyType: "behavior",
+        checks: [{ name: "test", kind: "test", command: "kill -TERM $$" }],
+      });
+      const result = await runCli(dir, "verify", "--red");
+      assert.equal(result.code, 0, result.stderr);
+      assert.match(result.stdout, /check test \(test\): terminated by signal/);
+      const parsed = parseRedTestEvidence(
+        await readFile(join(dir, ".loomcode/evidence/6/red.json"), "utf8"),
+      );
+      assert.ok(parsed.ok, parsed.ok ? undefined : parsed.error);
+      assert.equal(parsed.evidence.failedChecks[0]?.exitCode, null);
+    },
+  );
 });

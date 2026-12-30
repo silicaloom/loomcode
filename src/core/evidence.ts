@@ -20,6 +20,31 @@ export interface VerificationEvidence {
   checks: VerificationCheckResult[];
 }
 
+export interface RedTestEvidence {
+  schemaVersion: 1;
+  storyId: number;
+  commit: string;
+  configHash: string;
+  recordedAt: string;
+  failedChecks: VerificationCheckResult[];
+}
+
+export type ParseRedTestEvidenceResult =
+  { ok: true; evidence: RedTestEvidence } | { ok: false; error: string };
+
+export interface ExpectedRedTestEvidence {
+  storyId: number;
+  configHash: string;
+  checks: readonly Check[];
+  redCommitIsAncestor: boolean;
+}
+
+export type RedValidationFailureReason =
+  "story-mismatch" | "config-mismatch" | "red-not-ancestor" | "checks-mismatch";
+
+export type ValidateRedTestEvidenceResult =
+  { ok: true } | { ok: false; reason: RedValidationFailureReason; message: string };
+
 export type ParseVerificationEvidenceResult =
   { ok: true; evidence: VerificationEvidence } | { ok: false; error: string };
 
@@ -43,6 +68,14 @@ const EVIDENCE_FIELDS = new Set([
   "configHash",
   "recordedAt",
   "checks",
+]);
+const RED_EVIDENCE_FIELDS = new Set([
+  "schemaVersion",
+  "storyId",
+  "commit",
+  "configHash",
+  "recordedAt",
+  "failedChecks",
 ]);
 const CHECK_RESULT_FIELDS = new Set([
   "name",
@@ -74,8 +107,9 @@ function parseCheckResult(
   index: number,
   seenNames: Set<string>,
   errors: string[],
+  field = "checks",
 ): VerificationCheckResult | null {
-  const prefix = `checks[${index}]`;
+  const prefix = `${field}[${index}]`;
   if (!isRecord(value)) {
     errors.push(`${prefix} must be an object`);
     return null;
@@ -225,6 +259,164 @@ export function parseVerificationEvidence(text: string): ParseVerificationEviden
       checks,
     },
   };
+}
+
+export function parseRedTestEvidence(text: string): ParseRedTestEvidenceResult {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    return { ok: false, error: `Invalid JSON: ${detail}` };
+  }
+  if (!isRecord(value)) {
+    return { ok: false, error: "Red-test evidence must be a JSON object" };
+  }
+
+  const errors: string[] = [];
+  const unknownFields = Object.keys(value).filter((key) => !RED_EVIDENCE_FIELDS.has(key));
+  if (unknownFields.length > 0) {
+    errors.push(`Unknown field(s): ${unknownFields.join(", ")}`);
+  }
+  const missingFields = [...RED_EVIDENCE_FIELDS].filter((key) => !(key in value));
+  if (missingFields.length > 0) {
+    errors.push(`missing field: ${missingFields.join(", ")}`);
+  }
+  if ("schemaVersion" in value && value.schemaVersion !== VERIFICATION_EVIDENCE_VERSION) {
+    errors.push(`schemaVersion must be ${VERIFICATION_EVIDENCE_VERSION}`);
+  }
+  if (
+    "storyId" in value &&
+    (typeof value.storyId !== "number" ||
+      !Number.isSafeInteger(value.storyId) ||
+      value.storyId <= 0)
+  ) {
+    errors.push("storyId must be a positive integer");
+  }
+  if ("commit" in value && (typeof value.commit !== "string" || !COMMIT_SHA.test(value.commit))) {
+    errors.push("commit must be a lowercase 40-character commit SHA");
+  }
+  if (
+    "configHash" in value &&
+    (typeof value.configHash !== "string" || !SHA256_HEX.test(value.configHash))
+  ) {
+    errors.push("configHash must be a lowercase SHA-256 hash");
+  }
+  if (
+    "recordedAt" in value &&
+    (typeof value.recordedAt !== "string" || !isTimestamp(value.recordedAt))
+  ) {
+    errors.push("recordedAt must be an ISO-8601 UTC timestamp with millisecond precision");
+  }
+
+  const failedChecks: VerificationCheckResult[] = [];
+  if ("failedChecks" in value) {
+    if (!Array.isArray(value.failedChecks)) {
+      errors.push("failedChecks must be an array");
+    } else if (value.failedChecks.length === 0) {
+      errors.push("failedChecks must contain at least one recorded check");
+    } else {
+      const seenNames = new Set<string>();
+      for (const [index, entry] of value.failedChecks.entries()) {
+        const parsed = parseCheckResult(entry, index, seenNames, errors, "failedChecks");
+        if (parsed !== null) {
+          if (parsed.kind !== "test") {
+            errors.push(`failedChecks[${index}] kind must be test`);
+          } else if (parsed.exitCode === 0) {
+            errors.push(`failedChecks[${index}] exitCode must be non-zero for a failed check`);
+          } else {
+            failedChecks.push(parsed);
+          }
+        }
+      }
+    }
+  }
+
+  if (errors.length > 0) {
+    return { ok: false, error: errors.join("; ") };
+  }
+  return {
+    ok: true,
+    evidence: {
+      schemaVersion: 1,
+      storyId: value.storyId as number,
+      commit: value.commit as string,
+      configHash: value.configHash as string,
+      recordedAt: value.recordedAt as string,
+      failedChecks,
+    },
+  };
+}
+
+export function serializeRedTestEvidence(evidence: RedTestEvidence): string {
+  const canonical = {
+    schemaVersion: evidence.schemaVersion,
+    storyId: evidence.storyId,
+    commit: evidence.commit,
+    configHash: evidence.configHash,
+    recordedAt: evidence.recordedAt,
+    failedChecks: evidence.failedChecks.map((check) => ({
+      name: check.name,
+      kind: check.kind,
+      command: check.command,
+      exitCode: check.exitCode,
+      stdoutDigest: check.stdoutDigest,
+      stderrDigest: check.stderrDigest,
+    })),
+  };
+  return `${JSON.stringify(canonical, null, 2)}\n`;
+}
+
+export function validateRedTestEvidence(
+  evidence: RedTestEvidence,
+  expected: ExpectedRedTestEvidence,
+): ValidateRedTestEvidenceResult {
+  if (evidence.storyId !== expected.storyId) {
+    return {
+      ok: false,
+      reason: "story-mismatch",
+      message: `Red-test evidence is bound to story ${evidence.storyId}, expected ${expected.storyId}.`,
+    };
+  }
+  if (evidence.configHash !== expected.configHash) {
+    return {
+      ok: false,
+      reason: "config-mismatch",
+      message: `Red-test evidence is bound to config hash ${evidence.configHash}, expected ${expected.configHash}.`,
+    };
+  }
+  if (!expected.redCommitIsAncestor) {
+    return {
+      ok: false,
+      reason: "red-not-ancestor",
+      message: `Red-test evidence commit ${evidence.commit} is not an ancestor of the verified commit.`,
+    };
+  }
+  for (const recorded of evidence.failedChecks) {
+    const configured = expected.checks.find((check) => check.name === recorded.name);
+    if (
+      configured === undefined ||
+      configured.kind !== recorded.kind ||
+      configured.command !== recorded.command
+    ) {
+      return {
+        ok: false,
+        reason: "checks-mismatch",
+        message:
+          configured === undefined
+            ? `Red-test evidence check '${recorded.name}' is no longer configured.`
+            : `Red-test evidence check '${recorded.name}' does not match the configured check.`,
+      };
+    }
+  }
+  if (!evidence.failedChecks.some((check) => check.exitCode !== 0)) {
+    return {
+      ok: false,
+      reason: "checks-mismatch",
+      message: "Red-test evidence must record at least one failed test check.",
+    };
+  }
+  return { ok: true };
 }
 
 export function serializeVerificationEvidence(evidence: VerificationEvidence): string {
