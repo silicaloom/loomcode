@@ -33,6 +33,7 @@ export interface GitPort {
   isAncestor(cwd: string, ancestor: string, descendant: string): Promise<boolean>;
   getFirstParentCommits(cwd: string, toRef: string, excludeRef?: string): Promise<GitCommit[]>;
   getChangedPaths(cwd: string, fromRef: string, toRef: string): Promise<string[]>;
+  getDiff(cwd: string, fromRef: string, toRef: string): Promise<string>;
   createLocalBranch(cwd: string, branch: string, startRef: string): Promise<void>;
   createAndSwitchBranch(cwd: string, branch: string, startRef: string): Promise<void>;
   switchBranch(cwd: string, branch: string): Promise<void>;

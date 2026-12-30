@@ -2,12 +2,12 @@
 
 ## gitleaks
 
-The secret-scan rules in `src/core/secret-scan.ts` are a ported snapshot of the
-anchored-token rules from the default configuration of
+The secret-scan rules in `src/core/secret-rules.ts` are a ported snapshot of a
+curated subset of the anchored-token rules from the default configuration of
 [gitleaks](https://github.com/gitleaks/gitleaks). gitleaks is distributed under
 the MIT License; the rules were adapted (converted from Go regular expression
-syntax to JavaScript, filtered to anchored-token rules, and the `private-key`
-rule reduced to the header line).
+syntax to JavaScript, filtered to high-confidence anchored-token rules, and the
+`private-key` rule reduced to the header line).
 
 ```text
 MIT License

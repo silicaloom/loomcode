@@ -14,21 +14,28 @@ function addedDiff(path: string, lines: string[], start = 1): string {
   ].join("\n");
 }
 
+const TOKEN_CHARS = "aB3dE6gH9jK2mN5pQ8sT1vW4yZ7cF0iL3oR6X9u";
+
+function token(prefix: string, length: number): string {
+  const chars = TOKEN_CHARS.repeat(Math.ceil(length / TOKEN_CHARS.length)).slice(0, length);
+  return `${prefix}${chars}`;
+}
+
 describe("core/secret-scan basic rules", () => {
   const samples: Array<{ ruleId: string; secret: () => string }> = [
     { ruleId: "private-key", secret: () => "-----BEGIN " + "RSA PRIVATE KEY-----" },
-    { ruleId: "aws-access-token", secret: () => "AKIA" + "Q".repeat(16) },
-    { ruleId: "github-pat", secret: () => "ghp_" + "a".repeat(36) },
-    { ruleId: "github-fine-grained-pat", secret: () => "github_pat_" + "a".repeat(82) },
-    { ruleId: "gitlab-pat", secret: () => "glpat-" + "a".repeat(20) },
-    { ruleId: "slack-bot-token", secret: () => "xoxb-" + "1234567890-1234567890" },
-    { ruleId: "stripe-access-token", secret: () => "sk_live_" + "a".repeat(24) },
-    { ruleId: "gcp-api-key", secret: () => "AIza" + "a".repeat(35) },
-    { ruleId: "npm-access-token", secret: () => "npm_" + "a".repeat(36) },
-    { ruleId: "anthropic-api-key", secret: () => "sk-ant-api03-" + "a".repeat(93) + "AA" },
+    { ruleId: "aws-access-token", secret: () => "AKIA" + "Q2W3E4R5T6Y7U2I3" },
+    { ruleId: "github-pat", secret: () => token("ghp_", 36) },
+    { ruleId: "github-fine-grained-pat", secret: () => token("github_pat_", 82) },
+    { ruleId: "gitlab-pat", secret: () => token("glpat-", 20) },
+    { ruleId: "slack-bot-token", secret: () => "xoxb-1234567890-1234567890" },
+    { ruleId: "stripe-access-token", secret: () => token("sk_live_", 24) },
+    { ruleId: "gcp-api-key", secret: () => token("AIza", 35) },
+    { ruleId: "npm-access-token", secret: () => token("npm_", 36) },
+    { ruleId: "anthropic-api-key", secret: () => `${token("sk-ant-api03-", 93)}AA` },
     {
       ruleId: "openai-api-key",
-      secret: () => "sk-proj-" + "a".repeat(60) + "T3BlbkFJ" + "b".repeat(60),
+      secret: () => `${token("sk-proj-", 58)}T3BlbkFJ${token("", 58)}`,
     },
   ];
 
@@ -43,14 +50,14 @@ describe("core/secret-scan basic rules", () => {
   });
 
   it("reports the added-line number in a hunk and ignores removed lines", () => {
-    const secret = "ghp_" + "b".repeat(36);
+    const secret = token("ghp_", 36);
     const diff = [
       "diff --git a/src/a.txt b/src/a.txt",
       "index 1111111..2222222 100644",
       "--- a/src/a.txt",
       "+++ b/src/a.txt",
       "@@ -10,2 +12,3 @@",
-      "-removed " + "AKIA" + "R".repeat(16),
+      "-removed " + token("AKIA", 16),
       "+clean line",
       `+token = ${secret}`,
       "+another clean line",
@@ -74,7 +81,7 @@ describe("core/secret-scan basic rules", () => {
   });
 
   it("skips allowlisted paths such as lockfiles and images", () => {
-    const secret = "ghp_" + "c".repeat(36);
+    const secret = token("ghp_", 36);
     for (const path of [
       "package-lock.json",
       "node_modules/pkg/index.js",
@@ -102,11 +109,12 @@ describe("core/secret-scan basic rules", () => {
     assert.deepEqual(parseAddedLines(diff), [
       { path: "src/a.txt", line: 12, text: "added one" },
       { path: "src/a.txt", line: 13, text: "++ not a header inside a hunk" },
+      { path: "src/a.txt", line: 14, text: "added two" },
     ]);
   });
 
   it("handles quoted paths, spaces, binary notices and missing-newline markers", () => {
-    const secret = "ghp_" + "d".repeat(36);
+    const secret = token("ghp_", 36);
     const diff = [
       'diff --git "a/tab\\tname.txt" "b/tab\\tname.txt"',
       '+++ "b/tab\\tname.txt"',

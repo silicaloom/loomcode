@@ -5,6 +5,7 @@ import { ProcessNode } from "./adapters/process-node.ts";
 import { GitCli } from "./adapters/git-cli.ts";
 import { approveProject, checkApproval } from "./app/approve.ts";
 import { initProject } from "./app/init.ts";
+import { pushBranch } from "./app/push.ts";
 import { startStory, type StoryOptions } from "./app/story.ts";
 import { verifyRedStory, verifyStory } from "./app/verify.ts";
 import type { CheckInput } from "./core/config.ts";
@@ -19,6 +20,7 @@ const USAGE = [
   "  story            Start the next backlog story on a task branch",
   "  verify           Run configured checks on a clean tree and record evidence",
   "  verify --red     Run only test checks and record failing red-test evidence",
+  "  push             Run the pre-push secret scan and push the story branch",
   "",
   "Verify options:",
   "  --red    Run only test checks and record failing red-test evidence (TDD red phase)",
@@ -312,6 +314,29 @@ async function runVerify(args: string[]): Promise<number> {
   return 0;
 }
 
+async function runPush(args: string[]): Promise<number> {
+  const optionError = rejectOptions(args);
+  if (optionError !== null) {
+    process.stderr.write(`Error: ${optionError}\n${USAGE}\n`);
+    return 1;
+  }
+
+  const result = await pushBranch({ fs: new FsNode(), git: new GitCli() }, process.cwd());
+  if (!result.ok) {
+    process.stderr.write(`Error: ${result.message}\n`);
+    return 1;
+  }
+
+  const scanStatus =
+    result.scan === "enabled"
+      ? "secret scan: enabled (no findings)"
+      : "secret scan: disabled (loomcode.config.json)";
+  process.stdout.write(
+    [`Pushed ${result.branch} to ${result.remote}`, `  ${scanStatus}`].join("\n") + "\n",
+  );
+  return 0;
+}
+
 async function main(argv: string[]): Promise<number> {
   const [command, ...args] = argv;
   if (command === "init") {
@@ -328,6 +353,9 @@ async function main(argv: string[]): Promise<number> {
   }
   if (command === "verify") {
     return runVerify(args);
+  }
+  if (command === "push") {
+    return runPush(args);
   }
   process.stderr.write(`${USAGE}\n`);
   return 1;

@@ -66,11 +66,15 @@ function setup(options: SetupOptions = {}) {
     fetchUrls: [remote.url],
     pushUrls: [remote.url],
   }));
-  const git = new InMemoryGit(ROOT, remotes.map((remote) => remote.fetchUrls[0] ?? ""), {
-    currentBranch: options.branch === undefined ? BRANCH : options.branch,
-    workingTreeClean: options.clean ?? true,
-    remotes,
-  });
+  const git = new InMemoryGit(
+    ROOT,
+    remotes.map((remote) => remote.fetchUrls[0] ?? ""),
+    {
+      currentBranch: options.branch === undefined ? BRANCH : options.branch,
+      workingTreeClean: options.clean ?? true,
+      remotes,
+    },
+  );
   git.setDiff(RELEASE, BRANCH, options.diff ?? "");
   if (options.diffError !== undefined) {
     git.diffError = options.diffError;
@@ -80,6 +84,12 @@ function setup(options: SetupOptions = {}) {
   }
   const deps: PushDeps = { fs, git };
   return { deps, fs, git };
+}
+
+function token(prefix: string, length: number): string {
+  const chars = "aB3dE6gH9jK2mN5pQ8sT1vW4yZ7cF0iL3oR6X9u";
+  const repeated = chars.repeat(Math.ceil(length / chars.length)).slice(0, length);
+  return `${prefix}${repeated}`;
 }
 
 function addedDiff(path: string, lines: string[]): string {
@@ -111,7 +121,7 @@ describe("app/push", () => {
   });
 
   it("blocks the push when an added line contains a secret and never echoes it", async () => {
-    const secret = "ghp_" + "x".repeat(36);
+    const secret = token("ghp_", 36);
     const { deps, git } = setup({
       diff: addedDiff("src/config.ts", ["const clean = 1;", `const token = "${secret}";`]),
     });
@@ -129,7 +139,7 @@ describe("app/push", () => {
   });
 
   it("skips scanning and pushes directly when secretScan is disabled", async () => {
-    const secret = "ghp_" + "y".repeat(36);
+    const secret = token("ghp_", 36);
     const { deps, git } = setup({
       configText: configJson(false),
       diff: addedDiff("src/config.ts", [`token = ${secret}`]),
@@ -193,7 +203,7 @@ describe("app/push", () => {
       /No GitHub remote found|GitHub remote/,
     );
 
-    for (const target of [noStoryResult, wrongBranch, detachedResult, dirtyResult, configResult]) {
+    for (const target of [noStory, wrongBranch, detached, dirty, missingConfig, noRemote]) {
       assert.equal(target.git.calls.pushBranch.length, 0);
     }
   });

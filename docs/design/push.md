@@ -15,7 +15,7 @@ guard: scanning lines added by a story branch before pushing it.
   push proceeds with no diff query and the CLI reports the scan as disabled.
 - Story 8 pushes the active story branch only. Documentation branches (R5.9)
   will reuse the same `app/push` scan when Story 10 introduces `loomcode pr
-  --docs`; no docs-branch handling is added here.
+--docs`; no docs-branch handling is added here.
 - Pushing does not record evidence, does not use a clock, and does not write
   `.loomcode/`; the diff and findings are reported only on stdout/stderr.
   No Git hook is installed; the CLI is the single push path used by the
@@ -30,7 +30,7 @@ guard: scanning lines added by a story branch before pushing it.
   result nor CLI output can echo a secret.
 - Diff parsing relies on the exact format produced by `git diff` with
   `--no-color --no-ext-diff --no-textconv --no-renames --ignore-submodules=all
-  --unified=0 --src-prefix=a/ --dst-prefix=b/` and `core.quotePath=false`:
+--unified=0 --src-prefix=a/ --dst-prefix=b/` and `core.quotePath=false`:
   paths come from `+++ ` headers (C-style unquoted when quoted, stripped of the
   trailing tab used for paths with spaces, then `b/` prefix removed); hunk
   headers `@@ -a,b +c,d @@` set the added-line cursor; `+` lines advance it,
@@ -51,32 +51,37 @@ guard: scanning lines added by a story branch before pushing it.
   no line or match targets, commit allowlists, stopword matching per rule or
   decoding passes are implemented.
 - Rule data is a fixed snapshot ported from gitleaks' default configuration
-  (MIT, Copyright (c) 2019 Zachary Rice; see `THIRD_PARTY_NOTICES.md`): the
-  anchored-token rules with their keywords, entropy thresholds, path filters
-  and allowlists, converted from Go RE2 syntax to JavaScript (`[[:alnum:]]`,
-  `\z`, named groups `(?P<x>...)`, inline `(?i)`/`(?-i:...)` modifiers).
-  Excluded on purpose: the context-window rules (assignment/value patterns
-  requiring surrounding context, including `generic-api-key`), generic
-  password detection and broad entropy-only rules, because they are noisy for
-  a basic gate. The `private-key` rule is reduced to matching the
+  (MIT, Copyright (c) 2019 Zachary Rice; see `THIRD_PARTY_NOTICES.md`): a
+  curated subset of 56 high-confidence anchored-token rules with their
+  keywords, entropy thresholds, path filters and allowlists, converted from Go
+  RE2 syntax to JavaScript (`[[:alnum:]]`, `\z`, named groups `(?P<x>...)`,
+  inline `(?i)`/`(?-i:...)` modifiers). The subset covers common provider
+  tokens (GitHub, GitLab, Slack, AWS, GCP, Azure, Stripe, npm, PyPI, OpenAI,
+  Anthropic, private-key headers and similar) and deliberately omits
+  lower-signal rules to keep the gate basic and predictable. Excluded on
+  purpose: the context-window rules (assignment/value patterns requiring
+  surrounding context, including `generic-api-key`), generic password
+  detection and broad entropy-only rules, because they are noisy for a basic
+  gate. The `private-key` rule is reduced to matching the
   `-----BEGIN ... PRIVATE KEY-----` header line (the line-based scan has no
   multiline body matching).
 - The rule table is maintained as a pinned snapshot; it is not automatically
-  synced with upstream gitleaks. Updating it is a deliberate change that
-  re-exports the anchored rules, regenerates the table with the documented
-  conversions, updates the attribution/version metadata and runs the rule
-  tests (every pattern must compile in Node, rule IDs must be unique, and
-  representative rules must detect and stay quiet on placeholders).
-  Static patterns do not break when upstream changes; a missed new provider is
-  only a coverage gap, not a false positive.
+  synced with upstream gitleaks. The curated subset lives in
+  `src/core/secret-rules.ts`; refreshing it is a deliberate change that
+  updates the snapshot version/date metadata in that file and
+  `THIRD_PARTY_NOTICES.md`, re-exports the selected rules, applies the
+  documented conversions, and runs the rule tests (every pattern must compile
+  in Node, rule IDs must be unique, and representative rules must detect and
+  stay quiet on placeholders). Static patterns do not break when upstream
+  changes; a missed new provider is only a coverage gap, not a false positive.
 
 ## Ports and adapters
 
 - `ports/git` gains `getDiff(cwd, fromRef, toRef): Promise<string>` returning
   the zero-context diff of `fromRef...toRef` (merge-base diff). `adapters/git-cli`
   runs `git -c core.quotePath=false diff --no-color --no-ext-diff
-  --no-textconv --no-renames --ignore-submodules=all --unified=0
-  --src-prefix=a/ --dst-prefix=b/ <fromRef>...<toRef>` and fails closed on a
+--no-textconv --no-renames --ignore-submodules=all --unified=0
+--src-prefix=a/ --dst-prefix=b/ <fromRef>...<toRef>` and fails closed on a
   non-zero exit.
 
 ## `app/push`
@@ -91,8 +96,8 @@ guard: scanning lines added by a story branch before pushing it.
   `getDiff`), so only lines added on the story branch relative to the release
   base are scanned. When `secretScan` is enabled the diff is scanned before
   `git.pushBranch(root, remote, branch)`; any finding blocks the push with a
-  non-zero exit and a message listing `ruleId path:line` without the secret.
-  When the diff or push fails, the error propagates as a failure.
+  non-zero exit and a message listing `ruleId path:line` without echoing the
+  secret. When the diff or push fails, the error propagates as a failure.
 - Success returns `{ root, remote, branch, scan: "enabled" | "disabled" }`;
   the CLI prints `Pushed <branch> to <remote>` and the scan status. Blocked
   pushes exit 1 with `Push blocked: ...` on stderr.

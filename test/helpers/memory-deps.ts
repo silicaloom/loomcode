@@ -107,6 +107,7 @@ export interface InMemoryGitOptions {
   historyCommits?: GitCommit[];
   reachableShas?: string[];
   changedPaths?: Record<string, string[]>;
+  diffs?: Record<string, string>;
 }
 
 export interface InMemoryGitCalls {
@@ -127,6 +128,7 @@ export interface InMemoryGitCalls {
   isAncestor: Array<{ cwd: string; ancestor: string; descendant: string }>;
   getFirstParentCommits: Array<{ cwd: string; toRef: string; excludeRef: string | null }>;
   getChangedPaths: Array<{ cwd: string; fromRef: string; toRef: string }>;
+  getDiff: Array<{ cwd: string; fromRef: string; toRef: string }>;
   createLocalBranch: Array<{ cwd: string; branch: string; startRef: string }>;
   createAndSwitchBranch: Array<{ cwd: string; branch: string; startRef: string }>;
   switchBranch: Array<{ cwd: string; branch: string }>;
@@ -145,9 +147,11 @@ export class InMemoryGit implements GitPort {
   readonly historyCommits: GitCommit[];
   readonly reachableShas: Set<string>;
   readonly changedPathsByRange = new Map<string, string[]>();
+  readonly diffsByRange = new Map<string, string>();
   currentBranch: string | null;
   branchNames: string[];
   workingTreeClean: boolean;
+  diffError: string | null = null;
   commitError: string | null = null;
   fetchError: string | null = null;
   pushError: string | null = null;
@@ -181,6 +185,7 @@ export class InMemoryGit implements GitPort {
     isAncestor: [],
     getFirstParentCommits: [],
     getChangedPaths: [],
+    getDiff: [],
     createLocalBranch: [],
     createAndSwitchBranch: [],
     switchBranch: [],
@@ -211,6 +216,9 @@ export class InMemoryGit implements GitPort {
     this.reachableShas = new Set(options.reachableShas ?? []);
     for (const [range, paths] of Object.entries(options.changedPaths ?? {})) {
       this.changedPathsByRange.set(range, [...paths]);
+    }
+    for (const [range, diff] of Object.entries(options.diffs ?? {})) {
+      this.diffsByRange.set(range, diff);
     }
     for (const [ref, sha] of Object.entries(options.refs ?? {})) {
       this.refs.set(ref, sha);
@@ -348,6 +356,18 @@ export class InMemoryGit implements GitPort {
   async getChangedPaths(cwd: string, fromRef: string, toRef: string): Promise<string[]> {
     this.calls.getChangedPaths.push({ cwd, fromRef, toRef });
     return [...(this.changedPathsByRange.get(`${fromRef}...${toRef}`) ?? [])];
+  }
+
+  setDiff(fromRef: string, toRef: string, diff: string): void {
+    this.diffsByRange.set(`${fromRef}...${toRef}`, diff);
+  }
+
+  async getDiff(cwd: string, fromRef: string, toRef: string): Promise<string> {
+    this.calls.getDiff.push({ cwd, fromRef, toRef });
+    if (this.diffError !== null) {
+      throw new Error(this.diffError);
+    }
+    return this.diffsByRange.get(`${fromRef}...${toRef}`) ?? "";
   }
 
   async createLocalBranch(cwd: string, branch: string, startRef: string): Promise<void> {

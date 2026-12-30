@@ -122,3 +122,20 @@ config hash matches and whose red commit is an ancestor of the verified commit;
 missing, corrupted, mismatched, or unreachable red evidence fails closed.
 `refactor` and planned `docs` backlog stories are exempt from red-test evidence
 but still follow just-in-time design and run mandatory refactor before the PR.
+
+### 5.4 Push through the secret-scanned CLI
+
+After the mandatory refactor pass and a passing `verify`, push the task branch
+through the pre-push secret scan:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/src/cli.ts" push
+```
+
+Never run raw `git push` for the task branch; the CLI scans the lines added by
+the story branch for common secret patterns before pushing and blocks the push
+on any finding (reporting only `ruleId path:line`, never echoing the secret).
+If the push is blocked, show the reported findings and stop; the developer must
+remove the secret or disable `secretScan` in `loomcode.config.json` through the
+normal approval workflow. Do not bypass a blocked push, then continue to
+opening the story PR as a separate step.

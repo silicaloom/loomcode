@@ -66,20 +66,14 @@ async function setupRepo(secretScan = true): Promise<{ dir: string; origin: stri
   const origin = await makeTempDir("loomcode-origin-");
   dirs.push(origin);
   assert.equal((await runGit(["init", "--bare", "-q"], origin)).code, 0);
-  assert.equal(
-    (await runGit(["symbolic-ref", "HEAD", `refs/heads/${RELEASE}`], origin)).code,
-    0,
-  );
+  assert.equal((await runGit(["symbolic-ref", "HEAD", `refs/heads/${RELEASE}`], origin)).code, 0);
 
   const dir = await makeTempDir();
   dirs.push(dir);
   assert.equal((await runGit(["init", "-q", "-b", "main"], dir)).code, 0);
   await configureIdentity(dir);
   assert.equal((await runGit(["remote", "add", "origin", GITHUB_REMOTE], dir)).code, 0);
-  assert.equal(
-    (await runGit(["config", `url.${origin}.insteadOf`, GITHUB_REMOTE], dir)).code,
-    0,
-  );
+  assert.equal((await runGit(["config", `url.${origin}.insteadOf`, GITHUB_REMOTE], dir)).code, 0);
   await writeFile(join(dir, "loomcode.config.json"), configJson(secretScan));
   await writeFile(join(dir, ".gitignore"), ".loomcode/\n");
   await writeFile(join(dir, "README.md"), "# demo\n");
@@ -90,6 +84,12 @@ async function setupRepo(secretScan = true): Promise<{ dir: string; origin: stri
   assert.equal((await runGit(["checkout", "-q", "-b", BRANCH, RELEASE], dir)).code, 0);
   await writeState(dir);
   return { dir, origin };
+}
+
+function token(prefix: string, length: number): string {
+  const chars = "aB3dE6gH9jK2mN5pQ8sT1vW4yZ7cF0iL3oR6X9u";
+  const repeated = chars.repeat(Math.ceil(length / chars.length)).slice(0, length);
+  return `${prefix}${repeated}`;
 }
 
 function runCli(cwd: string, ...args: string[]) {
@@ -111,7 +111,7 @@ async function remoteBranchExists(origin: string, branch: string): Promise<boole
 describe("cli push e2e", () => {
   it("blocks a push when an added line contains a secret and never echoes it", async () => {
     const { dir, origin } = await setupRepo();
-    const secret = "ghp_" + "z".repeat(36);
+    const secret = token("ghp_", 36);
     await commitFile(dir, "src/config.ts", `const a = 1;\nconst token = "${secret}";\n`);
 
     const result = await runCli(dir, "push");
@@ -136,7 +136,7 @@ describe("cli push e2e", () => {
 
   it("skips the scan when secretScan is disabled in loomcode.config.json", async () => {
     const { dir, origin } = await setupRepo(false);
-    const secret = "ghp_" + "q".repeat(36);
+    const secret = token("ghp_", 36);
     await commitFile(dir, "src/config.ts", `const token = "${secret}";\n`);
 
     const result = await runCli(dir, "push");
@@ -148,13 +148,10 @@ describe("cli push e2e", () => {
 
   it("only scans lines added by the story branch, not the release baseline", async () => {
     const { dir } = await setupRepo();
-    const secret = "ghp_" + "r".repeat(36);
+    const secret = token("ghp_", 36);
     await commitFile(dir, "src/app.ts", "export const ok = true;\n");
-    assert.equal(
-      (await runGit(["checkout", "-q", RELEASE], dir)).code,
-      0,
-    );
-    await commitFile(dir, RELEASE, `baseline ${secret} still here\n`.replace("baseline ", ""));
+    assert.equal((await runGit(["checkout", "-q", RELEASE], dir)).code, 0);
+    await commitFile(dir, "src/baseline.ts", `baseline ${secret} still here\n`);
     assert.equal((await runGit(["checkout", "-q", BRANCH], dir)).code, 0);
     await commitFile(dir, "src/other.ts", "export const other = true;\n");
 
@@ -177,7 +174,7 @@ describe("cli push e2e", () => {
 
   it("does not modify the working tree or state when blocking", async () => {
     const { dir } = await setupRepo();
-    const secret = "ghp_" + "s".repeat(36);
+    const secret = token("ghp_", 36);
     await commitFile(dir, "src/config.ts", `const token = "${secret}";\n`);
     const before = await readFile(join(dir, ".loomcode/state.json"), "utf8");
     const result = await runCli(dir, "push");
