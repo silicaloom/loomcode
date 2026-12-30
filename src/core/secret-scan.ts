@@ -45,7 +45,7 @@ function isGloballyAllowedPath(path: string): boolean {
   return GLOBAL_PATH_REGEXES.some((regex) => regex.test(path));
 }
 
-function isAllowedByRule(rule: CompiledRule, path: string, secret: string): boolean {
+function shouldSkipByRule(rule: CompiledRule, path: string, secret: string): boolean {
   if (rule.path !== null && !rule.path.test(path)) {
     return true;
   }
@@ -128,11 +128,11 @@ function unquoteGitPath(raw: string): string {
   return new TextDecoder().decode(new Uint8Array(bytes));
 }
 
-function headerPath(header: string, prefix: string): string | null {
-  if (!header.startsWith(prefix)) {
+function headerPath(header: string): string | null {
+  if (!header.startsWith("+++ ")) {
     return null;
   }
-  let raw = header.slice(prefix.length);
+  let raw = header.slice(4);
   if (raw.endsWith("\t")) {
     raw = raw.slice(0, -1);
   }
@@ -156,8 +156,7 @@ export function parseAddedLines(diff: string): AddedLine[] {
       continue;
     }
     if (!inHunk && line.startsWith("+++ ")) {
-      const path = headerPath(line, "+++ ");
-      currentPath = path;
+      currentPath = headerPath(line);
       continue;
     }
     if (!inHunk && line.startsWith("--- ")) {
@@ -180,7 +179,7 @@ export function parseAddedLines(diff: string): AddedLine[] {
     if (line.startsWith("-") || line.startsWith("\\")) {
       continue;
     }
-    if (line.startsWith("diff --git ") || line.startsWith("Binary files ")) {
+    if (line.startsWith("Binary files ")) {
       inHunk = false;
     }
   }
@@ -208,7 +207,7 @@ export function scanAddedLine(path: string, line: number, text: string): Finding
       if (isGloballyAllowedSecret(secret)) {
         continue;
       }
-      if (isAllowedByRule(compiled, path, secret)) {
+      if (shouldSkipByRule(compiled, path, secret)) {
         continue;
       }
       findings.push({ ruleId: compiled.rule.id, path, line });
