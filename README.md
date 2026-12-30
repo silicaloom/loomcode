@@ -39,6 +39,21 @@ claude --plugin-dir .
 | `/loomcode:story`   | Available          | Start the next uncompleted backlog story on a `task/<id>-<slug>` branch targeting `release/vX.Y.Z`, deriving completion from Git trailers.                                                             |
 | `/loomcode:release` | Planned for v0.1.0 | Developer-only: verify all stories merged and release `vX.Y.Z`.                                                                                                                                        |
 
+## `loomcode verify` CLI
+
+Inside an active story on its `task/*` branch, with a clean working tree and at
+least one configured check, run:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/src/cli.ts" verify
+```
+
+The CLI runs every configured check itself in order, records structured
+verification evidence in `.loomcode/evidence/<story-id>/verification.json`
+bound to the commit SHA and config hash, and exits non-zero when any check
+fails (failing evidence is still recorded so an older passing record cannot be
+mistaken for verification of the current commit).
+
 ## Recommended Claude Code permission rules
 
 LoomCode keeps its developer-only CLI subcommands out of autonomous AI turns
