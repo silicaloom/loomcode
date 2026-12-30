@@ -18,10 +18,12 @@ stderrDigest }] }`, serialized with two-space indentation and a trailing
   `loomcode.approvals.json` without reserialization.
 - `isVerificationPassed` treats every check with a non-zero exit code and every
   signal-terminated check (`exitCode: null`) as failed.
-- `validateVerificationEvidence` checks, in order: commit SHA match, config hash
-  match, exact check sequence match against the configured `(name, kind,
-command)` list, and zero failed checks. It returns a structured failure reason
-  so later evidence consumers (`app/pr`, `app/merge`) can reuse the same rule.
+- `validateVerificationEvidence` checks, in order: story ID match (`story-mismatch`),
+  commit SHA match (`commit-mismatch`), config hash match (`config-mismatch`),
+  exact check sequence match against the configured `(name, kind, command)` list
+  (`checks-mismatch`), and zero failed checks (`failed-checks`). It returns a
+  structured failure reason so later evidence consumers (`app/pr`, `app/merge`)
+  can reuse the same rule.
 - Only verification evidence records are implemented here; red-test and review
   verdict schemas belong to Stories 7 and 11.
 
@@ -46,10 +48,12 @@ command)` list, and zero failed checks. It returns a structured failure reason
   `.loomcode/evidence` path, a non-regular evidence file, or a corrupted
   existing evidence file fails closed; a valid prior record (even one bound to
   an older commit) is replaced by the new run. Missing evidence directories are
-  created after the checks only when a record is about to be written.
+  created after the checks and the post-run integrity checks, only when a record
+  is about to be written.
 - Checks run serially in configured order. After they finish, the plugin
-  re-checks `HEAD`, working-tree cleanliness, the config hash, and the active
-  story state; any change fails closed without writing an accepted record.
+  re-checks `HEAD`, working-tree cleanliness, the current branch, the config
+  hash, and the active story state; any change fails closed without writing an
+  accepted record.
 - When checks fail, the failing evidence is still written and the CLI exits 1,
   so an earlier passing record cannot be mistaken for verification of the
   current commit. The response reports each check with its exit code or signal

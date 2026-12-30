@@ -20,5 +20,8 @@ describe("verify CLI and design surface", () => {
     assert.match(design, /ProcessPort/);
     assert.match(design, /ClockPort/);
     assert.match(design, /configHash/);
+    assert.match(design, /story-mismatch/);
+    assert.match(design, /Missing evidence directories are\s+created after the checks/i);
+    assert.match(design, /current branch/);
   });
 });

@@ -31,8 +31,6 @@ export interface VerifySuccess {
 
 export interface VerifyFailure {
   ok: false;
-  root?: string;
-  storyId?: number;
   checks?: VerificationCheckResult[];
   message: string;
 }
@@ -198,8 +196,8 @@ export async function verifyStory(deps: VerifyDeps, cwd: string): Promise<Verify
 
   const evidencePath = evidenceRelativePath(storyId);
   const evidenceDir = `${root}/${EVIDENCE_DIR}/${storyId}`;
+  const dirs = [`${root}/${STATE_DIR}`, `${root}/${EVIDENCE_DIR}`, evidenceDir];
   try {
-    const dirs = [`${root}/${STATE_DIR}`, `${root}/${EVIDENCE_DIR}`, evidenceDir];
     for (const dir of dirs) {
       const kind = await fs.entryKind(dir);
       if (kind !== "missing" && kind !== "directory") {
@@ -218,11 +216,6 @@ export async function verifyStory(deps: VerifyDeps, cwd: string): Promise<Verify
         return fail(
           `Existing verification evidence ${evidencePath} is corrupted: ${existing.error}. Remove it manually before re-verifying.`,
         );
-      }
-    }
-    for (const dir of dirs) {
-      if ((await fs.entryKind(dir)) === "missing") {
-        await fs.mkdir(dir);
       }
     }
   } catch (error) {
@@ -254,6 +247,8 @@ export async function verifyStory(deps: VerifyDeps, cwd: string): Promise<Verify
       `HEAD changed while checks were running (${head.sha} -> ${headAfter.sha}); verification failed closed.`,
     );
   }
+  const branchAfter = await readStoryBranch(git, root, storyBranch);
+  if (!branchAfter.ok) return branchAfter;
   const cleanAfter = await checkCleanTree(
     git,
     root,
@@ -292,6 +287,11 @@ export async function verifyStory(deps: VerifyDeps, cwd: string): Promise<Verify
   };
   const evidenceText = serializeVerificationEvidence(evidence);
   try {
+    for (const dir of dirs) {
+      if ((await fs.entryKind(dir)) === "missing") {
+        await fs.mkdir(dir);
+      }
+    }
     await fs.writeFile(`${root}/${evidencePath}`, evidenceText);
   } catch (error) {
     return fail(`Failed to write verification evidence ${evidencePath}: ${errorDetail(error)}`);
@@ -330,8 +330,6 @@ export async function verifyStory(deps: VerifyDeps, cwd: string): Promise<Verify
       .join(", ");
     return {
       ok: false,
-      root,
-      storyId,
       checks,
       message: `Verification failed: ${summary}. Failing evidence was recorded at ${evidencePath}.`,
     };

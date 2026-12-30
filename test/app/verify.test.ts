@@ -53,6 +53,7 @@ interface SetupOptions {
   existingEvidence?: string | null;
   evidenceKind?: FsEntryKind;
   evidenceDirKind?: FsEntryKind;
+  seedEvidenceDirs?: boolean;
   workingTreeClean?: boolean;
   branch?: string | null;
   root?: string | null;
@@ -81,7 +82,10 @@ function setup(options: SetupOptions = {}) {
     fs.seedFile(`${ROOT}/.loomcode/state.json`, options.stateText ?? stateJson());
   }
   fs.seedDir(`${ROOT}/.loomcode/evidence`);
-  if (options.evidenceDirKind === "file") {
+  if (options.seedEvidenceDirs === false) {
+    fs.dirs.delete(`${ROOT}/.loomcode/evidence/6`);
+    fs.dirs.delete(`${ROOT}/.loomcode/evidence`);
+  } else if (options.evidenceDirKind === "file") {
     fs.seedFile(`${ROOT}/.loomcode/evidence/6`, "not a directory\n");
   } else {
     fs.seedDir(`${ROOT}/.loomcode/evidence/6`);
@@ -274,7 +278,7 @@ describe("app/verify", () => {
     assert.equal(linked.process.calls.length, 0);
   });
 
-  it("records failing evidence and stops on the first failing check", async () => {
+  it("records failing evidence for all configured checks", async () => {
     const process = new InMemoryProcess();
     process
       .on("npm test", {
@@ -390,6 +394,55 @@ describe("app/verify", () => {
     const result = await verifyStory(deps, ROOT);
     assert.equal(result.ok, false);
     assert.equal(fs.file(EVIDENCE_PATH), undefined);
+  });
+
+  it("fails closed when a check switches away from the active story branch", async () => {
+    const process = new InMemoryProcess();
+    const { fs, deps, git } = setup({ process });
+    process.on("npm test", {
+      after: () => {
+        git.currentBranch = "release/v0.1.0";
+      },
+    });
+    const result = await verifyStory(deps, ROOT);
+    assert.equal(result.ok, false);
+    if (!result.ok) {
+      assert.match(result.message, /release\/v0\.1\.0/);
+    }
+    assert.equal(fs.file(EVIDENCE_PATH), undefined);
+  });
+
+  it("creates missing evidence directories only when writing a record", async () => {
+    const successful = setup({ seedEvidenceDirs: false });
+    const successResult = await verifyStory(successful.deps, ROOT);
+    assert.equal(successResult.ok, true);
+    assert.equal(await successful.fs.entryKind(`${ROOT}/.loomcode/evidence/6`), "directory");
+    snapshotEvidence(successful.fs);
+
+    const failing = new InMemoryProcess();
+    const failedSetup = setup({ process: failing, seedEvidenceDirs: false });
+    failing.on("npm test", {
+      after: () => {
+        failedSetup.git.workingTreeClean = false;
+      },
+    });
+    const failedResult = await verifyStory(failedSetup.deps, ROOT);
+    assert.equal(failedResult.ok, false);
+    assert.equal(
+      await failedSetup.fs.entryKind(`${ROOT}/.loomcode/evidence/6`),
+      "missing",
+      "failing post-run gates must not create evidence directories",
+    );
+
+    const mkdirFails = setup({ seedEvidenceDirs: false });
+    mkdirFails.fs.mkdir = async () => {
+      throw new Error("mkdir boom");
+    };
+    const mkdirResult = await verifyStory(mkdirFails.deps, ROOT);
+    assert.equal(mkdirResult.ok, false);
+    if (!mkdirResult.ok) {
+      assert.match(mkdirResult.message, /mkdir boom/);
+    }
   });
 
   it("fails closed on unreadable state, unreadable config, or process errors", async () => {
