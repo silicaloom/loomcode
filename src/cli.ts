@@ -6,7 +6,7 @@ import { GitCli } from "./adapters/git-cli.ts";
 import { approveProject, checkApproval } from "./app/approve.ts";
 import { initProject } from "./app/init.ts";
 import { startStory, type StoryOptions } from "./app/story.ts";
-import { verifyStory } from "./app/verify.ts";
+import { verifyRedStory, verifyStory } from "./app/verify.ts";
 import type { CheckInput } from "./core/config.ts";
 
 const USAGE = [
@@ -18,6 +18,10 @@ const USAGE = [
   "  approval-status  Report derived approval state (read-only)",
   "  story            Start the next backlog story on a task branch",
   "  verify           Run configured checks on a clean tree and record evidence",
+  "  verify --red     Run only test checks and record failing red-test evidence",
+  "",
+  "Verify options:",
+  "  --red    Run only test checks and record failing red-test evidence (TDD red phase)",
   "",
   "Init options:",
   "  --check <kind>:<name>=<shell command>    Record a confirmed check (repeatable)",
@@ -242,27 +246,55 @@ async function runStory(args: string[]): Promise<number> {
   return 0;
 }
 
+function checkStatus(check: { exitCode: number | null }): string {
+  return check.exitCode === null ? "terminated by signal" : `exit ${check.exitCode}`;
+}
+
 async function runVerify(args: string[]): Promise<number> {
-  const optionError = rejectOptions(args);
-  if (optionError !== null) {
-    process.stderr.write(`Error: ${optionError}\n${USAGE}\n`);
+  let red = false;
+  for (const arg of args) {
+    if (arg === "--red") {
+      if (red) {
+        process.stderr.write(`Error: Duplicate option: --red\n${USAGE}\n`);
+        return 1;
+      }
+      red = true;
+      continue;
+    }
+    process.stderr.write(`Error: Unknown option: ${arg}\n${USAGE}\n`);
     return 1;
   }
 
-  const result = await verifyStory(
-    {
-      fs: new FsNode(),
-      git: new GitCli(),
-      runner: new ProcessNode(),
-      clock: new ClockSystem(),
-    },
-    process.cwd(),
-  );
+  const deps = {
+    fs: new FsNode(),
+    git: new GitCli(),
+    runner: new ProcessNode(),
+    clock: new ClockSystem(),
+  };
+
+  if (red) {
+    const result = await verifyRedStory(deps, process.cwd());
+    if (!result.ok) {
+      process.stderr.write(`Error: ${result.message}\n`);
+      return 1;
+    }
+    const lines = [
+      `Recorded red-test evidence for story ${result.storyId} at ${result.evidence.commit}`,
+      `  config ${result.evidence.configHash}`,
+      ...result.failedChecks.map(
+        (check) => `  check ${check.name} (${check.kind}): ${checkStatus(check)}`,
+      ),
+      `  evidence ${result.evidencePath}`,
+    ];
+    process.stdout.write(`${lines.join("\n")}\n`);
+    return 0;
+  }
+
+  const result = await verifyStory(deps, process.cwd());
 
   if (!result.ok && result.checks !== undefined) {
     for (const check of result.checks) {
-      const status = check.exitCode === null ? "terminated by signal" : `exit ${check.exitCode}`;
-      process.stdout.write(`  check ${check.name} (${check.kind}): ${status}\n`);
+      process.stdout.write(`  check ${check.name} (${check.kind}): ${checkStatus(check)}\n`);
     }
   }
   if (!result.ok) {
@@ -273,9 +305,7 @@ async function runVerify(args: string[]): Promise<number> {
   const lines = [
     `Verified story ${result.storyId} at ${result.evidence.commit}`,
     `  config ${result.evidence.configHash}`,
-    ...result.checks.map(
-      (check) => `  check ${check.name} (${check.kind}): exit ${check.exitCode}`,
-    ),
+    ...result.checks.map((check) => `  check ${check.name} (${check.kind}): ${checkStatus(check)}`),
     `  evidence ${result.evidencePath}`,
   ];
   process.stdout.write(`${lines.join("\n")}\n`);

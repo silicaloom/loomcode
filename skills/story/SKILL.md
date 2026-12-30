@@ -1,9 +1,14 @@
 ---
 name: story
-description: Start the next uncompleted backlog story on a task branch from the active release branch, with approval and clean-tree gates.
+description: Start the next uncompleted backlog story on a `task/<id>-<slug>` branch from the active release branch, then run that story's TDD loop (just-in-time design, red-test evidence, green, mandatory refactor).
 ---
 
-Start the next uncompleted backlog story in the repository working copy. The deterministic core owns gates, backlog parsing, Git-derived completion, branch creation, and `.loomcode/state.json` writes; this skill only gathers the one developer decision the CLI requires, invokes the CLI, and reports its result.
+Start the next uncompleted backlog story in the repository working copy, then run
+the story TDD loop below. The deterministic core owns gates, backlog parsing,
+Git-derived completion, branch creation, `.loomcode/state.json` writes, and
+evidence recording through `loomcode verify`; this skill gathers the one
+developer decision the CLI requires, invokes the CLI, records just-in-time
+design, and reports each result.
 
 ## 1. Prepare
 
@@ -47,8 +52,73 @@ The CLI enforces every gate; do not bypass or pre-empt them:
 
 Only one story runs at a time. The CLI creates or fast-forwards the active release branch from synced `main`/remote, creates and switches to the task branch, and writes `.loomcode/state.json`.
 
-## 4. Report and stop
+## 4. Report the result
 
 - If the CLI exits non-zero, show the exact error and stop. Explain the remedy only when it is a developer action (for example re-run `/loomcode:approve` after stale approval, commit or stash changes for a dirty tree, clean up an existing task branch, or ask the developer to resolve an incomplete release run or unparseable backlog). Do not edit locked files or Git state to force the command through.
-- If the CLI reports a started story, show the story ID and title, the task branch, the release base branch (and whether it was created from synced `main` or synced from the remote), the selected Git remote, and whether a completed release-run record was cleared. Then stop; a story PR for this task branch is a separate step.
-- If the CLI reports that all backlog stories are complete on the release branch, show that result; release is developer-triggered and is not part of this skill.
+- If the CLI reports a started story, show the story ID and title, the task branch, the release base branch (and whether it was created from synced `main` or synced from the remote), the selected Git remote, and whether a completed release-run record was cleared. Then continue to the story TDD loop below on the task branch; opening a story PR for this task branch is a separate step.
+- If the CLI reports that all backlog stories are complete on the release branch, show that result and stop; release is developer-triggered and is not part of this skill.
+
+## 5. Story TDD loop
+
+The deterministic CLI and `app/verify` own evidence recording; this skill owns the
+workflow. Never write evidence files under `.loomcode/` yourself, and never run a
+separate `tdd` CLI command — there is no such command.
+
+### 5.1 Just-in-time design
+
+Before writing code for the story, record the non-obvious module-level decisions
+in `docs/design/<module>.md` (create or extend the design note for each module
+the story touches). Record only decisions needed by the current story; do not
+pre-write designs for later stories.
+
+### 5.2 Greenfield scaffolding (only when no checks are configured)
+
+If the target project is a greenfield repository with no configured checks,
+scaffold the minimal toolchain with developer confirmation before creating
+red-test evidence:
+
+- Ask the developer to confirm the scaffold and the exact check commands.
+- Once confirmed, record at least one working `test` check through the same
+  CLI, adding lint, format, typecheck, and coverage checks when appropriate:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/src/cli.ts" init --check "test:test=<command>" --check "lint:lint=<command>"
+```
+
+- Do not create red-test evidence until at least one `test` check is recorded.
+
+### 5.3 Red → green → mandatory refactor
+
+For `behavior` stories (and any story not exempt):
+
+1. **Red:** Write a failing test for the story acceptance criteria, commit it on
+   the task branch, and record red-test evidence by running the CLI in the
+   current clean working tree:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/src/cli.ts" verify --red
+```
+
+The red-test mode runs only the configured `test` checks, records the failing
+checks in `.loomcode/evidence/<story-id>/red.json` bound to the red commit SHA
+and config hash, and fails closed if every test check passes or the tree is
+dirty. Do not implement production code before red-test evidence is recorded.
+
+2. **Green:** Implement the simplest production code that passes the tests,
+   with no speculative code for future stories, until all configured checks
+   pass, then commit and run normal verification:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/src/cli.ts" verify
+```
+
+3. **Mandatory refactor:** Before opening a PR, perform a refactor pass while
+   tests are green to simplify the implementation (removing duplication,
+   clarifying names, tightening boundaries) and re-run `verify`; the pass is
+   mandatory even when no code changes result.
+
+Normal verification for a `behavior` story requires valid red-test evidence whose
+config hash matches and whose red commit is an ancestor of the verified commit;
+missing, corrupted, mismatched, or unreachable red evidence fails closed.
+`refactor` and planned `docs` backlog stories are exempt from red-test evidence
+but still follow just-in-time design and run mandatory refactor before the PR.

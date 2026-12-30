@@ -25,3 +25,15 @@ describe("verify CLI and design surface", () => {
     assert.match(design, /current branch/);
   });
 });
+
+describe("red-test verify surface", () => {
+  it("documents the red-test mode in README and design notes", async () => {
+    const readme = await read("README.md");
+    assert.match(readme, /verify --red/);
+    const design = await read("docs/design/evidence.md");
+    assert.match(design, /red\.json/);
+    assert.match(design, /verifyRedStory/);
+    assert.match(design, /red-not-ancestor/);
+    assert.match(design, /failedChecks/);
+  });
+});

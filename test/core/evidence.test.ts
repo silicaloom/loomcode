@@ -3,9 +3,13 @@ import { describe, it } from "node:test";
 import type { Check } from "../../src/core/config.ts";
 import {
   isVerificationPassed,
+  parseRedTestEvidence,
   parseVerificationEvidence,
+  serializeRedTestEvidence,
   serializeVerificationEvidence,
+  validateRedTestEvidence,
   validateVerificationEvidence,
+  type RedTestEvidence,
   type VerificationEvidence,
 } from "../../src/core/evidence.ts";
 
@@ -337,6 +341,205 @@ describe("core/evidence verification records", () => {
     assert.equal(checksResult.ok, false);
     if (!checksResult.ok) {
       assert.equal(checksResult.reason, "checks-mismatch");
+    }
+  });
+});
+
+const RED_COMMIT = "89abcdef0123456789abcdef0123456789abcdef";
+
+function redEvidence(overrides: Partial<RedTestEvidence> = {}): RedTestEvidence {
+  return {
+    schemaVersion: 1,
+    storyId: 7,
+    commit: RED_COMMIT,
+    configHash: CONFIG_HASH,
+    recordedAt: RECORDED_AT,
+    failedChecks: [
+      {
+        name: "test",
+        kind: "test",
+        command: "npm test",
+        exitCode: 1,
+        stdoutDigest: STDOUT_DIGEST,
+        stderrDigest: STDERR_DIGEST,
+      },
+    ],
+    ...overrides,
+  };
+}
+
+function rawRedEvidence(): Record<string, unknown> {
+  return JSON.parse(JSON.stringify(redEvidence())) as Record<string, unknown>;
+}
+
+function parseRedMutation(
+  mutate: (raw: Record<string, unknown>) => void,
+): ReturnType<typeof parseRedTestEvidence> {
+  const raw = rawRedEvidence();
+  mutate(raw);
+  return parseRedTestEvidence(JSON.stringify(raw));
+}
+
+function redExpected(
+  overrides: Partial<{
+    storyId: number;
+    configHash: string;
+    checks: Check[];
+    redCommitIsAncestor: boolean;
+  }> = {},
+) {
+  return {
+    storyId: overrides.storyId ?? 7,
+    configHash: overrides.configHash ?? CONFIG_HASH,
+    checks: overrides.checks ?? CHECKS,
+    redCommitIsAncestor: overrides.redCommitIsAncestor ?? true,
+  };
+}
+
+describe("core/evidence red-test records", () => {
+  it("serializes canonically with a trailing newline and parses round-trips", () => {
+    const text = serializeRedTestEvidence(redEvidence());
+    assert.equal(
+      text,
+      `${JSON.stringify(
+        {
+          schemaVersion: 1,
+          storyId: 7,
+          commit: RED_COMMIT,
+          configHash: CONFIG_HASH,
+          recordedAt: RECORDED_AT,
+          failedChecks: [
+            {
+              name: "test",
+              kind: "test",
+              command: "npm test",
+              exitCode: 1,
+              stdoutDigest: STDOUT_DIGEST,
+              stderrDigest: STDERR_DIGEST,
+            },
+          ],
+        },
+        null,
+        2,
+      )}\n`,
+    );
+
+    const parsed = parseRedTestEvidence(text);
+    assert.equal(parsed.ok, true);
+    if (!parsed.ok) return;
+    assert.deepEqual(parsed.evidence, redEvidence());
+    assert.equal(serializeRedTestEvidence(parsed.evidence), text);
+  });
+
+  it("accepts signal-terminated failed checks", () => {
+    const raw = rawRedEvidence();
+    (raw.failedChecks as Record<string, unknown>[])[0]!.exitCode = null;
+    const parsed = parseRedTestEvidence(JSON.stringify(raw));
+    assert.equal(parsed.ok, true);
+    if (!parsed.ok) return;
+    assert.equal(parsed.evidence.failedChecks[0]?.exitCode, null);
+  });
+
+  it("rejects malformed red-test envelopes and check results", () => {
+    assert.equal(parseRedTestEvidence("{").ok, false);
+    assert.equal(parseRedTestEvidence("[]").ok, false);
+
+    const cases: Array<[string, (raw: Record<string, unknown>) => void, RegExp]> = [
+      ["unknown field", (raw) => (raw.extra = true), /unknown field.*extra/i],
+      ["missing commit", (raw) => delete raw.commit, /missing field.*commit/i],
+      ["schema version 2", (raw) => (raw.schemaVersion = 2), /schemaVersion/],
+      ["zero story id", (raw) => (raw.storyId = 0), /storyId/],
+      [
+        "uppercase config hash",
+        (raw) => (raw.configHash = CONFIG_HASH.toUpperCase()),
+        /configHash/,
+      ],
+      ["non-UTC timestamp", (raw) => (raw.recordedAt = "2026-12-29T08:00:00+00:00"), /recordedAt/],
+      ["empty failed checks", (raw) => (raw.failedChecks = []), /failedChecks/i],
+      ["non-array failed checks", (raw) => (raw.failedChecks = {}), /failedChecks/i],
+      [
+        "non-object check",
+        (raw) => ((raw.failedChecks as unknown[])[0] = "test"),
+        /failedChecks\[0\]/,
+      ],
+      [
+        "duplicate failed check name",
+        (raw) => {
+          const checks = raw.failedChecks as Record<string, unknown>[];
+          checks.push({ ...checks[0] });
+        },
+        /duplicate check name/i,
+      ],
+      [
+        "passing check recorded as failed",
+        (raw) => ((raw.failedChecks as Record<string, unknown>[])[0]!.exitCode = 0),
+        /failedChecks\[0\].*fail|exit/i,
+      ],
+    ];
+    for (const [label, mutate, pattern] of cases) {
+      const parsed = parseRedMutation(mutate);
+      assert.equal(parsed.ok, false, `${label} should be rejected`);
+      if (parsed.ok) continue;
+      assert.match(parsed.error, pattern, `${label}: ${parsed.error}`);
+    }
+  });
+
+  it("validates red-test evidence against story, config, ancestry, and configured checks", () => {
+    assert.deepEqual(validateRedTestEvidence(redEvidence(), redExpected()), { ok: true });
+
+    const cases: Array<
+      [
+        string,
+        RedTestEvidence,
+        Parameters<typeof redExpected>[0],
+        "story-mismatch" | "config-mismatch" | "red-not-ancestor" | "checks-mismatch",
+      ]
+    > = [
+      ["story mismatch", redEvidence(), { storyId: 8 }, "story-mismatch"],
+      ["config mismatch", redEvidence(), { configHash: OTHER_HASH }, "config-mismatch"],
+      [
+        "red commit not ancestor",
+        redEvidence(),
+        { redCommitIsAncestor: false },
+        "red-not-ancestor",
+      ],
+      [
+        "failing check no longer configured",
+        redEvidence(),
+        {
+          checks: [
+            { name: "test", kind: "test", command: "npm run test:new" },
+            { name: "lint", kind: "lint", command: "npm run lint" },
+          ],
+        },
+        "checks-mismatch",
+      ],
+      [
+        "failing check removed from config",
+        redEvidence(),
+        {
+          checks: [{ name: "lint", kind: "lint", command: "npm run lint" }],
+        },
+        "checks-mismatch",
+      ],
+    ];
+    for (const [label, value, expectedInput, reason] of cases) {
+      const result = validateRedTestEvidence(value, redExpected(expectedInput));
+      assert.equal(result.ok, false, `${label} should fail validation`);
+      if (result.ok) continue;
+      assert.equal(result.reason, reason, `${label}: ${result.message}`);
+      assert.ok(result.message.length > 0);
+    }
+  });
+
+  it("reports story, config, and ancestry mismatches before check mismatches", () => {
+    const notAncestor = validateRedTestEvidence(
+      redEvidence({ configHash: OTHER_HASH }),
+      redExpected({ redCommitIsAncestor: false }),
+    );
+    assert.equal(notAncestor.ok, false);
+    if (!notAncestor.ok) {
+      assert.equal(notAncestor.reason, "config-mismatch");
     }
   });
 });

@@ -32,7 +32,7 @@ describe("story command and skill", () => {
     assert.match(skill, /never invent or reuse a version/i);
     assert.match(skill, /first release cycle.*omit `--version`|omit `--version`.*initialVersion/is);
     assert.match(skill, /only one story runs at a time/i);
-    assert.match(skill, /report and stop/i);
+    assert.match(skill, /continue to the story TDD loop below/i);
     assert.match(skill, /task branch/);
     assert.match(skill, /release\/vX\.Y\.Z/);
     assert.match(skill, /all backlog stories are complete/i);
@@ -55,7 +55,17 @@ describe("story command and skill", () => {
     assert.match(skill, /do not edit `docs\/backlog\.md`/i);
     assert.match(skill, /\.loomcode\/state\.json/);
     assert.match(skill, /show the exact error and stop/i);
-    assert.match(skill, /then stop/i);
+  });
+
+  it("keeps command wrapper and story design notes consistent with the TDD loop", async () => {
+    const command = await read("commands/story.md");
+    assert.doesNotMatch(command, /stop after reporting the started story/i);
+    assert.match(command, /continue with the story TDD loop after starting a story/i);
+    assert.match(command, /just-in-time design, red-test evidence, green, and mandatory refactor/i);
+
+    const design = await read("docs/design/story.md");
+    assert.match(design, /continues with the story TDD loop/i);
+    assert.match(design, /just-in-time design, red-test evidence, green, and mandatory refactor/i);
   });
 
   it("documents /loomcode:story as available in README", async () => {
@@ -91,5 +101,70 @@ describe("story command and skill", () => {
     assert.match(design, /rollback/i);
     assert.match(design, /all-complete/i);
     assert.match(design, /--version <value>/);
+  });
+});
+
+describe("story skill TDD loop", () => {
+  function section(markdown: string, heading: RegExp): string {
+    const lines = markdown.split("\n");
+    const start = lines.findIndex((line) => heading.test(line));
+    assert.notEqual(start, -1, `expected heading matching ${heading}`);
+    const level = lines[start]?.match(/^#+/)?.[0].length ?? 0;
+    const rest = lines.slice((start ?? 0) + 1);
+    const end = rest.findIndex((line) => {
+      const match = line.match(/^(#+)\s/);
+      return match !== null && (match[1]?.length ?? 0) <= level;
+    });
+    const body = end === -1 ? rest : rest.slice(0, end);
+    return [lines[start] ?? "", ...body].join("\n");
+  }
+
+  it("requires just-in-time design before writing code for the story", async () => {
+    const skill = await read("skills/story/SKILL.md");
+    const design = section(skill, /^### 5\.1 Just-in-time design/);
+    assert.match(design, /before writing code/i);
+    assert.match(design, /docs\/design\/<module>\.md/);
+    assert.match(design, /non-obvious module-level decisions/i);
+    assert.match(design, /only decisions needed by the current story|do not pre-write designs/i);
+  });
+
+  it("enforces red before implementation, green, and mandatory refactor before a PR", async () => {
+    const skill = await read("skills/story/SKILL.md");
+    const loop = section(skill, /^### 5\.3 Red → green → mandatory refactor/);
+
+    const red = section(loop, /^1\. \*\*Red:\*\*/);
+    assert.match(red, /write a failing test for the story acceptance criteria/i);
+    assert.match(red, /commit it on\s+the task branch/i);
+    assert.match(red, /src\/cli\.ts" verify --red/);
+    assert.match(red, /do not implement production code before red-test evidence is recorded/i);
+
+    const green = section(loop, /^2\. \*\*Green:\*\*/);
+    assert.match(green, /simplest production code that passes the tests/i);
+    assert.match(green, /no speculative code for future stories/i);
+    assert.match(green, /src\/cli\.ts" verify\b/);
+
+    const refactor = section(loop, /^3\. \*\*Mandatory refactor:\*\*/);
+    assert.match(refactor, /before opening a PR/i);
+    assert.match(refactor, /while\s+tests are green/i);
+    assert.match(refactor, /re-run `verify`/);
+    assert.match(refactor, /mandatory even when no code\s+changes result/i);
+
+    assert.match(
+      loop,
+      /`refactor` and planned `docs` backlog stories are exempt from red-test evidence/i,
+    );
+    assert.match(skill, /Never write evidence files under `\.loomcode\/` yourself/i);
+    assert.doesNotMatch(skill, /src\/cli\.ts"?\s+tdd\b/);
+  });
+
+  it("handles greenfield projects by scaffolding and recording tests before red", async () => {
+    const skill = await read("skills/story/SKILL.md");
+    const greenfield = section(skill, /^### 5\.2 Greenfield scaffolding/);
+    assert.match(greenfield, /greenfield repository with no configured checks/i);
+    assert.match(greenfield, /scaffold the minimal toolchain with developer confirmation/i);
+    assert.match(greenfield, /confirm the scaffold and the exact check commands/i);
+    assert.match(greenfield, /src\/cli\.ts" init/);
+    assert.match(greenfield, /--check "test:test=<command>"/);
+    assert.match(greenfield, /do not create red-test evidence until at least one `test` check/i);
   });
 });

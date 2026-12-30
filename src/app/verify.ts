@@ -1,9 +1,13 @@
 import { hashConfig, parseConfig, type LoomCodeConfig } from "../core/config.ts";
 import {
   isVerificationPassed,
+  parseRedTestEvidence,
   parseVerificationEvidence,
+  serializeRedTestEvidence,
   serializeVerificationEvidence,
+  validateRedTestEvidence,
   validateVerificationEvidence,
+  type RedTestEvidence,
   type VerificationCheckResult,
   type VerificationEvidence,
 } from "../core/evidence.ts";
@@ -29,6 +33,15 @@ export interface VerifySuccess {
   checks: VerificationCheckResult[];
 }
 
+export interface RedVerifySuccess {
+  ok: true;
+  root: string;
+  storyId: number;
+  evidencePath: string;
+  evidence: RedTestEvidence;
+  failedChecks: VerificationCheckResult[];
+}
+
 export interface VerifyFailure {
   ok: false;
   checks?: VerificationCheckResult[];
@@ -36,6 +49,7 @@ export interface VerifyFailure {
 }
 
 export type VerifyResult = VerifySuccess | VerifyFailure;
+export type RedVerifyResult = RedVerifySuccess | VerifyFailure;
 
 const CONFIG_FILE = "loomcode.config.json";
 const STATE_DIR = ".loomcode";
@@ -53,10 +67,58 @@ function evidenceRelativePath(storyId: number): string {
   return `${EVIDENCE_DIR}/${storyId}/verification.json`;
 }
 
+function redEvidenceRelativePath(storyId: number): string {
+  return `${EVIDENCE_DIR}/${storyId}/red.json`;
+}
+
+type GateMode = "verify" | "red";
+
+interface GateWording {
+  action: string;
+  command: string;
+  activity: string;
+  evidenceKind: string;
+  recheckFailure: string;
+  missingChecks: string;
+  incompleteReleaseRun: string;
+}
+
+function gateWording(mode: GateMode): GateWording {
+  if (mode === "verify") {
+    return {
+      action: "verify",
+      command: "loomcode verify",
+      activity: "verification",
+      evidenceKind: "verification",
+      recheckFailure: "verification failed closed",
+      missingChecks:
+        `Cannot verify: no checks are configured in ${CONFIG_FILE}. ` +
+        "Record confirmed checks before verifying.",
+      incompleteReleaseRun:
+        "An incomplete release run is recorded in .loomcode/state.json; " +
+        "finish or recover the release before verifying a story.",
+    };
+  }
+  return {
+    action: "record red-test evidence",
+    command: "loomcode verify --red",
+    activity: "red-test checks",
+    evidenceKind: "red-test",
+    recheckFailure: "red-test evidence recording failed closed",
+    missingChecks:
+      `Cannot record red-test evidence: no checks are configured in ${CONFIG_FILE}. ` +
+      "Record at least one confirmed test check before recording red-test evidence.",
+    incompleteReleaseRun:
+      "An incomplete release run is recorded in .loomcode/state.json; " +
+      "finish or recover the release before recording red-test evidence.",
+  };
+}
+
 async function readStoryBranch(
   git: GitPort,
   root: string,
   storyBranch: string,
+  wording: GateWording,
 ): Promise<{ ok: true } | VerifyFailure> {
   let branch: string | null;
   try {
@@ -65,7 +127,9 @@ async function readStoryBranch(
     return fail(`Cannot read current branch: ${errorDetail(error)}`);
   }
   if (branch === null) {
-    return fail("Cannot verify on a detached HEAD; check out the active story branch first.");
+    return fail(
+      `Cannot ${wording.action} on a detached HEAD; check out the active story branch first.`,
+    );
   }
   if (branch !== storyBranch) {
     return fail(`Current branch '${branch}' is not the active story branch '${storyBranch}'.`);
@@ -76,7 +140,7 @@ async function readStoryBranch(
 async function checkCleanTree(
   git: GitPort,
   root: string,
-  stage: string,
+  failureMessage: string,
 ): Promise<{ ok: true } | VerifyFailure> {
   let clean: boolean;
   try {
@@ -85,11 +149,7 @@ async function checkCleanTree(
     return fail(`Cannot check working tree status: ${errorDetail(error)}`);
   }
   if (!clean) {
-    return fail(
-      stage === "before running verification"
-        ? "Working tree has uncommitted changes; commit or stash them before running verification."
-        : `Working tree is no longer clean ${stage}.`,
-    );
+    return fail(failureMessage);
   }
   return { ok: true };
 }
@@ -98,6 +158,7 @@ async function readHead(
   git: GitPort,
   root: string,
   stage = "",
+  missingMessage = "Cannot resolve HEAD commit to bind verification evidence.",
 ): Promise<{ ok: true; sha: string } | VerifyFailure> {
   const context = stage.length > 0 ? ` ${stage}` : "";
   let sha: string | null;
@@ -107,11 +168,7 @@ async function readHead(
     return fail(`Cannot resolve HEAD${context}: ${errorDetail(error)}`);
   }
   if (sha === null) {
-    return fail(
-      stage.length > 0
-        ? `Cannot resolve HEAD${context}.`
-        : "Cannot resolve HEAD commit to bind verification evidence.",
-    );
+    return fail(stage.length > 0 ? `Cannot resolve HEAD${context}.` : missingMessage);
   }
   return { ok: true, sha };
 }
@@ -120,8 +177,9 @@ async function loadConfig(
   fs: FsPort,
   root: string,
   action: "read" | "re-read",
+  wording: GateWording,
 ): Promise<{ ok: true; config: LoomCodeConfig; raw: string } | VerifyFailure> {
-  const context = action === "read" ? "Cannot verify" : "Cannot re-read";
+  const context = action === "read" ? `Cannot ${wording.action}` : "Cannot re-read";
   let raw: string;
   try {
     const loadedConfig = await readRequiredFile(fs, root, CONFIG_FILE, context);
@@ -132,13 +190,31 @@ async function loadConfig(
   }
   const parsedConfig = parseConfig(raw);
   if (!parsedConfig.ok) {
-    return fail(`Cannot verify: invalid ${CONFIG_FILE}: ${parsedConfig.error}`);
+    return fail(`${context}: invalid ${CONFIG_FILE}: ${parsedConfig.error}`);
   }
   return { ok: true, config: parsedConfig.config, raw };
 }
 
-export async function verifyStory(deps: VerifyDeps, cwd: string): Promise<VerifyResult> {
-  const { fs, git, runner, clock } = deps;
+interface VerifyGate {
+  ok: true;
+  wording: GateWording;
+  root: string;
+  storyId: number;
+  storyType: "behavior" | "refactor" | "docs";
+  storyBranch: string;
+  headSha: string;
+  config: LoomCodeConfig;
+  configHash: string;
+  dirs: string[];
+}
+
+async function loadGate(
+  deps: VerifyDeps,
+  cwd: string,
+  mode: GateMode,
+): Promise<VerifyGate | VerifyFailure> {
+  const { fs, git } = deps;
+  const wording = gateWording(mode);
 
   let root: string | null;
   try {
@@ -148,7 +224,7 @@ export async function verifyStory(deps: VerifyDeps, cwd: string): Promise<Verify
   }
   if (root === null) {
     return fail(
-      "Not a Git repository (or any parent directory). Run loomcode verify inside the target repository.",
+      `Not a Git repository (or any parent directory). Run ${wording.command} inside the target repository.`,
     );
   }
 
@@ -168,69 +244,148 @@ export async function verifyStory(deps: VerifyDeps, cwd: string): Promise<Verify
     );
   }
   if (state.releaseRun?.status === "in-progress") {
-    return fail(
-      "An incomplete release run is recorded in .loomcode/state.json; finish or recover the release before verifying a story.",
-    );
+    return fail(wording.incompleteReleaseRun);
   }
   const storyId = state.activeStory.id;
+  const storyType = state.activeStory.type;
   const storyBranch = state.activeStory.branch;
 
-  const branch = await readStoryBranch(git, root, storyBranch);
+  const branch = await readStoryBranch(git, root, storyBranch, wording);
   if (!branch.ok) return branch;
 
-  const clean = await checkCleanTree(git, root, "before running verification");
+  const clean = await checkCleanTree(
+    git,
+    root,
+    `Working tree has uncommitted changes; commit or stash them before running ${wording.activity}.`,
+  );
   if (!clean.ok) return clean;
 
-  const head = await readHead(git, root);
+  const head = await readHead(
+    git,
+    root,
+    "",
+    `Cannot resolve HEAD commit to bind ${wording.evidenceKind} evidence.`,
+  );
   if (!head.ok) return head;
 
-  const loaded = await loadConfig(fs, root, "read");
+  const loaded = await loadConfig(fs, root, "read", wording);
   if (!loaded.ok) return loaded;
   const { config, raw: configText } = loaded;
   if (config.checks.length === 0) {
-    return fail(
-      `Cannot verify: no checks are configured in ${CONFIG_FILE}. Record confirmed checks before verifying.`,
-    );
+    return fail(wording.missingChecks);
   }
   const configHash = hashConfig(configText);
 
-  const evidencePath = evidenceRelativePath(storyId);
   const evidenceDir = `${root}/${EVIDENCE_DIR}/${storyId}`;
   const dirs = [`${root}/${STATE_DIR}`, `${root}/${EVIDENCE_DIR}`, evidenceDir];
+  return {
+    ok: true,
+    wording,
+    root,
+    storyId,
+    storyType,
+    storyBranch,
+    headSha: head.sha,
+    config,
+    configHash,
+    dirs,
+  };
+}
+
+async function inspectEvidencePaths(
+  deps: VerifyDeps,
+  gate: VerifyGate,
+  relativePath: string,
+  parse: (text: string) => { ok: true } | { ok: false; error: string },
+): Promise<VerifyFailure | null> {
+  const { fs } = deps;
   try {
-    for (const dir of dirs) {
+    for (const dir of gate.dirs) {
       const kind = await fs.entryKind(dir);
       if (kind !== "missing" && kind !== "directory") {
         return fail(`Invalid evidence path ${dir}: expected a directory but found ${kind}.`);
       }
     }
-    const fileKind = await fs.entryKind(`${root}/${evidencePath}`);
+    const fileKind = await fs.entryKind(`${gate.root}/${relativePath}`);
     if (fileKind !== "missing" && fileKind !== "file") {
       return fail(
-        `Invalid existing evidence ${evidencePath}: expected a regular file but found ${fileKind}.`,
+        `Invalid existing evidence ${relativePath}: expected a regular file but found ${fileKind}.`,
       );
     }
     if (fileKind === "file") {
-      const existing = parseVerificationEvidence(await fs.readFile(`${root}/${evidencePath}`));
+      const existing = parse(await fs.readFile(`${gate.root}/${relativePath}`));
       if (!existing.ok) {
         return fail(
-          `Existing verification evidence ${evidencePath} is corrupted: ${existing.error}. Remove it manually before re-verifying.`,
+          `Existing evidence ${relativePath} is corrupted: ${existing.error}. Remove it manually before re-verifying.`,
         );
       }
     }
   } catch (error) {
-    return fail(`Cannot inspect evidence path ${evidencePath}: ${errorDetail(error)}`);
+    return fail(`Cannot inspect evidence path ${relativePath}: ${errorDetail(error)}`);
   }
+  return null;
+}
 
-  const checks: VerificationCheckResult[] = [];
-  for (const check of config.checks) {
+async function recheckAfterChecks(
+  deps: VerifyDeps,
+  gate: VerifyGate,
+): Promise<VerifyFailure | null> {
+  const { fs, git } = deps;
+  const wording = gate.wording;
+  const headAfter = await readHead(git, gate.root, "after running checks");
+  if (!headAfter.ok) return headAfter;
+  if (headAfter.sha !== gate.headSha) {
+    return fail(
+      `HEAD changed while checks were running (${gate.headSha} -> ${headAfter.sha}); ${wording.recheckFailure}.`,
+    );
+  }
+  const branchAfter = await readStoryBranch(git, gate.root, gate.storyBranch, wording);
+  if (!branchAfter.ok) return branchAfter;
+  const cleanAfter = await checkCleanTree(
+    git,
+    gate.root,
+    `Working tree is no longer clean after running checks; ${wording.recheckFailure}.`,
+  );
+  if (!cleanAfter.ok) return cleanAfter;
+  const loadedAfter = await loadConfig(fs, gate.root, "re-read", wording);
+  if (!loadedAfter.ok) return loadedAfter;
+  if (hashConfig(loadedAfter.raw) !== gate.configHash) {
+    return fail(`${CONFIG_FILE} changed while checks were running; ${wording.recheckFailure}.`);
+  }
+  try {
+    const stateAfter = await readState(fs, gate.root);
+    if (
+      !stateAfter.ok ||
+      stateAfter.state.activeStory === null ||
+      stateAfter.state.activeStory.id !== gate.storyId ||
+      stateAfter.state.activeStory.branch !== gate.storyBranch ||
+      stateAfter.state.activeStory.type !== gate.storyType ||
+      stateAfter.state.releaseRun?.status === "in-progress"
+    ) {
+      return fail(
+        `The active story state changed while checks were running; ${wording.recheckFailure}.`,
+      );
+    }
+  } catch (error) {
+    return fail(`Cannot re-read .loomcode/state.json: ${errorDetail(error)}`);
+  }
+  return null;
+}
+
+async function runChecks(
+  deps: VerifyDeps,
+  root: string,
+  checks: readonly { name: string; kind: VerificationCheckResult["kind"]; command: string }[],
+): Promise<{ ok: true; checks: VerificationCheckResult[] } | VerifyFailure> {
+  const results: VerificationCheckResult[] = [];
+  for (const check of checks) {
     let result;
     try {
-      result = await runner.run(root, check.command);
+      result = await deps.runner.run(root, check.command);
     } catch (error) {
       return fail(`Check '${check.name}' could not be executed: ${errorDetail(error)}`);
     }
-    checks.push({
+    results.push({
       name: check.name,
       kind: check.kind,
       command: check.command,
@@ -239,76 +394,134 @@ export async function verifyStory(deps: VerifyDeps, cwd: string): Promise<Verify
       stderrDigest: result.stderrDigest,
     });
   }
+  return { ok: true, checks: results };
+}
 
-  const headAfter = await readHead(git, root, "after running checks");
-  if (!headAfter.ok) return headAfter;
-  if (headAfter.sha !== head.sha) {
-    return fail(
-      `HEAD changed while checks were running (${head.sha} -> ${headAfter.sha}); verification failed closed.`,
-    );
-  }
-  const branchAfter = await readStoryBranch(git, root, storyBranch);
-  if (!branchAfter.ok) return branchAfter;
-  const cleanAfter = await checkCleanTree(
-    git,
-    root,
-    "after running checks; verification failed closed",
-  );
-  if (!cleanAfter.ok) return cleanAfter;
-  const loadedAfter = await loadConfig(fs, root, "re-read");
-  if (!loadedAfter.ok) return loadedAfter;
-  if (hashConfig(loadedAfter.raw) !== configHash) {
-    return fail(`${CONFIG_FILE} changed while checks were running; verification failed closed.`);
-  }
+async function writeEvidence(
+  deps: VerifyDeps,
+  root: string,
+  dirs: readonly string[],
+  relativePath: string,
+  text: string,
+): Promise<VerifyFailure | null> {
   try {
-    const stateAfter = await readState(fs, root);
-    if (
-      !stateAfter.ok ||
-      stateAfter.state.activeStory === null ||
-      stateAfter.state.activeStory.id !== storyId ||
-      stateAfter.state.activeStory.branch !== storyBranch ||
-      stateAfter.state.releaseRun?.status === "in-progress"
-    ) {
+    for (const dir of dirs) {
+      if ((await deps.fs.entryKind(dir)) === "missing") {
+        await deps.fs.mkdir(dir);
+      }
+    }
+    await deps.fs.writeFile(`${root}/${relativePath}`, text);
+  } catch (error) {
+    return fail(`Failed to write evidence ${relativePath}: ${errorDetail(error)}`);
+  }
+  return null;
+}
+
+async function validateRedEvidenceForVerification(
+  deps: VerifyDeps,
+  gate: VerifyGate,
+): Promise<VerifyFailure | null> {
+  const { fs, git } = deps;
+  const redPath = redEvidenceRelativePath(gate.storyId);
+  try {
+    const fileKind = await fs.entryKind(`${gate.root}/${redPath}`);
+    if (fileKind === "missing") {
       return fail(
-        "The active story state changed while checks were running; verification failed closed.",
+        `Behavior story ${gate.storyId} requires red-test evidence at ${redPath}; record it with loomcode verify --red before verification.`,
       );
     }
+    if (fileKind !== "file") {
+      return fail(
+        `Invalid red-test evidence ${redPath}: expected a regular file but found ${fileKind}.`,
+      );
+    }
+    const parsed = parseRedTestEvidence(await fs.readFile(`${gate.root}/${redPath}`));
+    if (!parsed.ok) {
+      return fail(`Red-test evidence ${redPath} is corrupted: ${parsed.error}.`);
+    }
+    let isAncestor: boolean;
+    if (parsed.evidence.commit === gate.headSha) {
+      isAncestor = true;
+    } else {
+      try {
+        isAncestor = await git.isAncestor(gate.root, parsed.evidence.commit, gate.headSha);
+      } catch (error) {
+        return fail(
+          `Cannot check whether red-test commit ${parsed.evidence.commit} is an ancestor of ${gate.headSha}: ${errorDetail(error)}`,
+        );
+      }
+    }
+    const validated = validateRedTestEvidence(parsed.evidence, {
+      storyId: gate.storyId,
+      configHash: gate.configHash,
+      checks: gate.config.checks,
+      redCommitIsAncestor: isAncestor,
+    });
+    if (!validated.ok) {
+      return fail(`Red-test evidence ${redPath} is invalid: ${validated.message}`);
+    }
   } catch (error) {
-    return fail(`Cannot re-read .loomcode/state.json: ${errorDetail(error)}`);
+    return fail(`Cannot inspect red-test evidence ${redPath}: ${errorDetail(error)}`);
+  }
+  return null;
+}
+
+export async function verifyStory(deps: VerifyDeps, cwd: string): Promise<VerifyResult> {
+  const { fs, clock } = deps;
+
+  const gate = await loadGate(deps, cwd, "verify");
+  if (!("root" in gate)) return gate;
+
+  const evidencePath = evidenceRelativePath(gate.storyId);
+  const inspected = await inspectEvidencePaths(deps, gate, evidencePath, parseVerificationEvidence);
+  if (inspected !== null) return inspected;
+
+  if (gate.storyType === "behavior") {
+    const redError = await validateRedEvidenceForVerification(deps, gate);
+    if (redError !== null) return redError;
+  }
+
+  const ran = await runChecks(deps, gate.root, gate.config.checks);
+  if (!("checks" in ran)) return ran;
+  const checks = ran.checks;
+
+  const afterError = await recheckAfterChecks(deps, gate);
+  if (afterError !== null) return afterError;
+
+  if (gate.storyType === "behavior") {
+    const redAfter = await validateRedEvidenceForVerification(deps, gate);
+    if (redAfter !== null) return redAfter;
   }
 
   const evidence: VerificationEvidence = {
     schemaVersion: 1,
-    storyId,
-    commit: head.sha,
-    configHash,
+    storyId: gate.storyId,
+    commit: gate.headSha,
+    configHash: gate.configHash,
     recordedAt: clock.now(),
     checks,
   };
-  const evidenceText = serializeVerificationEvidence(evidence);
-  try {
-    for (const dir of dirs) {
-      if ((await fs.entryKind(dir)) === "missing") {
-        await fs.mkdir(dir);
-      }
-    }
-    await fs.writeFile(`${root}/${evidencePath}`, evidenceText);
-  } catch (error) {
-    return fail(`Failed to write verification evidence ${evidencePath}: ${errorDetail(error)}`);
-  }
+  const writeError = await writeEvidence(
+    deps,
+    gate.root,
+    gate.dirs,
+    evidencePath,
+    serializeVerificationEvidence(evidence),
+  );
+  if (writeError !== null) return writeError;
 
   try {
-    const readBack = parseVerificationEvidence(await fs.readFile(`${root}/${evidencePath}`));
+    const readBack = parseVerificationEvidence(await fs.readFile(`${gate.root}/${evidencePath}`));
     if (!readBack.ok) {
       return fail(
         `Verification evidence ${evidencePath} failed validation after writing: ${readBack.error}`,
       );
     }
     const validated = validateVerificationEvidence(readBack.evidence, {
-      storyId,
-      commit: head.sha,
-      configHash,
-      checks: config.checks,
+      storyId: gate.storyId,
+      commit: gate.headSha,
+      configHash: gate.configHash,
+      checks: gate.config.checks,
     });
     if (!validated.ok && validated.reason !== "failed-checks") {
       return fail(
@@ -319,8 +532,8 @@ export async function verifyStory(deps: VerifyDeps, cwd: string): Promise<Verify
     return fail(`Cannot read back verification evidence ${evidencePath}: ${errorDetail(error)}`);
   }
 
-  const failed = checks.filter((check) => check.exitCode !== 0);
   if (!isVerificationPassed(evidence)) {
+    const failed = checks.filter((check) => check.exitCode !== 0);
     const summary = failed
       .map((check) =>
         check.exitCode === null
@@ -337,10 +550,85 @@ export async function verifyStory(deps: VerifyDeps, cwd: string): Promise<Verify
 
   return {
     ok: true,
-    root,
-    storyId,
+    root: gate.root,
+    storyId: gate.storyId,
     evidencePath,
     evidence,
     checks,
+  };
+}
+
+export async function verifyRedStory(deps: VerifyDeps, cwd: string): Promise<RedVerifyResult> {
+  const { fs, clock } = deps;
+
+  const gate = await loadGate(deps, cwd, "red");
+  if (!("root" in gate)) return gate;
+
+  const testChecks = gate.config.checks.filter((check) => check.kind === "test");
+
+  const redPath = redEvidenceRelativePath(gate.storyId);
+  const inspected = await inspectEvidencePaths(deps, gate, redPath, parseRedTestEvidence);
+  if (inspected !== null) return inspected;
+
+  const ran = await runChecks(deps, gate.root, testChecks);
+  if (!("checks" in ran)) return ran;
+  const results = ran.checks;
+
+  const afterError = await recheckAfterChecks(deps, gate);
+  if (afterError !== null) return afterError;
+
+  const failedChecks = results.filter((check) => check.exitCode !== 0);
+  if (failedChecks.length === 0) {
+    return fail(
+      "Red-test run failed: every configured test check passed, so no red-test evidence was recorded. Add a failing test for the story acceptance criteria and re-run.",
+    );
+  }
+
+  const evidence: RedTestEvidence = {
+    schemaVersion: 1,
+    storyId: gate.storyId,
+    commit: gate.headSha,
+    configHash: gate.configHash,
+    recordedAt: clock.now(),
+    failedChecks,
+  };
+  const writeError = await writeEvidence(
+    deps,
+    gate.root,
+    gate.dirs,
+    redPath,
+    serializeRedTestEvidence(evidence),
+  );
+  if (writeError !== null) return writeError;
+
+  try {
+    const readBack = parseRedTestEvidence(await fs.readFile(`${gate.root}/${redPath}`));
+    if (!readBack.ok) {
+      return fail(
+        `Red-test evidence ${redPath} failed validation after writing: ${readBack.error}`,
+      );
+    }
+    const validated = validateRedTestEvidence(readBack.evidence, {
+      storyId: gate.storyId,
+      configHash: gate.configHash,
+      checks: gate.config.checks,
+      redCommitIsAncestor: true,
+    });
+    if (!validated.ok) {
+      return fail(
+        `Red-test evidence ${redPath} failed validation after writing: ${validated.message}`,
+      );
+    }
+  } catch (error) {
+    return fail(`Cannot read back red-test evidence ${redPath}: ${errorDetail(error)}`);
+  }
+
+  return {
+    ok: true,
+    root: gate.root,
+    storyId: gate.storyId,
+    evidencePath: redPath,
+    evidence,
+    failedChecks,
   };
 }
