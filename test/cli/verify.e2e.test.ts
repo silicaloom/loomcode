@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import {
+  parseRedTestEvidence,
   parseVerificationEvidence,
   serializeVerificationEvidence,
   type VerificationEvidence,
@@ -210,5 +211,99 @@ describe("cli verify e2e", () => {
     assert.equal(result.code, 1);
     assert.match(result.stderr, /Error:/);
     await assert.rejects(readEvidence(dir));
+  });
+});
+
+describe("cli verify --red e2e", () => {
+  it("runs only test checks, records red-test evidence, and exits zero when a test check fails", async () => {
+    const { dir, config } = await setupRepo({
+      checks: [
+        { name: "test", kind: "test", command: "printf 'red\\n' >&2; exit 1" },
+        { name: "lint", kind: "lint", command: "printf 'lint ok\\n'" },
+      ],
+    });
+    const head = (await runGit(["rev-parse", "HEAD"], dir)).stdout.trim();
+
+    const result = await runCli(dir, "verify", "--red");
+
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stdout, /Recorded red-test evidence for story 6/);
+    assert.match(result.stdout, new RegExp(head));
+    assert.match(result.stdout, /\.loomcode\/evidence\/6\/red\.json/);
+
+    const parsed = parseRedTestEvidence(
+      await readFile(join(dir, ".loomcode/evidence/6/red.json"), "utf8"),
+    );
+    assert.ok(parsed.ok, parsed.ok ? undefined : parsed.error);
+    assert.deepEqual(parsed.evidence, {
+      schemaVersion: 1,
+      storyId: 6,
+      commit: head,
+      configHash: hashConfig(config),
+      recordedAt: parsed.evidence.recordedAt,
+      failedChecks: [
+        {
+          name: "test",
+          kind: "test",
+          command: "printf 'red\\n' >&2; exit 1",
+          exitCode: 1,
+          stdoutDigest: sha256(""),
+          stderrDigest: sha256("red\n"),
+        },
+      ],
+    });
+    await assert.rejects(readFile(join(dir, ".loomcode/evidence/6/verification.json"), "utf8"));
+  });
+
+  it("fails closed when every test check passes and records no red-test evidence", async () => {
+    const { dir } = await setupRepo();
+    const result = await runCli(dir, "verify", "--red");
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /Error:.*red/i);
+    await assert.rejects(readFile(join(dir, ".loomcode/evidence/6/red.json"), "utf8"));
+  });
+
+  it("requires red-test evidence for normal behavior verification", async () => {
+    const { dir } = await setupRepo();
+    const missing = await runCli(dir, "verify");
+    assert.equal(missing.code, 1);
+    assert.match(missing.stderr, /Error:.*red/i);
+
+    await writeFile(join(dir, "red-command.sh"), "#!/bin/sh\nexit 1\n");
+    assert.equal((await runGit(["add", "red-command.sh"], dir)).code, 0);
+    assert.equal((await runGit(["commit", "-q", "-m", "red test"], dir)).code, 0);
+    const { dir: redDir } = await setupRepo({
+      checks: [
+        { name: "test", kind: "test", command: "exit 1" },
+        { name: "lint", kind: "lint", command: "printf 'lint ok\\n'" },
+      ],
+    });
+    const red = await runCli(redDir, "verify", "--red");
+    assert.equal(red.code, 0, red.stderr);
+
+    await writeFile(
+      join(redDir, "loomcode.config.json"),
+      configText([
+        { name: "test", kind: "test", command: "printf 'test ok\\n'" },
+        { name: "lint", kind: "lint", command: "printf 'lint ok\\n'" },
+      ]),
+    );
+    const changed = await runCli(redDir, "verify");
+    assert.equal(changed.code, 1);
+    assert.match(changed.stderr, /Error:.*config|red/i);
+  });
+
+  it("rejects unknown options and requires a test check", async () => {
+    const { dir } = await setupRepo();
+    const unknown = await runCli(dir, "verify", "--red", "--force");
+    assert.equal(unknown.code, 1);
+    assert.match(unknown.stderr, /Error: Unknown option/);
+
+    const noTest = await setupRepo({
+      checks: [{ name: "lint", kind: "lint", command: "printf 'lint ok\\n'" }],
+    });
+    const result = await runCli(noTest.dir, "verify", "--red");
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /Error:/);
   });
 });

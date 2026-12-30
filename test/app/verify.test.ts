@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { verifyStory, type VerifyDeps } from "../../src/app/verify.ts";
+import { verifyRedStory, verifyStory, type VerifyDeps } from "../../src/app/verify.ts";
+import { hashConfig } from "../../src/core/config.ts";
 import {
+  parseRedTestEvidence,
   parseVerificationEvidence,
+  serializeRedTestEvidence,
   serializeVerificationEvidence,
+  type RedTestEvidence,
   type VerificationEvidence,
 } from "../../src/core/evidence.ts";
 import type { FsEntryKind } from "../../src/ports/fs.ts";
@@ -11,8 +15,10 @@ import { InMemoryClock, InMemoryFs, InMemoryGit, InMemoryProcess } from "../help
 
 const ROOT = "/repo";
 const HEAD_SHA = "1".repeat(40);
+const RED_SHA = "2".repeat(40);
 const BRANCH = "task/6-plugin-verification";
 const EVIDENCE_PATH = `${ROOT}/.loomcode/evidence/6/verification.json`;
+const RED_EVIDENCE_PATH = `${ROOT}/.loomcode/evidence/6/red.json`;
 
 const CONFIG_TEXT = `${JSON.stringify(
   {
@@ -29,12 +35,15 @@ const CONFIG_TEXT = `${JSON.stringify(
   2,
 )}\n`;
 
-function stateJson(overrides: Record<string, unknown> = {}): string {
+function stateJson(
+  overrides: Record<string, unknown> = {},
+  storyType: "behavior" | "refactor" | "docs" = "refactor",
+): string {
   return JSON.stringify(
     {
       schemaVersion: 1,
       releaseBranch: "release/v0.1.0",
-      activeStory: { id: 6, title: "Plugin verification", type: "behavior", branch: BRANCH },
+      activeStory: { id: 6, title: "Plugin verification", type: storyType, branch: BRANCH },
       releaseRun: null,
       ...overrides,
     },
@@ -54,6 +63,11 @@ interface SetupOptions {
   evidenceKind?: FsEntryKind;
   evidenceDirKind?: FsEntryKind;
   seedEvidenceDirs?: boolean;
+  storyType?: "behavior" | "refactor" | "docs";
+  redEvidenceText?: string | null;
+  redEvidenceKind?: FsEntryKind;
+  redCommit?: string;
+  reachableShas?: string[];
   workingTreeClean?: boolean;
   branch?: string | null;
   root?: string | null;
@@ -62,6 +76,26 @@ interface SetupOptions {
   evidenceReadError?: string;
   writeError?: string;
   evidenceWriteError?: string;
+}
+
+function defaultRedEvidenceText(storyId: number, configText: string, redCommit: string): string {
+  return serializeRedTestEvidence({
+    schemaVersion: 1,
+    storyId,
+    commit: redCommit,
+    configHash: hashConfig(configText),
+    recordedAt: "2026-12-29T07:00:00.000Z",
+    failedChecks: [
+      {
+        name: "test",
+        kind: "test",
+        command: "npm test",
+        exitCode: 1,
+        stdoutDigest: "c".repeat(64),
+        stderrDigest: "d".repeat(64),
+      },
+    ],
+  });
 }
 
 function setup(options: SetupOptions = {}) {
@@ -79,7 +113,10 @@ function setup(options: SetupOptions = {}) {
   if (options.stateFileKind === "directory") {
     fs.seedDir(`${ROOT}/.loomcode/state.json`);
   } else if (options.stateText !== null) {
-    fs.seedFile(`${ROOT}/.loomcode/state.json`, options.stateText ?? stateJson());
+    fs.seedFile(
+      `${ROOT}/.loomcode/state.json`,
+      options.stateText ?? stateJson({}, options.storyType ?? "refactor"),
+    );
   }
   fs.seedDir(`${ROOT}/.loomcode/evidence`);
   if (options.seedEvidenceDirs === false) {
@@ -97,6 +134,18 @@ function setup(options: SetupOptions = {}) {
   } else if (options.existingEvidence !== undefined && options.existingEvidence !== null) {
     fs.seedFile(EVIDENCE_PATH, options.existingEvidence);
   }
+  if (options.seedEvidenceDirs !== false) {
+    if (options.redEvidenceKind === "directory") {
+      fs.seedDir(RED_EVIDENCE_PATH);
+    } else if (options.redEvidenceKind === "symlink") {
+      fs.seedSymlink(RED_EVIDENCE_PATH, "/outside/red.json");
+    } else if (options.redEvidenceText !== null) {
+      const redText =
+        options.redEvidenceText ??
+        defaultRedEvidenceText(6, configText ?? CONFIG_TEXT, options.redCommit ?? HEAD_SHA);
+      fs.seedFile(RED_EVIDENCE_PATH, redText);
+    }
+  }
 
   const refs: Record<string, string> = {};
   const commit = options.commit === undefined ? HEAD_SHA : options.commit;
@@ -107,6 +156,7 @@ function setup(options: SetupOptions = {}) {
     currentBranch: options.branch === undefined ? BRANCH : options.branch,
     workingTreeClean: options.workingTreeClean ?? true,
     refs,
+    reachableShas: options.reachableShas ?? [],
   });
   if (options.root === null) {
     (git as { root: string | null }).root = null;
@@ -121,6 +171,14 @@ function snapshotEvidence(fs: InMemoryFs): VerificationEvidence {
   const text = fs.file(EVIDENCE_PATH);
   assert.notEqual(text, undefined, "expected verification evidence to be written");
   const parsed = parseVerificationEvidence(text as string);
+  assert.ok(parsed.ok, parsed.ok ? undefined : parsed.error);
+  return parsed.evidence;
+}
+
+function snapshotRedEvidence(fs: InMemoryFs): RedTestEvidence {
+  const text = fs.file(RED_EVIDENCE_PATH);
+  assert.notEqual(text, undefined, "expected red-test evidence to be written");
+  const parsed = parseRedTestEvidence(text as string);
   assert.ok(parsed.ok, parsed.ok ? undefined : parsed.error);
   return parsed.evidence;
 }
@@ -738,5 +796,368 @@ describe("app/verify helper edge cases", () => {
     const readBackResult = await verifyStory(readBackThrows.deps, ROOT);
     assert.equal(readBackResult.ok, false);
     if (!readBackResult.ok) assert.match(readBackResult.message, /readback boom/);
+  });
+});
+
+describe("app/verify red-test mode", () => {
+  it("runs only test checks and records failing red-test evidence bound to the red commit", async () => {
+    const process = new InMemoryProcess();
+    process.on("npm test", {
+      result: { exitCode: 1, stdoutDigest: "c".repeat(64), stderrDigest: "d".repeat(64) },
+    });
+    const { fs, deps, clock } = setup({ process, storyType: "behavior" });
+
+    const result = await verifyRedStory(deps, ROOT);
+
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    assert.deepEqual(process.calls, [{ cwd: ROOT, command: "npm test" }]);
+    const evidence = snapshotRedEvidence(fs);
+    assert.deepEqual(evidence, {
+      schemaVersion: 1,
+      storyId: 6,
+      commit: HEAD_SHA,
+      configHash: evidence.configHash,
+      recordedAt: clock.now(),
+      failedChecks: [
+        {
+          name: "test",
+          kind: "test",
+          command: "npm test",
+          exitCode: 1,
+          stdoutDigest: "c".repeat(64),
+          stderrDigest: "d".repeat(64),
+        },
+      ],
+    });
+    assert.equal(result.evidencePath, ".loomcode/evidence/6/red.json");
+    assert.equal(fs.file(EVIDENCE_PATH), undefined, "red mode must not write verification.json");
+    assert.equal(fs.file(RED_EVIDENCE_PATH), serializeRedTestEvidence(result.evidence));
+  });
+
+  it("records every failing test check and rejects red runs where every test check passes", async () => {
+    const configText = `${JSON.stringify(
+      {
+        checks: [
+          { name: "unit", kind: "test", command: "npm test" },
+          { name: "integration", kind: "test", command: "npm run integration" },
+          { name: "lint", kind: "lint", command: "npm run lint" },
+        ],
+        coverageTarget: 90,
+        secretScan: true,
+        versionFiles: [],
+        initialVersion: "v0.1.0",
+      },
+      null,
+      2,
+    )}\n`;
+    const process = new InMemoryProcess();
+    process
+      .on("npm test", { result: { exitCode: 2 } })
+      .on("npm run integration", { result: { exitCode: null } });
+    const { fs, deps } = setup({ process, configText, storyType: "behavior" });
+
+    const result = await verifyRedStory(deps, ROOT);
+    assert.equal(result.ok, true);
+    assert.deepEqual(
+      process.calls.map((call) => call.command),
+      ["npm test", "npm run integration"],
+    );
+    const evidence = snapshotRedEvidence(fs);
+    assert.deepEqual(
+      evidence.failedChecks.map((check) => [check.name, check.exitCode]),
+      [
+        ["unit", 2],
+        ["integration", null],
+      ],
+    );
+
+    const green = setup({ process: new InMemoryProcess(), storyType: "behavior" });
+    const greenResult = await verifyRedStory(green.deps, ROOT);
+    assert.equal(greenResult.ok, false);
+    if (greenResult.ok) return;
+    assert.match(greenResult.message, /fail|red/i);
+    assert.equal(green.fs.file(RED_EVIDENCE_PATH), undefined);
+  });
+
+  it("requires an active behavior story, a matching branch, a clean tree, a HEAD commit, and a test check", async () => {
+    const cases: Array<[string, SetupOptions, RegExp]> = [
+      [
+        "no active story",
+        { stateText: stateJson({ activeStory: null }), storyType: "behavior" },
+        /active story/i,
+      ],
+      ["detached head", { branch: null, storyType: "behavior" }, /detached/i],
+      [
+        "wrong branch",
+        { branch: "release/v0.1.0", storyType: "behavior" },
+        /task\/6-plugin-verification/,
+      ],
+      ["dirty tree", { workingTreeClean: false, storyType: "behavior" }, /uncommitted changes/i],
+      ["unresolved head", { commit: null, storyType: "behavior" }, /HEAD|commit/i],
+      [
+        "no test check",
+        {
+          configText: CONFIG_TEXT.replace(/"checks": \[[\s\S]*?\],/, '"checks": [],'),
+          storyType: "behavior",
+        },
+        /check/i,
+      ],
+    ];
+    for (const [label, options, pattern] of cases) {
+      const { deps, process, fs } = setup(options);
+      const result = await verifyRedStory(deps, ROOT);
+      assert.equal(result.ok, false, `${label} should fail`);
+      if (result.ok) continue;
+      assert.match(result.message, pattern, `${label}: ${result.message}`);
+      assert.equal(process.calls.length, 0, `${label} must not run checks`);
+      assert.equal(fs.file(RED_EVIDENCE_PATH), undefined, `${label} must not write red evidence`);
+    }
+  });
+
+  it("fails closed when red-test evidence cannot be written or read back", async () => {
+    const writeFails = setup({ storyType: "behavior" });
+    writeFails.process.on("npm test", { result: { exitCode: 1 } });
+    const originalWrite = writeFails.fs.writeFile.bind(writeFails.fs);
+    writeFails.fs.writeFile = async (path: string, content: string) => {
+      if (path === RED_EVIDENCE_PATH) throw new Error("disk full");
+      return originalWrite(path, content);
+    };
+    const writeResult = await verifyRedStory(writeFails.deps, ROOT);
+    assert.equal(writeResult.ok, false);
+    if (!writeResult.ok) assert.match(writeResult.message, /disk full/);
+
+    const readBackFails = setup({ storyType: "behavior" });
+    readBackFails.process.on("npm test", { result: { exitCode: 1 } });
+    const originalRead = readBackFails.fs.readFile.bind(readBackFails.fs);
+    readBackFails.fs.readFile = async (path: string) => {
+      if (path === RED_EVIDENCE_PATH) return "corrupted";
+      return originalRead(path);
+    };
+    const readBackResult = await verifyRedStory(readBackFails.deps, ROOT);
+    assert.equal(readBackResult.ok, false);
+    if (!readBackResult.ok) assert.match(readBackResult.message, /evidence/i);
+  });
+
+  it("fails closed when HEAD, branch, config, or state change during a red run", async () => {
+    const movedHead = new InMemoryProcess();
+    const moved = setup({ process: movedHead, storyType: "behavior" });
+    movedHead.on("npm test", {
+      after: () => {
+        moved.git.refs.set("HEAD", "9".repeat(40));
+      },
+    });
+    const movedResult = await verifyRedStory(moved.deps, ROOT);
+    assert.equal(movedResult.ok, false);
+    assert.equal(moved.fs.file(RED_EVIDENCE_PATH), undefined);
+
+    const dirtied = new InMemoryProcess();
+    const dirty = setup({ process: dirtied, storyType: "behavior" });
+    dirtied.on("npm test", {
+      after: () => {
+        dirty.git.workingTreeClean = false;
+      },
+    });
+    const dirtyResult = await verifyRedStory(dirty.deps, ROOT);
+    assert.equal(dirtyResult.ok, false);
+    assert.equal(dirty.fs.file(RED_EVIDENCE_PATH), undefined);
+
+    const switched = new InMemoryProcess();
+    const branch = setup({ process: switched, storyType: "behavior" });
+    switched.on("npm test", {
+      after: () => {
+        branch.git.currentBranch = "release/v0.1.0";
+      },
+    });
+    const branchResult = await verifyRedStory(branch.deps, ROOT);
+    assert.equal(branchResult.ok, false);
+    assert.equal(branch.fs.file(RED_EVIDENCE_PATH), undefined);
+
+    const changedConfig = new InMemoryProcess();
+    const config = setup({ process: changedConfig, storyType: "behavior" });
+    changedConfig.on("npm test", {
+      after: async () => {
+        await config.fs.writeFile(
+          `${ROOT}/loomcode.config.json`,
+          CONFIG_TEXT.replace('"secretScan": true', '"secretScan": false'),
+        );
+      },
+    });
+    const configResult = await verifyRedStory(config.deps, ROOT);
+    assert.equal(configResult.ok, false);
+    assert.equal(config.fs.file(RED_EVIDENCE_PATH), undefined);
+
+    const changedState = new InMemoryProcess();
+    const state = setup({ process: changedState, storyType: "behavior" });
+    changedState.on("npm test", {
+      after: async () => {
+        await state.fs.writeFile(`${ROOT}/.loomcode/state.json`, "{corrupted state");
+      },
+    });
+    const stateResult = await verifyRedStory(state.deps, ROOT);
+    assert.equal(stateResult.ok, false);
+    assert.equal(state.fs.file(RED_EVIDENCE_PATH), undefined);
+  });
+
+  it("fails closed when red-test evidence is corrupted or not a regular file", async () => {
+    const corrupted = setup({ redEvidenceText: "{not json", storyType: "behavior" });
+    const work = new InMemoryProcess();
+    work.on("npm test", { result: { exitCode: 1 } });
+    const result = await verifyRedStory({ ...corrupted.deps, runner: work }, ROOT);
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.match(result.message, /red.*evidence|evidence/i);
+    assert.equal(work.calls.length, 0);
+  });
+
+  it("replaces a valid prior red-test record on a new red run", async () => {
+    const prior = JSON.parse(
+      defaultRedEvidenceText(6, CONFIG_TEXT, "9".repeat(40)),
+    ) as RedTestEvidence;
+    const process = new InMemoryProcess();
+    process.on("npm test", { result: { exitCode: 1 } });
+    const { fs, deps, clock } = setup({
+      process,
+      storyType: "behavior",
+      redEvidenceText: serializeRedTestEvidence(prior),
+    });
+
+    const result = await verifyRedStory(deps, ROOT);
+    assert.equal(result.ok, true);
+    const evidence = snapshotRedEvidence(fs);
+    assert.equal(evidence.commit, HEAD_SHA);
+    assert.equal(evidence.recordedAt, clock.now());
+  });
+});
+
+describe("app/verify red-test evidence gate in normal verification", () => {
+  it("requires valid red-test evidence for behavior stories", async () => {
+    const missing = setup({ storyType: "behavior" });
+    const missingResult = await verifyStory(missing.deps, ROOT);
+    assert.equal(missingResult.ok, false);
+    if (!missingResult.ok) {
+      assert.match(missingResult.message, /red/i);
+    }
+    assert.equal(missing.process.calls.length, 0);
+    assert.equal(missing.fs.file(EVIDENCE_PATH), undefined);
+  });
+
+  it("accepts red-test evidence whose red commit is an ancestor of the verified commit", async () => {
+    const setupResult = setup({
+      storyType: "behavior",
+      redEvidenceText: defaultRedEvidenceText(6, CONFIG_TEXT, RED_SHA),
+      redCommit: RED_SHA,
+      reachableShas: [RED_SHA],
+    });
+    const result = await verifyStory(setupResult.deps, ROOT);
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    assert.ok(
+      setupResult.git.calls.isAncestor.some(
+        (call) => call.ancestor === RED_SHA && call.descendant === HEAD_SHA,
+      ),
+      "verification must check red commit ancestry",
+    );
+    snapshotEvidence(setupResult.fs);
+  });
+
+  it("accepts red-test evidence whose red commit equals the verified commit", async () => {
+    const setupResult = setup({
+      storyType: "behavior",
+      redEvidenceText: defaultRedEvidenceText(6, CONFIG_TEXT, HEAD_SHA),
+      redCommit: HEAD_SHA,
+    });
+    const result = await verifyStory(setupResult.deps, ROOT);
+    assert.equal(result.ok, true);
+  });
+
+  it("rejects missing, corrupted, mismatched, non-configured, or non-ancestor red evidence", async () => {
+    const cases: Array<[string, SetupOptions, RegExp]> = [
+      ["missing", { storyType: "behavior", redEvidenceText: null }, /red/i],
+      ["corrupted", { storyType: "behavior", redEvidenceText: "{not json" }, /red|evidence/i],
+      [
+        "config hash mismatch",
+        {
+          storyType: "behavior",
+          redEvidenceText: defaultRedEvidenceText(6, CONFIG_TEXT, HEAD_SHA).replace(
+            /"configHash": "[0-9a-f]{64}"/,
+            `"configHash": "${"a".repeat(64)}"`,
+          ),
+        },
+        /config/i,
+      ],
+      [
+        "failing check no longer configured",
+        {
+          storyType: "behavior",
+          redEvidenceText: defaultRedEvidenceText(6, CONFIG_TEXT, HEAD_SHA).replace(
+            '"name": "test"',
+            '"name": "old-test"',
+          ),
+        },
+        /check|configured/i,
+      ],
+      [
+        "red commit not an ancestor",
+        {
+          storyType: "behavior",
+          redEvidenceText: defaultRedEvidenceText(6, CONFIG_TEXT, RED_SHA),
+          redCommit: RED_SHA,
+          reachableShas: [],
+        },
+        /ancestor|red/i,
+      ],
+      [
+        "red evidence file is a directory",
+        {
+          storyType: "behavior",
+          redEvidenceKind: "directory",
+        },
+        /red|evidence/i,
+      ],
+      [
+        "red evidence file is a symlink",
+        {
+          storyType: "behavior",
+          redEvidenceKind: "symlink",
+        },
+        /red|evidence/i,
+      ],
+    ];
+    for (const [label, options, pattern] of cases) {
+      const { deps, process, fs } = setup(options);
+      const result = await verifyStory(deps, ROOT);
+      assert.equal(result.ok, false, `${label} should fail`);
+      if (result.ok) continue;
+      assert.match(result.message, pattern, `${label}: ${result.message}`);
+      assert.equal(process.calls.length, 0, `${label} must not run checks`);
+      assert.equal(fs.file(EVIDENCE_PATH), undefined, `${label} must not write verification`);
+    }
+  });
+
+  it("exempts refactor and docs stories from red-test evidence", async () => {
+    for (const storyType of ["refactor", "docs"] as const) {
+      const { deps, process, fs } = setup({ storyType, redEvidenceText: null });
+      const result = await verifyStory(deps, ROOT);
+      assert.equal(result.ok, true, `${storyType} should verify without red evidence`);
+      assert.ok(process.calls.length > 0);
+      snapshotEvidence(fs);
+      assert.equal(fs.file(RED_EVIDENCE_PATH), undefined);
+    }
+  });
+
+  it("fails closed when the ancestry query throws", async () => {
+    const setupResult = setup({
+      storyType: "behavior",
+      redEvidenceText: defaultRedEvidenceText(6, CONFIG_TEXT, RED_SHA),
+      redCommit: RED_SHA,
+      reachableShas: [RED_SHA],
+    });
+    setupResult.git.isAncestor = async () => {
+      throw new Error("ancestry boom");
+    };
+    const result = await verifyStory(setupResult.deps, ROOT);
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.match(result.message, /ancestry boom/);
+    assert.equal(setupResult.process.calls.length, 0);
   });
 });

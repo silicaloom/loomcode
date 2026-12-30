@@ -93,3 +93,33 @@ describe("story command and skill", () => {
     assert.match(design, /--version <value>/);
   });
 });
+
+describe("story skill TDD loop", () => {
+  it("enforces just-in-time design, red-test evidence, green, and mandatory refactor", async () => {
+    const skill = await read("skills/story/SKILL.md");
+    assert.match(skill, /just-in-time/i);
+    assert.match(skill, /docs\/design\/<module>\.md/);
+    assert.match(skill, /red-test/i);
+    assert.match(skill, /verify --red/);
+    assert.match(skill, /src\/cli\.ts" verify --red/);
+    assert.match(skill, /record.*red|red-test evidence/i);
+    assert.match(skill, /green/i);
+    assert.match(skill, /refactor/i);
+    assert.match(skill, /mandatory/i);
+    assert.match(skill, /behavior/);
+    assert.match(skill, /refactor.*docs|docs.*refactor/i);
+    assert.match(skill, /exempt/i);
+    assert.doesNotMatch(skill, /src\/cli\.ts"?\s+tdd\b/);
+  });
+
+  it("handles greenfield projects by scaffolding and recording checks before red", async () => {
+    const skill = await read("skills/story/SKILL.md");
+    assert.match(skill, /greenfield/i);
+    assert.match(skill, /scaffold/i);
+    assert.match(skill, /developer confirmation|confirm/i);
+    assert.match(skill, /src\/cli\.ts" init/);
+    assert.match(skill, /--check/);
+    assert.match(skill, /before (?:creating )?red|red-test evidence/i);
+    assert.match(skill, /at least one.*test|test.*check/i);
+  });
+});
