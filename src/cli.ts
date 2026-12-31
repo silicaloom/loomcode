@@ -11,6 +11,7 @@ import { pushBranch } from "./app/push.ts";
 import { startStory, type StoryOptions } from "./app/story.ts";
 import { verifyRedStory, verifyStory } from "./app/verify.ts";
 import type { CheckInput } from "./core/config.ts";
+import { formatCheckStatus } from "./core/evidence.ts";
 
 const USAGE = [
   "Usage: loomcode <command> [options]",
@@ -254,10 +255,6 @@ async function runStory(args: string[]): Promise<number> {
   return 0;
 }
 
-function checkStatus(check: { exitCode: number | null }): string {
-  return check.exitCode === null ? "terminated by signal" : `exit ${check.exitCode}`;
-}
-
 async function runVerify(args: string[]): Promise<number> {
   let red = false;
   for (const arg of args) {
@@ -290,7 +287,7 @@ async function runVerify(args: string[]): Promise<number> {
       `Recorded red-test evidence for story ${result.storyId} at ${result.evidence.commit}`,
       `  config ${result.evidence.configHash}`,
       ...result.failedChecks.map(
-        (check) => `  check ${check.name} (${check.kind}): ${checkStatus(check)}`,
+        (check) => `  check ${check.name} (${check.kind}): ${formatCheckStatus(check)}`,
       ),
       `  evidence ${result.evidencePath}`,
     ];
@@ -302,7 +299,7 @@ async function runVerify(args: string[]): Promise<number> {
 
   if (!result.ok && result.checks !== undefined) {
     for (const check of result.checks) {
-      process.stdout.write(`  check ${check.name} (${check.kind}): ${checkStatus(check)}\n`);
+      process.stdout.write(`  check ${check.name} (${check.kind}): ${formatCheckStatus(check)}\n`);
     }
   }
   if (!result.ok) {
@@ -313,7 +310,9 @@ async function runVerify(args: string[]): Promise<number> {
   const lines = [
     `Verified story ${result.storyId} at ${result.evidence.commit}`,
     `  config ${result.evidence.configHash}`,
-    ...result.checks.map((check) => `  check ${check.name} (${check.kind}): ${checkStatus(check)}`),
+    ...result.checks.map(
+      (check) => `  check ${check.name} (${check.kind}): ${formatCheckStatus(check)}`,
+    ),
     `  evidence ${result.evidencePath}`,
   ];
   process.stdout.write(`${lines.join("\n")}\n`);

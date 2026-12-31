@@ -1,5 +1,6 @@
 import { hashConfig, parseConfig, type LoomCodeConfig } from "../core/config.ts";
 import {
+  formatCheckStatus,
   isVerificationPassed,
   parseRedTestEvidence,
   parseVerificationEvidence,
@@ -480,13 +481,7 @@ export async function verifyStory(deps: VerifyDeps, cwd: string): Promise<Verify
 
   if (!isVerificationPassed(evidence)) {
     const failed = checks.filter((check) => check.exitCode !== 0);
-    const summary = failed
-      .map((check) =>
-        check.exitCode === null
-          ? `${check.name} (terminated by signal)`
-          : `${check.name} (exit ${check.exitCode})`,
-      )
-      .join(", ");
+    const summary = failed.map((check) => `${check.name} (${formatCheckStatus(check)})`).join(", ");
     return {
       ok: false,
       checks,

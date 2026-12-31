@@ -1,4 +1,4 @@
-import type { VerificationEvidence } from "./evidence.ts";
+import { formatCheckStatus, type VerificationEvidence } from "./evidence.ts";
 
 export interface PrNotesSuccess {
   ok: true;
@@ -116,10 +116,6 @@ export function validatePrNotes(notes: string): ValidatePrNotesResult {
   return { ok: true, notes: normalized };
 }
 
-function checkStatus(exitCode: number | null): string {
-  return exitCode === null ? "terminated by signal" : `exit ${exitCode}`;
-}
-
 export interface RenderStoryPullRequestBodyInput {
   notes: string;
   evidence: VerificationEvidence;
@@ -139,7 +135,7 @@ export function renderStoryPullRequestBody(input: RenderStoryPullRequestBodyInpu
     `- Config hash: \`${input.evidence.configHash}\``,
     "- Checks:",
     ...input.evidence.checks.map(
-      (check) => `  - ${check.name} (${check.kind}): ${checkStatus(check.exitCode)}`,
+      (check) => `  - ${check.name} (${check.kind}): ${formatCheckStatus(check)}`,
     ),
   ];
   return `${lines.join("\n")}\n`;

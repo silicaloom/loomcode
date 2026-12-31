@@ -442,6 +442,10 @@ export function isVerificationPassed(evidence: VerificationEvidence): boolean {
   return evidence.checks.every((check) => check.exitCode === 0);
 }
 
+export function formatCheckStatus(check: { exitCode: number | null }): string {
+  return check.exitCode === null ? "terminated by signal" : `exit ${check.exitCode}`;
+}
+
 export function validateVerificationEvidence(
   evidence: VerificationEvidence,
   expected: ExpectedVerification,

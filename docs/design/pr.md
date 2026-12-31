@@ -72,7 +72,7 @@ null>` so `app/pr` can prove the remote story branch tip is the verified
 ## `app/evidence-gate` and `app/pr`
 
 - Red-test evidence validation is extracted from `app/verify` into
-  `app/evidence-gate` (`validateRedEvidence`, `readVerificationEvidence`) so
+  `app/evidence-gate` (`validateRedEvidence`, `loadVerificationEvidence`) so
   `app/verify` and `app/pr` enforce the same rules instead of diverging copies.
   `validateRedEvidence` applies `validateRedTestEvidence` with the current
   config hash, checks that every recorded failing check is still configured,
@@ -80,7 +80,7 @@ null>` so `app/pr` can prove the remote story branch tip is the verified
   short-circuited, `git.isAncestor` errors fail closed). Behavior stories
   require it; `refactor` and `docs` stories are exempt. Missing, corrupted,
   non-regular, or mismatched red evidence fails closed.
-- `readVerificationEvidence` checks `.loomcode/evidence/<id>/verification.json`
+- `loadVerificationEvidence` checks `.loomcode/evidence/<id>/verification.json`
   is a regular file under real directories (no symlinked parent), parses it
   strictly, and validates it with `validateVerificationEvidence` against the
   active story ID, current `HEAD` commit SHA, current config hash, and exact

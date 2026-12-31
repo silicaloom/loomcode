@@ -217,6 +217,20 @@ export async function openStoryPullRequest(
     notes: validatedNotes.notes,
     evidence: verification.evidence,
   });
+  const success = (action: "created" | "updated", number: number, url: string): PrSuccess => ({
+    ok: true,
+    root,
+    action,
+    number,
+    url,
+    repository,
+    remote: remote.name,
+    head: storyBranch,
+    base: releaseBranch,
+    title,
+    commit: headSha,
+    configHash,
+  });
 
   let existing;
   try {
@@ -244,20 +258,7 @@ export async function openStoryPullRequest(
         `Cannot create pull request for ${storyBranch} -> ${releaseBranch}: ${errorDetail(error)}`,
       );
     }
-    return {
-      ok: true,
-      root,
-      action: "created",
-      number: created.number,
-      url: created.url,
-      repository,
-      remote: remote.name,
-      head: storyBranch,
-      base: releaseBranch,
-      title,
-      commit: headSha,
-      configHash,
-    };
+    return success("created", created.number, created.url);
   }
 
   try {
@@ -270,18 +271,5 @@ export async function openStoryPullRequest(
   } catch (error) {
     return fail(`Cannot update pull request #${existing.number}: ${errorDetail(error)}`);
   }
-  return {
-    ok: true,
-    root,
-    action: "updated",
-    number: existing.number,
-    url: existing.url,
-    repository,
-    remote: remote.name,
-    head: storyBranch,
-    base: releaseBranch,
-    title,
-    commit: headSha,
-    configHash,
-  };
+  return success("updated", existing.number, existing.url);
 }
