@@ -2,6 +2,7 @@ import { parseConfig, type LoomCodeConfig } from "../core/config.ts";
 import { scanDiff, type Finding } from "../core/secret-scan.ts";
 import type { FsPort } from "../ports/fs.ts";
 import type { GitPort } from "../ports/git.ts";
+import { checkApproval } from "./approve.ts";
 import { selectGitHubRemote } from "./github-remote.ts";
 import { readRequiredFile, readState } from "./state-file.ts";
 
@@ -55,8 +56,29 @@ async function loadConfig(
   return { ok: true, config: parsed.config };
 }
 
+function safePath(path: string): string {
+  let result = "";
+  for (const char of path) {
+    const code = char.codePointAt(0) as number;
+    if (code >= 0x20 && code !== 0x7f) {
+      result += char;
+    } else if (char === "\n") {
+      result += "\\n";
+    } else if (char === "\r") {
+      result += "\\r";
+    } else if (char === "\t") {
+      result += "\\t";
+    } else {
+      result += `\\x${code.toString(16).padStart(2, "0")}`;
+    }
+  }
+  return result;
+}
+
 function formatFindings(findings: readonly Finding[]): string {
-  return findings.map((finding) => `${finding.ruleId} ${finding.path}:${finding.line}`).join(", ");
+  return findings
+    .map((finding) => `${finding.ruleId} ${safePath(finding.path)}:${finding.line}`)
+    .join(", ");
 }
 
 export async function pushBranch(deps: PushDeps, cwd: string): Promise<PushResult> {
@@ -90,12 +112,11 @@ export async function pushBranch(deps: PushDeps, cwd: string): Promise<PushResul
     );
   }
   const storyBranch = state.activeStory.branch;
-  if (state.releaseBranch === null) {
+  if (state.releaseRun?.status === "in-progress") {
     return fail(
-      "Cannot scan the branch diff: no release branch is recorded in .loomcode/state.json.",
+      "An incomplete release run is recorded in .loomcode/state.json; finish or recover the release before pushing.",
     );
   }
-  const releaseBranch = state.releaseBranch;
 
   let branch: string | null;
   try {
@@ -125,6 +146,25 @@ export async function pushBranch(deps: PushDeps, cwd: string): Promise<PushResul
   const loaded = await loadConfig(fs, root);
   if (!loaded.ok) return loaded;
 
+  if (!loaded.config.secretScan) {
+    let approval;
+    try {
+      approval = await checkApproval(deps, root);
+    } catch (error) {
+      return fail(`Cannot check approval: ${errorDetail(error)}`);
+    }
+    if (!approval.ok) {
+      return fail(approval.message);
+    }
+    if (approval.status !== "approved") {
+      const drifted =
+        approval.drifted.length > 0 ? ` (drifted: ${approval.drifted.join(", ")})` : "";
+      return fail(
+        `Cannot push with secretScan disabled: approval is ${approval.status}${drifted}; run /loomcode:approve before pushing with secretScan disabled.`,
+      );
+    }
+  }
+
   let remotes;
   try {
     remotes = await git.getRemotes(root);
@@ -140,9 +180,14 @@ export async function pushBranch(deps: PushDeps, cwd: string): Promise<PushResul
   let scan: "enabled" | "disabled" = "disabled";
   if (loaded.config.secretScan) {
     scan = "enabled";
+    if (state.releaseBranch === null) {
+      return fail(
+        "Cannot scan the branch diff: no release branch is recorded in .loomcode/state.json.",
+      );
+    }
     let diff: string;
     try {
-      diff = await git.getDiff(root, releaseBranch, storyBranch);
+      diff = await git.getDiff(root, state.releaseBranch, storyBranch);
     } catch (error) {
       return fail(`Cannot scan the branch diff: ${errorDetail(error)}`);
     }

@@ -95,8 +95,10 @@ or config queries fail closed.
 
 The scan is enabled by default and is controlled by the `secretScan` boolean in
 `loomcode.config.json`. Set `"secretScan": false` to skip the scan and push
-directly (the CLI reports the scan as disabled). `loomcode push` accepts no
-options or flags.
+directly (the CLI reports the scan as disabled); a disabled scan is accepted
+only when `loomcode.approvals.json` approves the current config and planning
+documents, so an unapproved config edit cannot silently bypass the scan.
+`loomcode push` accepts no options or flags.
 
 ## Recommended Claude Code permission rules
 

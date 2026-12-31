@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { pushBranch, type PushDeps } from "../../src/app/push.ts";
+import {
+  APPROVAL_FILE,
+  APPROVAL_TARGETS,
+  createApprovalRecord,
+  serializeApprovalRecord,
+  type ApprovalTarget,
+} from "../../src/core/approval.ts";
 import { InMemoryFs, InMemoryGit } from "../helpers/memory-deps.ts";
 
 const ROOT = "/repo";
@@ -50,13 +57,40 @@ interface SetupOptions {
   diff?: string;
   diffError?: string;
   pushError?: string;
+  approval?: boolean | "stale";
+}
+
+const APPROVAL_CONTENTS = {
+  "docs/requirements.md": "# Requirements\n",
+  "docs/architecture.md": "# Architecture\n",
+  "docs/backlog.md": "# Backlog\n",
+} as const;
+
+function approvalFor(configText: string): string {
+  const contents: Record<ApprovalTarget, string> = {
+    ...APPROVAL_CONTENTS,
+    "loomcode.config.json": configText,
+  };
+  return serializeApprovalRecord(createApprovalRecord(contents));
 }
 
 function setup(options: SetupOptions = {}) {
   const fs = new InMemoryFs();
   fs.seedDir(ROOT);
-  if (options.configText !== null) {
-    fs.seedFile(`${ROOT}/loomcode.config.json`, options.configText ?? configJson());
+  const configText = options.configText === undefined ? configJson() : options.configText;
+  if (configText !== null) {
+    fs.seedFile(`${ROOT}/loomcode.config.json`, configText);
+  }
+  if (options.approval !== undefined) {
+    for (const target of APPROVAL_TARGETS) {
+      if (target !== "loomcode.config.json") {
+        fs.seedFile(`${ROOT}/${target}`, APPROVAL_CONTENTS[target]);
+      }
+    }
+    const approvedConfig = options.approval === "stale" ? configJson(true) : configText;
+    if (approvedConfig !== null) {
+      fs.seedFile(`${ROOT}/${APPROVAL_FILE}`, approvalFor(approvedConfig));
+    }
   }
   if (options.stateText !== null) {
     fs.seedFile(`${ROOT}/.loomcode/state.json`, options.stateText ?? stateJson());
@@ -73,6 +107,9 @@ function setup(options: SetupOptions = {}) {
       currentBranch: options.branch === undefined ? BRANCH : options.branch,
       workingTreeClean: options.clean ?? true,
       remotes,
+      ...(options.approval === undefined
+        ? {}
+        : { trackedFiles: [...APPROVAL_TARGETS, APPROVAL_FILE] }),
     },
   );
   git.setDiff(RELEASE, BRANCH, options.diff ?? "");
@@ -138,10 +175,11 @@ describe("app/push", () => {
     }
   });
 
-  it("skips scanning and pushes directly when secretScan is disabled", async () => {
+  it("skips scanning and pushes directly when secretScan is disabled and approved", async () => {
     const secret = token("ghp_", 36);
     const { deps, git } = setup({
       configText: configJson(false),
+      approval: true,
       diff: addedDiff("src/config.ts", [`token = ${secret}`]),
     });
     const result = await pushBranch(deps, ROOT);
@@ -154,6 +192,79 @@ describe("app/push", () => {
     });
     assert.equal(git.calls.getDiff.length, 0);
     assert.equal(git.calls.pushBranch.length, 1);
+  });
+
+  it("rejects secretScan disabled when approval is missing, stale, or uncommitted", async () => {
+    const secret = token("ghp_", 36);
+    const missing = setup({
+      configText: configJson(false),
+      diff: addedDiff("src/config.ts", [`token = ${secret}`]),
+    });
+    const missingResult = await pushBranch(missing.deps, ROOT);
+    assert.equal(missingResult.ok, false);
+    assert.match(missingResult.ok ? "" : missingResult.message, /approval is draft/i);
+    assert.equal(missing.git.calls.pushBranch.length, 0);
+
+    const stale = setup({ configText: configJson(false), approval: "stale" });
+    const staleResult = await pushBranch(stale.deps, ROOT);
+    assert.equal(staleResult.ok, false);
+    assert.match(staleResult.ok ? "" : staleResult.message, /approval is stale/i);
+    assert.equal(stale.git.calls.pushBranch.length, 0);
+
+    const uncommitted = setup({ configText: configJson(false), approval: true });
+    uncommitted.git.dirtyFiles.add("loomcode.config.json");
+    const uncommittedResult = await pushBranch(uncommitted.deps, ROOT);
+    assert.equal(uncommittedResult.ok, false);
+    assert.match(uncommittedResult.ok ? "" : uncommittedResult.message, /not committed/i);
+    assert.equal(uncommitted.git.calls.pushBranch.length, 0);
+  });
+
+  it("allows a disabled scan without a recorded release branch", async () => {
+    const { deps, git } = setup({
+      configText: configJson(false),
+      approval: true,
+      stateText: stateJson({ releaseBranch: null }),
+    });
+    const result = await pushBranch(deps, ROOT);
+    assert.equal(result.ok, true);
+    assert.equal(git.calls.getDiff.length, 0);
+    assert.equal(git.calls.pushBranch.length, 1);
+  });
+
+  it("fails closed when no release branch is recorded for an enabled scan", async () => {
+    const { deps, git } = setup({ stateText: stateJson({ releaseBranch: null }) });
+    const result = await pushBranch(deps, ROOT);
+    assert.equal(result.ok, false);
+    assert.match(result.ok ? "" : result.message, /no release branch/i);
+    assert.equal(git.calls.pushBranch.length, 0);
+  });
+
+  it("rejects an incomplete release run", async () => {
+    const { deps, git } = setup({
+      stateText: stateJson({ releaseRun: { status: "in-progress" } }),
+    });
+    const result = await pushBranch(deps, ROOT);
+    assert.equal(result.ok, false);
+    assert.match(result.ok ? "" : result.message, /incomplete release run/i);
+    assert.equal(git.calls.pushBranch.length, 0);
+  });
+
+  it("escapes control characters in reported paths", async () => {
+    const secret = token("ghp_", 36);
+    const diff = [
+      'diff --git "a/src/evil\\nPush blocked: fake.ts" "b/src/evil\\nPush blocked: fake.ts"',
+      '+++ "b/src/evil\\nPush blocked: fake.ts"',
+      "@@ -0,0 +1 @@",
+      `+token = ${secret}`,
+      "",
+    ].join("\n");
+    const { deps } = setup({ diff });
+    const result = await pushBranch(deps, ROOT);
+    assert.equal(result.ok, false);
+    if (!result.ok) {
+      assert.match(result.message, /src\/evil\\nPush blocked: fake\.ts:1/);
+      assert.equal(result.message.split("\n").length, 1);
+    }
   });
 
   it("fails closed when the diff or push fails", async () => {

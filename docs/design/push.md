@@ -12,7 +12,9 @@ guard: scanning lines added by a story branch before pushing it.
   already run their own scanner can set `secretScan: false`.
 - The scan is default on and controlled by the existing `secretScan` boolean in
   `loomcode.config.json` (already parsed by `core/config`). When disabled, the
-  push proceeds with no diff query and the CLI reports the scan as disabled.
+  push proceeds with no diff query and no release-branch requirement, only
+  after approval of the current config is confirmed (see `app/push`), and the
+  CLI reports the scan as disabled.
 - Story 8 pushes the active story branch only. Documentation branches (R5.9)
   will reuse the same `app/push` scan when Story 10 introduces `loomcode pr
 --docs`; no docs-branch handling is added here.
@@ -43,13 +45,15 @@ guard: scanning lines added by a story branch before pushing it.
   threshold is skipped; keywords are lowercased and a rule is skipped when none
   of its keywords occurs on the lowercased line; rule allowlists check path
   regexes against the file path and secret regexes against the secret. A
-  rule-level global allowlist skips lockfiles, vendored/bundled assets,
-  `node_modules`, binaries/images/fonts/documents, `vendor` trees and
-  placeholder values (repeated single characters, `$VAR`, `{{...}}`,
-  `%VAR%`, `true|false|null` and well-known stopwords). The global path and
-  placeholder lists are a simplified subset of gitleaks' global allowlist;
-  no line or match targets, commit allowlists, stopword matching per rule or
-  decoding passes are implemented.
+  global allowlist skips lockfiles, vendored/bundled assets, `node_modules`,
+  binaries/images/fonts/documents, `vendor` trees and placeholder values
+  (repeated single characters, `$VAR`, `${VAR}`, `{{...}}`, `%VAR%`,
+  `true|false|null` and placeholder paths such as `/Users/...` strings). The
+  global path and placeholder lists are a simplified subset of gitleaks'
+  global allowlist; no line or match targets, commit allowlists, stopword
+  matching, per-rule stopwords or decoding passes are implemented. Each rule
+  reports at most one finding per line, and the blocked-push message escapes
+  control characters in reported paths so a filename cannot inject lines.
 - Rule data is a fixed snapshot ported from gitleaks' default configuration
   (MIT, Copyright (c) 2019 Zachary Rice; see `THIRD_PARTY_NOTICES.md`): a
   curated subset of 56 high-confidence anchored-token rules with their
@@ -67,13 +71,14 @@ guard: scanning lines added by a story branch before pushing it.
   multiline body matching).
 - The rule table is maintained as a pinned snapshot; it is not automatically
   synced with upstream gitleaks. The curated subset lives in
-  `src/core/secret-rules.ts`; refreshing it is a deliberate change that
-  updates the snapshot version/date metadata in that file and
-  `THIRD_PARTY_NOTICES.md`, re-exports the selected rules, applies the
-  documented conversions, and runs the rule tests (every pattern must compile
-  in Node, rule IDs must be unique, and representative rules must detect and
-  stay quiet on placeholders). Static patterns do not break when upstream
-  changes; a missed new provider is only a coverage gap, not a false positive.
+  `src/core/secret-rules.ts`; refreshing it is a deliberate edit of that file
+  (and of `THIRD_PARTY_NOTICES.md` if attribution or scope changes) that
+  applies the documented conversions and runs the rule tests: every pattern
+  and allowlist entry must compile in Node, rule IDs must be unique, every
+  rule must detect a representative sample, and placeholder and allowlisted
+  path boundaries must stay quiet. There is no separate snapshot
+  version/date metadata. Static patterns do not break when upstream changes;
+  a missed new provider is only a coverage gap, not a false positive.
 
 ## Ports and adapters
 
@@ -87,17 +92,23 @@ guard: scanning lines added by a story branch before pushing it.
 ## `app/push`
 
 - `pushBranch(deps, cwd)` resolves the repository root, requires an active
-  story in `.loomcode/state.json`, requires the current branch to equal the
-  active story branch (no detached HEAD), requires a clean working tree, reads
-  and parses `loomcode.config.json`, and selects exactly one GitHub remote via
+  story in `.loomcode/state.json`, rejects an incomplete release run recorded
+  in `.loomcode/state.json`, requires the current branch to equal the active
+  story branch (no detached HEAD), requires a clean working tree, reads and
+  parses `loomcode.config.json`, and selects exactly one GitHub remote via
   `selectGitHubRemote`. Any failed Git/FS query fails closed and nothing is
   pushed.
 - The scan base is the state's `releaseBranch` (`release/*...HEAD` via
   `getDiff`), so only lines added on the story branch relative to the release
-  base are scanned. When `secretScan` is enabled the diff is scanned before
-  `git.pushBranch(root, remote, branch)`; any finding blocks the push with a
-  non-zero exit and a message listing `ruleId path:line` without echoing the
-  secret. When the diff or push fails, the error propagates as a failure.
+  base are scanned; a missing `releaseBranch` fails closed when the scan is
+  enabled. Before scanning, when `secretScan` is false, `checkApproval` must
+  report `approved` for the current `loomcode.config.json` and planning docs;
+  an unapproved or stale config (for example a config edit disabling the scan)
+  fails closed and nothing is pushed. When `secretScan` is enabled the diff is
+  scanned before `git.pushBranch(root, remote, branch)`; any finding blocks
+  the push with a non-zero exit and a message listing `ruleId path:line`
+  without echoing the secret. When the diff or push fails, the error
+  propagates as a failure.
 - Success returns `{ root, remote, branch, scan: "enabled" | "disabled" }`;
   the CLI prints `Pushed <branch> to <remote>` and the scan status. Blocked
   pushes exit 1 with `Push blocked: ...` on stderr.
@@ -107,8 +118,10 @@ guard: scanning lines added by a story branch before pushing it.
 - `src/cli.ts push` rejects all options (no `--force` or flags), calls
   `pushBranch` with the Node adapters, and reports the result.
 - Tests cover the rule engine and diff parser (`test/core/secret-scan.test.ts`),
-  the `GitCli.getDiff` adapter, `app/push` gates with in-memory ports
-  (`test/app/push.test.ts`), CLI e2e runs against real temporary repositories
-  (`test/cli/push.e2e.test.ts`), and README/skill/design/attribution guards
-  (`test/plugin/push.test.ts`). Test secrets are built at runtime from fragments
-  so the repository itself never contains a complete token literal.
+  including unique rule IDs, compilable patterns, representative samples for
+  every rule, placeholder and allowlisted-path boundaries, the `GitCli.getDiff`
+  adapter, `app/push` gates with in-memory ports (`test/app/push.test.ts`), CLI
+  e2e runs against real temporary repositories (`test/cli/push.e2e.test.ts`),
+  and README/skill/design/attribution guards (`test/plugin/push.test.ts`). Test
+  secrets are built at runtime from fragments so the current test sources and
+  diffs contain no complete token literal.

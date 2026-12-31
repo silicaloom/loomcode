@@ -59,7 +59,7 @@ function isGloballyAllowedSecret(secret: string): boolean {
   return GLOBAL_REGEXES.some((regex) => regex.test(secret));
 }
 
-export function shannonEntropy(value: string): number {
+function shannonEntropy(value: string): number {
   if (value.length === 0) {
     return 0;
   }
@@ -94,7 +94,10 @@ function unquoteGitPath(raw: string): string {
   for (let index = 0; index < inner.length; index += 1) {
     const char = inner[index] as string;
     if (char !== "\\") {
-      bytes.push(...new TextEncoder().encode(char));
+      const codePoint = inner.codePointAt(index) as number;
+      const decoded = String.fromCodePoint(codePoint);
+      bytes.push(...new TextEncoder().encode(decoded));
+      index += decoded.length - 1;
       continue;
     }
     index += 1;
@@ -108,6 +111,14 @@ function unquoteGitPath(raw: string): string {
       bytes.push(0x09);
     } else if (escaped === "r") {
       bytes.push(0x0d);
+    } else if (escaped === "a") {
+      bytes.push(0x07);
+    } else if (escaped === "b") {
+      bytes.push(0x08);
+    } else if (escaped === "f") {
+      bytes.push(0x0c);
+    } else if (escaped === "v") {
+      bytes.push(0x0b);
     } else if (escaped === '"' || escaped === "\\") {
       bytes.push(escaped.charCodeAt(0));
     } else if (/[0-7]/.test(escaped)) {
@@ -122,7 +133,10 @@ function unquoteGitPath(raw: string): string {
       }
       bytes.push(Number.parseInt(octal, 8));
     } else {
-      bytes.push(...new TextEncoder().encode(escaped));
+      const codePoint = inner.codePointAt(index) as number;
+      const decoded = String.fromCodePoint(codePoint);
+      bytes.push(...new TextEncoder().encode(decoded));
+      index += decoded.length - 1;
     }
   }
   return new TextDecoder().decode(new Uint8Array(bytes));
@@ -186,7 +200,7 @@ export function parseAddedLines(diff: string): AddedLine[] {
   return result;
 }
 
-export function scanAddedLine(path: string, line: number, text: string): Finding[] {
+function scanAddedLine(path: string, line: number, text: string): Finding[] {
   if (isGloballyAllowedPath(path)) {
     return [];
   }
@@ -200,6 +214,9 @@ export function scanAddedLine(path: string, line: number, text: string): Finding
     compiled.regex.lastIndex = 0;
     let match: RegExpExecArray | null;
     while ((match = compiled.regex.exec(text)) !== null) {
+      if (match[0].length === 0) {
+        compiled.regex.lastIndex += 1;
+      }
       const secret = extractSecret(match);
       if (compiled.rule.entropy !== undefined && shannonEntropy(secret) <= compiled.rule.entropy) {
         continue;
@@ -211,9 +228,7 @@ export function scanAddedLine(path: string, line: number, text: string): Finding
         continue;
       }
       findings.push({ ruleId: compiled.rule.id, path, line });
-      if (match[0].length === 0) {
-        compiled.regex.lastIndex += 1;
-      }
+      break;
     }
   }
   return findings;

@@ -2,7 +2,8 @@
 // (MIT License, Copyright (c) 2019 Zachary Rice; see THIRD_PARTY_NOTICES.md).
 // This is a pinned snapshot of a curated subset of anchored-token rules,
 // converted from Go RE2 syntax to JavaScript regular expressions and trimmed
-// for a basic pre-push gate. Do not edit by hand; see docs/design/push.md.
+// for a basic pre-push gate. Refresh deliberately by editing this file; see
+// docs/design/push.md.
 
 export interface RuleRegex {
   source: string;
@@ -441,11 +442,14 @@ export const SECRET_RULES: readonly SecretRule[] = [
 ];
 
 export const GLOBAL_ALLOW_PATHS: readonly RuleRegex[] = [
-  { source: "gitleaks\\.toml", flags: "" },
+  { source: "(?:^|/)gitleaks\\.toml$", flags: "" },
   { source: "\\.(?:bmp|gif|jpe?g|png|svg|tiff?)$", flags: "i" },
   { source: "\\.(?:eot|[ot]tf|woff2?)$", flags: "i" },
-  { source: "\\.(?:docx?|xlsx?|pdf|bin|socket|vsidx|v2|suo|wsuo|.dll|pdb|exe|gltf)$", flags: "i" },
-  { source: "go\\.(?:mod|sum|work(?:\\.sum)?)$", flags: "" },
+  {
+    source: "\\.(?:docx?|xlsx?|pdf|bin|socket|vsidx|v2|suo|wsuo|dll|pdb|exe|gltf)$",
+    flags: "i",
+  },
+  { source: "(?:^|/)go\\.(?:mod|sum|work(?:\\.sum)?)$", flags: "" },
   { source: "(?:^|/)vendor/modules\\.txt$", flags: "" },
   {
     source:
@@ -479,13 +483,13 @@ export const GLOBAL_ALLOW_PATHS: readonly RuleRegex[] = [
   { source: "(?:^|/)[a-z0-9_.]+-[0-9.]+\\.dist-info(?:/.+)?$", flags: "i" },
   { source: "(?:^|/)vendor/(?:bundle|ruby)(?:/.*?)?$", flags: "" },
   { source: "\\.gem$", flags: "" },
-  { source: "verification-metadata\\.xml", flags: "" },
-  { source: "Database.refactorlog", flags: "" },
+  { source: "(?:^|/)verification-metadata\\.xml$", flags: "" },
+  { source: "(?:^|/)Database\\.refactorlog$", flags: "" },
   { source: "(?:^|/)\\.git$", flags: "" },
 ];
 
 export const GLOBAL_ALLOW_REGEXES: readonly RuleRegex[] = [
-  { source: "^true|false|null$", flags: "i" },
+  { source: "^(?:true|false|null)$", flags: "i" },
   {
     source:
       "^(?i:a+|b+|c+|d+|e+|f+|g+|h+|i+|j+|k+|l+|m+|n+|o+|p+|q+|r+|s+|t+|u+|v+|w+|x+|y+|z+|\\*+|\\.+)$",

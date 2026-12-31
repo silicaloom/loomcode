@@ -2,6 +2,12 @@ import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import {
+  APPROVAL_FILE,
+  createApprovalRecord,
+  serializeApprovalRecord,
+  type ApprovalTarget,
+} from "../../src/core/approval.ts";
 import { makeTempDir, removeTempDir, runGit, runProcess } from "../helpers/temp.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../..");
@@ -62,7 +68,10 @@ async function writeState(dir: string): Promise<void> {
   );
 }
 
-async function setupRepo(secretScan = true): Promise<{ dir: string; origin: string }> {
+async function setupRepo(
+  secretScan = true,
+  options: { approved?: boolean } = {},
+): Promise<{ dir: string; origin: string }> {
   const origin = await makeTempDir("loomcode-origin-");
   dirs.push(origin);
   assert.equal((await runGit(["init", "--bare", "-q"], origin)).code, 0);
@@ -75,6 +84,22 @@ async function setupRepo(secretScan = true): Promise<{ dir: string; origin: stri
   assert.equal((await runGit(["remote", "add", "origin", GITHUB_REMOTE], dir)).code, 0);
   assert.equal((await runGit(["config", `url.${origin}.insteadOf`, GITHUB_REMOTE], dir)).code, 0);
   await writeFile(join(dir, "loomcode.config.json"), configJson(secretScan));
+  if (options.approved === true) {
+    await mkdir(join(dir, "docs"), { recursive: true });
+    const contents: Record<ApprovalTarget, string> = {
+      "docs/requirements.md": "# Requirements\n",
+      "docs/architecture.md": "# Architecture\n",
+      "docs/backlog.md": "# Backlog\n",
+      "loomcode.config.json": configJson(secretScan),
+    };
+    for (const target of Object.keys(contents) as ApprovalTarget[]) {
+      await writeFile(join(dir, target), contents[target]);
+    }
+    await writeFile(
+      join(dir, APPROVAL_FILE),
+      serializeApprovalRecord(createApprovalRecord(contents)),
+    );
+  }
   await writeFile(join(dir, ".gitignore"), ".loomcode/\n");
   await writeFile(join(dir, "README.md"), "# demo\n");
   assert.equal((await runGit(["add", "."], dir)).code, 0);
@@ -134,8 +159,8 @@ describe("cli push e2e", () => {
     assert.equal(await remoteBranchExists(origin, BRANCH), true);
   });
 
-  it("skips the scan when secretScan is disabled in loomcode.config.json", async () => {
-    const { dir, origin } = await setupRepo(false);
+  it("skips the scan when secretScan is disabled and config is approved", async () => {
+    const { dir, origin } = await setupRepo(false, { approved: true });
     const secret = token("ghp_", 36);
     await commitFile(dir, "src/config.ts", `const token = "${secret}";\n`);
 
@@ -144,6 +169,31 @@ describe("cli push e2e", () => {
     assert.match(result.stdout, /secret scan: disabled \(loomcode\.config\.json\)/);
     assert.equal(result.stdout.includes(secret), false);
     assert.equal(await remoteBranchExists(origin, BRANCH), true);
+  });
+
+  it("blocks secretScan disabled when the config is not approved", async () => {
+    const { dir, origin } = await setupRepo(false);
+    const secret = token("ghp_", 36);
+    await commitFile(dir, "src/config.ts", `const token = "${secret}";\n`);
+
+    const result = await runCli(dir, "push");
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /secretScan disabled.*approval is draft/i);
+    assert.equal(result.stderr.includes(secret), false);
+    assert.equal(await remoteBranchExists(origin, BRANCH), false);
+  });
+
+  it("blocks an unapproved config edit that disables secretScan", async () => {
+    const { dir, origin } = await setupRepo(true, { approved: true });
+    await commitFile(dir, "loomcode.config.json", configJson(false));
+    const secret = token("ghp_", 36);
+    await commitFile(dir, "src/config.ts", `const token = "${secret}";\n`);
+
+    const result = await runCli(dir, "push");
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /secretScan disabled.*approval is stale/i);
+    assert.equal(result.stderr.includes(secret), false);
+    assert.equal(await remoteBranchExists(origin, BRANCH), false);
   });
 
   it("only scans lines added by the story branch, not the release baseline", async () => {

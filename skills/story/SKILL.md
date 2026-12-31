@@ -137,5 +137,5 @@ the story branch for common secret patterns before pushing and blocks the push
 on any finding (reporting only `ruleId path:line`, never echoing the secret).
 If the push is blocked, show the reported findings and stop; the developer must
 remove the secret or disable `secretScan` in `loomcode.config.json` through the
-normal approval workflow. Do not bypass a blocked push, then continue to
-opening the story PR as a separate step.
+normal approval workflow. If the push succeeds, continue to opening the story
+PR as a separate step.

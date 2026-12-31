@@ -107,7 +107,6 @@ export interface InMemoryGitOptions {
   historyCommits?: GitCommit[];
   reachableShas?: string[];
   changedPaths?: Record<string, string[]>;
-  diffs?: Record<string, string>;
 }
 
 export interface InMemoryGitCalls {
@@ -216,9 +215,6 @@ export class InMemoryGit implements GitPort {
     this.reachableShas = new Set(options.reachableShas ?? []);
     for (const [range, paths] of Object.entries(options.changedPaths ?? {})) {
       this.changedPathsByRange.set(range, [...paths]);
-    }
-    for (const [range, diff] of Object.entries(options.diffs ?? {})) {
-      this.diffsByRange.set(range, diff);
     }
     for (const [ref, sha] of Object.entries(options.refs ?? {})) {
       this.refs.set(ref, sha);
