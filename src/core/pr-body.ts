@@ -25,6 +25,13 @@ const SECTION_BY_HEADING = new Map<string, SectionKey>([
 const GENERATED_SECTION = "Verification evidence";
 const CONTROL_CHARACTER = /[\p{Cc}\u2028\u2029]/gu;
 const INLINE_ESCAPE = /[\\`*_[\]<>#|~!&$]/g;
+const GFM_SEPARATOR = "\u200b";
+const GFM_URL_COLON = /:(?=\/\/)/g;
+const GFM_EMOJI = /:([A-Za-z0-9_+-]+):/g;
+const GFM_DOLLAR = /\$/g;
+const GFM_AT_SIGN = /@/g;
+const GFM_WWW_DOT = /www(?=\.)/gi;
+const TASK_LIST_PREFIX = /^(\s*)\\\[/;
 const FENCE_OPENING = /^(`{3,}|~{3,})(.*)$/;
 const FENCE_INFO = /^[A-Za-z0-9_+.-]*$/;
 const BULLET_ITEM = /^([-*+])[ \t]+(.*)$/;
@@ -40,7 +47,7 @@ interface ListItem {
 type NotesBlock =
   | { kind: "paragraph"; lines: string[] }
   | { kind: "list"; ordered: boolean; items: ListItem[] }
-  | { kind: "code"; info: string; lines: string[] };
+  | { kind: "code"; lines: string[] };
 
 interface ParsedNotes {
   implementation: NotesBlock[];
@@ -114,7 +121,6 @@ function parseNotes(normalized: string): ParseNotesResult {
   let fence: {
     char: "`" | "~";
     length: number;
-    info: string;
     section: SectionKey;
     lines: string[];
   } | null = null;
@@ -126,7 +132,6 @@ function parseNotes(normalized: string): ParseNotesResult {
       if (isClosingFence(trimmed, fence)) {
         sections[fence.section].push({
           kind: "code",
-          info: fence.info,
           lines: fence.lines,
         });
         fence = null;
@@ -171,7 +176,6 @@ function parseNotes(normalized: string): ParseNotesResult {
       fence = {
         char: opening.char,
         length: opening.length,
-        info: opening.info,
         section: current,
         lines: [],
       };
@@ -242,8 +246,21 @@ function parseNotes(normalized: string): ParseNotesResult {
   return { ok: true, sections };
 }
 
+function neutralizeGfmExtensions(text: string): string {
+  return text
+    .replace(GFM_URL_COLON, `${GFM_SEPARATOR}:`)
+    .replace(GFM_EMOJI, `${GFM_SEPARATOR}:$1:`)
+    .replace(GFM_DOLLAR, `${GFM_SEPARATOR}$`)
+    .replace(GFM_AT_SIGN, `@${GFM_SEPARATOR}`)
+    .replace(GFM_WWW_DOT, `www${GFM_SEPARATOR}`);
+}
+
+function neutralizeTaskListPrefix(rendered: string): string {
+  return rendered.replace(TASK_LIST_PREFIX, `$1${GFM_SEPARATOR}\\[`);
+}
+
 function escapeInlineText(text: string): string {
-  return text.replace(INLINE_ESCAPE, "\\$&");
+  return neutralizeGfmExtensions(text).replace(INLINE_ESCAPE, "\\$&");
 }
 
 function backtickRunLength(text: string, start: number): number {
@@ -288,9 +305,6 @@ function maxBacktickRun(text: string): number {
 }
 
 function renderCodeSpan(content: string): string {
-  if (content.length === 0) {
-    return "";
-  }
   const delimiter = "`".repeat(maxBacktickRun(content) + 1);
   const allSpaces = /^ *$/.test(content);
   const needsPadding =
@@ -348,13 +362,13 @@ function renderBlock(block: NotesBlock): string {
     return block.items
       .map((item) => {
         const marker = item.ordered ? `${item.number}. ` : "- ";
-        return `${marker}${escapeBlockStart(renderInline(item.text))}`;
+        return `${marker}${neutralizeTaskListPrefix(escapeBlockStart(renderInline(item.text)))}`;
       })
       .join("\n");
   }
   const maxRun = block.lines.reduce((max, line) => Math.max(max, maxBacktickRun(line)), 0);
   const fence = "`".repeat(Math.max(3, maxRun + 1));
-  return [`${fence}${block.info}`, ...block.lines, fence].join("\n");
+  return [fence, ...block.lines, fence].join("\n");
 }
 
 function renderSection(blocks: readonly NotesBlock[]): string {
@@ -377,7 +391,11 @@ export interface RenderStoryPullRequestBodyInput {
 
 function escapeMarkdownInlineText(text: string): string {
   const singleLine = text.replace(CONTROL_CHARACTER, " ");
-  return singleLine.replace(/[\\`*_[\]<>#|~]/g, "\\$&");
+  return neutralizeGfmExtensions(singleLine).replace(/[\\`*_[\]<>#|~!&$]/g, "\\$&");
+}
+
+function renderEvidenceCode(value: string): string {
+  return renderCodeSpan(value.replace(CONTROL_CHARACTER, " "));
 }
 
 export function renderStoryPullRequestBody(input: RenderStoryPullRequestBodyInput): string {
@@ -397,12 +415,12 @@ export function renderStoryPullRequestBody(input: RenderStoryPullRequestBodyInpu
     "",
     `## ${GENERATED_SECTION}`,
     "",
-    `- Commit: \`${input.evidence.commit}\``,
-    `- Config hash: \`${input.evidence.configHash}\``,
+    `- Commit: ${renderEvidenceCode(input.evidence.commit)}`,
+    `- Config hash: ${renderEvidenceCode(input.evidence.configHash)}`,
     "- Checks:",
     ...input.evidence.checks.map(
       (check) =>
-        `  - ${escapeMarkdownInlineText(check.name)} (${escapeMarkdownInlineText(check.kind)}): ${formatCheckStatus(check)}`,
+        `  - ${neutralizeTaskListPrefix(escapeMarkdownInlineText(check.name))} (${escapeMarkdownInlineText(check.kind)}): ${formatCheckStatus(check)}`,
     ),
   ];
   return `${lines.join("\n")}\n`;

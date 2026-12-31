@@ -126,16 +126,18 @@ spans, and top-level fenced code blocks (with an optional simple language
 identifier),
 then generates the section headings, list markers, and code fences itself.
 Markdown and HTML punctuation in prose and list items is escaped so notes
-render as plain text, and code blocks use a fence longer than any backtick run
-in their content. Notes that lack a required section, put content before the
-first section, duplicate or empty a section, or contain unclosed or malformed
-fenced code blocks are rejected. The CLI appends a generated
-`## Verification evidence` section (commit SHA, config hash, and per-check
-results) to the pull request body, so notes must not include their own
-`## Verification evidence` section. Check names and kinds in the generated
-summary are escaped, and configured check names may not contain control
-characters. The PR body is deterministic for the same notes and verification
-evidence.
+render as plain text, GFM extensions (task lists, autolinks, mentions, emoji
+shortcodes, and math) are neutralized with a zero-width space, and code blocks
+use a fence longer than any backtick run in their content without emitting the
+language identifier so GitHub always renders them as code. Notes that lack a
+required section, put content before the first section, duplicate or empty a
+section, or contain unclosed or malformed fenced code blocks are rejected. The
+CLI appends a generated `## Verification evidence` section (commit SHA, config
+hash, and per-check results) to the pull request body, so notes must not
+include their own `## Verification evidence` section. Check names and kinds in
+the generated summary are escaped and GFM-neutralized, and configured check
+names may not contain control characters. The PR body is deterministic for the
+same notes and verification evidence.
 
 `loomcode pr` requires an active story on its `task/*` branch with a clean
 working tree, a recorded release branch, a valid `loomcode.config.json` with

@@ -37,35 +37,47 @@ inlined verification evidence summary.
   `## Implementation notes` and `## Acceptance criteria mapping` (either order;
   missing, duplicate, or empty sections and any non-blank content before the
   first heading are rejected). Each section contains blocks: paragraphs
-  (consecutive non-blank, non-list lines joined with soft line breaks),
-  top-level lists (`-`, `*`, `+`, `N.`, or `N)` markers), and top-level fenced
-  code blocks (` ``` ` or `~~~`; the closing fence must use the same character
-  and be at least as long; the info string must be a simple language
-  identifier matching `[A-Za-z0-9_+.-]*`; unclosed or malformed fences are
-  rejected). Blank lines separate blocks; lists and paragraphs stay one block
-  across consecutive non-blank lines of the same kind.
+  (consecutive non-blank, non-list lines joined with single newlines, which
+  GitHub renders as line breaks), top-level lists (`-`, `*`, `+`, `N.`, or `N)`
+  markers), and top-level fenced code blocks (` ``` ` or `~~~`; the closing
+  fence must use the same character and be at least as long; the optional info
+  string must be a simple language identifier matching `[A-Za-z0-9_+.-]*`;
+  unclosed or malformed fences are rejected). Blank lines separate blocks;
+  lists and paragraphs stay one block across consecutive non-blank lines of the
+  same kind.
 - Rendering escapes every Markdown/HTML punctuation character in prose and list
   item text (`\`, backtick, `*`, `_`, `[`, `]`, `<`, `>`, `#`, `|`, `~`, `!`,
   `&`, `$`) and escapes block-start characters (`-`, `+`, `=`, `N.`, `N)`) so
-  user content renders as literal plain text and cannot produce headings,
-  HTML, comments, links, images, entities, footnotes, setext underlines,
-  thematic breaks, or blockquotes. Inline code spans are re-rendered with a
-  backtick delimiter longer than any backtick run in the span, with
-  CommonMark space padding, and unmatched backtick runs are escaped. Fenced
-  code blocks are always rendered with backtick fences of length
-  `max(3, longest backtick run in content + 1)` and a validated info string, so
-  content cannot close the fence early. Because the plugin generates the
-  required headings and the appended `## Verification evidence` heading itself,
-  notes cannot create or hide those sections.
+  user content cannot produce headings, HTML, comments, images, entities,
+  footnotes, setext underlines, thematic breaks, or blockquotes. Backslash
+  escaping alone does not stop GitHub's GFM extensions, so plain-text segments
+  are also neutralized by inserting U+200B ZERO WIDTH SPACE at the trigger
+  position: before every `$` (math), before the colon of `://` URL schemes and
+  of `:name:` emoji shortcodes, after every `@` (mentions and email
+  autolinks), between `www` and a following `.` (URL autolinks), and before a
+  leading escaped `[` in list items and evidence check names (task-list
+  checkboxes). Inline code spans are re-rendered with a backtick delimiter
+  longer than any backtick run in the span, with CommonMark space padding, and
+  unmatched backtick runs are escaped; GFM extensions are not applied inside
+  code spans or fenced code blocks. Fenced code blocks are always rendered with
+  bare backtick fences of length `max(3, longest backtick run in content + 1)`;
+  the validated info string is not emitted, so notes cannot select GitHub's
+  math, mermaid, or other fence renderers, and content cannot close the fence
+  early. Because the plugin generates the required headings and the appended
+  `## Verification evidence` heading itself, notes cannot create or hide those
+  sections. Unicode format/confusable characters in input are not normalized
+  (out of scope).
 - The plugin-generated `## Verification evidence` section is appended with the
   commit SHA, config hash, and one line per recorded check result (`exit N` or
   `terminated by signal`, in recorded order). Check names and kinds are escaped
-  as inline Markdown with control characters replaced by spaces, and
+  as inline Markdown with control characters replaced by spaces and the same
+  GFM neutralization (including the task-list prefix rule for names), and
   `core/config` rejects control characters in configured check names, so a
-  check name cannot inject headings or extra Markdown into the evidence
-  summary. `recordedAt` and check output digests are deliberately not included,
-  so re-rendering the same notes and verification evidence produces
-  byte-identical PR bodies and does not leak command output.
+  check name cannot inject headings, links, mentions, checkboxes, emoji, math,
+  entities, or extra Markdown into the evidence summary. `recordedAt` and check
+  output digests are deliberately not included, so re-rendering the same notes
+  and verification evidence produces byte-identical PR bodies and does not leak
+  command output.
 - Notes validation is done in `app/pr` before any Git or GitHub call, so an
   invalid notes file never reaches GitHub; `renderStoryPullRequestBody` also
   re-parses and throws on invalid notes. The PR title is derived from the
