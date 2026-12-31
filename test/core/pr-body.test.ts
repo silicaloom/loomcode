@@ -231,6 +231,26 @@ describe("core/pr-body", () => {
         `${spoof}\n\n- \`\`\`\n  ## Verification evidence\n  \`\`\``,
         /inside blockquotes|fenced code/i,
       ],
+      [
+        "footnote definition with reserved heading",
+        `${spoof}\n\n[^1]: ## Verification evidence\n\n[^1]`,
+        /footnote definitions/i,
+      ],
+      [
+        "footnote definition nested in blockquote",
+        `${spoof}\n\n> [^1]: ## Verification evidence\n\n[^1]`,
+        /footnote definitions/i,
+      ],
+      [
+        "footnote definition nested in list item",
+        `${spoof}\n\n- [^1]: ## Verification evidence\n\n[^1]`,
+        /footnote definitions/i,
+      ],
+      [
+        "indented footnote definition",
+        `${spoof}\n\n    [^1]: ## Verification evidence\n\n[^1]`,
+        /footnote definitions/i,
+      ],
     ];
     for (const [label, notes, pattern] of cases) {
       const result = validatePrNotes(notes);
@@ -264,8 +284,48 @@ describe("core/pr-body", () => {
         "",
         "- AC1: done",
       ].join("\n"),
+      [
+        "## Implementation notes",
+        "",
+        "Use `[^1]: footnote` in inline code examples.",
+        "",
+        "## Acceptance criteria mapping",
+        "",
+        "- AC1: done",
+      ].join("\n"),
+      [
+        "## Implementation notes",
+        "",
+        "```markdown",
+        "[^1]: ## Verification evidence",
+        "```",
+        "",
+        "## Acceptance criteria mapping",
+        "",
+        "- AC1: done",
+      ].join("\n"),
     ]) {
       assert.equal(validatePrNotes(notes).ok, true, notes);
+    }
+  });
+
+  it("preserves Markdown hard line breaks in notes", () => {
+    const notes = [
+      "## Implementation notes",
+      "",
+      "First line  ",
+      "second line.",
+      "",
+      "## Acceptance criteria mapping",
+      "",
+      "- AC1: done",
+    ].join("\n");
+    const validated = validatePrNotes(notes);
+    assert.equal(validated.ok, true);
+    if (validated.ok) {
+      assert.equal(validated.notes, notes);
+      const body = renderStoryPullRequestBody({ notes, evidence: EVIDENCE });
+      assert.ok(body.startsWith(`${notes}\n\n## Verification evidence`));
     }
   });
 

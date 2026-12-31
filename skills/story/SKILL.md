@@ -166,7 +166,10 @@ non-empty content; the CLI appends the inlined verification evidence summary
 mismatched verification evidence (and red-test evidence for `behavior` stories)
 and fails closed when the remote story branch tip is not the verified commit.
 Re-running the command updates the same open pull request instead of creating a
-duplicate.
+duplicate. Notes are plain Markdown: wrap HTML-like or angle-bracket text
+(such as `Promise<string>`), footnote syntax and code fences in inline code or
+top-level fenced code blocks, since raw HTML, footnote definitions, and
+nested or unclosed fences are rejected.
 
 Show the created or updated pull request number and URL, the repository,
 branch pair, commit SHA, and config hash. If the CLI exits non-zero, show the

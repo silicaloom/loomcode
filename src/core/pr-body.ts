@@ -19,12 +19,13 @@ const RAW_HTML_TAG = /<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*?)?\/?>/;
 const RAW_HTML_BLOCK_START = /^\s*<(?:[!?]|\/?[A-Za-z][A-Za-z0-9-]*(?:\s|\/?>|$))/;
 const ANY_INDENT_ATX_HEADING = /^[ \t]*#{1,6}(?:[ \t]+(.*?))?[ \t]*$/;
 const CONTROL_CHARACTER = /[\p{Cc}\u2028\u2029]/gu;
+const FOOTNOTE_DEFINITION = /^[ \t]*\[\^[^\]]+\]:/;
 
 function normalizeNotes(text: string): string {
   const lines = text
     .replace(/\r\n?/g, "\n")
     .split("\n")
-    .map((line) => line.replace(/[ \t]+$/, ""));
+    .map((line) => (line.trim().length === 0 ? "" : line));
   while (lines.length > 0 && lines[0] === "") {
     lines.shift();
   }
@@ -215,6 +216,15 @@ function scanNotes(lines: readonly string[]): { headings: Heading[] } | { error:
       return {
         error:
           "Notes must not contain HTML comments; they can hide required sections and evidence.",
+      };
+    }
+    if (
+      FOOTNOTE_DEFINITION.test(withoutInlineCode) ||
+      FOOTNOTE_DEFINITION.test(stripInlineCode(stripped))
+    ) {
+      return {
+        error:
+          "Notes must not contain footnote definitions; they can render headings and content outside the required sections.",
       };
     }
     if (RAW_HTML_TAG.test(withoutInlineCode) || RAW_HTML_BLOCK_START.test(stripped)) {

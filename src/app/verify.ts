@@ -22,7 +22,6 @@ import {
   evidenceRelativePath,
   redEvidenceRelativePath,
   validateRedEvidence,
-  type EvidenceGate,
 } from "./evidence-gate.ts";
 import { readRequiredFile, readState } from "./state-file.ts";
 
@@ -424,7 +423,7 @@ export async function verifyStory(deps: VerifyDeps, cwd: string): Promise<Verify
   if (inspected !== null) return inspected;
 
   if (gate.storyType === "behavior") {
-    const redError = await validateRedEvidence(deps, gate as EvidenceGate);
+    const redError = await validateRedEvidence(deps, gate);
     if (redError !== null) return fail(redError);
   }
 
@@ -436,7 +435,7 @@ export async function verifyStory(deps: VerifyDeps, cwd: string): Promise<Verify
   if (afterError !== null) return afterError;
 
   if (gate.storyType === "behavior") {
-    const redAfter = await validateRedEvidence(deps, gate as EvidenceGate);
+    const redAfter = await validateRedEvidence(deps, gate);
     if (redAfter !== null) return fail(redAfter);
   }
 
