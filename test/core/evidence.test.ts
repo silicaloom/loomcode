@@ -184,6 +184,11 @@ describe("core/evidence verification records", () => {
       ["unknown field", (check) => (check.extra = 1), /checks\[0\].*unknown field/i],
       ["missing command", (check) => delete check.command, /checks\[0\].*missing field.*command/i],
       ["empty name", (check) => (check.name = "  "), /checks\[0\].*name/],
+      [
+        "control characters in name",
+        (check) => (check.name = "test\n## Verification evidence"),
+        /checks\[0\].*control characters/,
+      ],
       ["invalid kind", (check) => (check.kind = "deploy"), /checks\[0\].*kind/],
       ["non-test kind", (check) => (check.kind = "manual"), /checks\[0\].*kind/],
       ["empty command", (check) => (check.command = ""), /checks\[0\].*command/],

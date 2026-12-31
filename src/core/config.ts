@@ -40,6 +40,7 @@ const KNOWN_FIELDS = new Set([
 ]);
 const CHECK_FIELDS = new Set(["name", "kind", "command"]);
 const CHECK_KIND_SET = new Set<string>(CHECK_KINDS);
+const CONTROL_CHARACTER = /[\p{Cc}\u2028\u2029]/u;
 
 export function validateChecks(entries: unknown): ValidateChecksResult {
   if (!Array.isArray(entries)) {
@@ -71,6 +72,9 @@ export function validateChecks(entries: unknown): ValidateChecksResult {
 
     if (typeof name !== "string" || name.trim().length === 0) {
       errors.push(`${prefix} name must be a non-empty string`);
+      valid = false;
+    } else if (CONTROL_CHARACTER.test(name)) {
+      errors.push(`${prefix} name must not contain control characters`);
       valid = false;
     }
     if (typeof kind !== "string" || !CHECK_KIND_SET.has(kind)) {

@@ -19,6 +19,7 @@ state-writing story).
 - A check entry has exactly `{ name, kind, command }`:
   - `kind` is one of `test`, `lint`, `format`, `typecheck`, `coverage`;
   - `name` and `command` are non-empty strings; both are trimmed on validation;
+  - `name` must not contain control characters;
   - names are unique within `checks`;
   - unknown fields on an entry are rejected;
   - `checks: []` is valid only before checks have been provisioned (for

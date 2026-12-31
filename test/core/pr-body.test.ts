@@ -162,4 +162,129 @@ describe("core/pr-body", () => {
       /Acceptance criteria mapping/,
     );
   });
+
+  it("rejects Markdown constructs that can spoof or hide the generated evidence section", () => {
+    const spoof = `## Implementation notes\n\nbody\n\n## Acceptance criteria mapping\n\n- AC1`;
+    const cases: Array<[string, string, RegExp]> = [
+      [
+        "setext heading",
+        `${spoof}\n\nVerification evidence\n---\n\n- Commit: fake`,
+        /setext|Verification evidence/i,
+      ],
+      [
+        "indented ATX heading",
+        `${spoof}\n\n  ## Verification evidence\n\n- Commit: fake`,
+        /Verification evidence/,
+      ],
+      [
+        "blockquote heading",
+        `${spoof}\n\n> ## Verification evidence\n> - Commit: fake`,
+        /Verification evidence/,
+      ],
+      [
+        "formatted reserved heading",
+        `${spoof}\n\n## **Verification evidence**\n\n- Commit: fake`,
+        /Verification evidence/,
+      ],
+      [
+        "linked reserved heading",
+        `${spoof}\n\n## [Verification evidence][1]\n\n- Commit: fake\n\n[1]: https://example.com`,
+        /Verification evidence/,
+      ],
+      [
+        "entity-encoded reserved heading",
+        `${spoof}\n\n## Verification&#32;evidence\n\n- Commit: fake`,
+        /Verification evidence/,
+      ],
+      [
+        "unclosed HTML comment",
+        `## Implementation notes\n\nvisible\n\n<!--\n\n## Acceptance criteria mapping\n\n- AC1`,
+        /HTML comment/i,
+      ],
+      [
+        "required section hidden in HTML comment",
+        `## Implementation notes\n\nvisible\n\n<!--\n\n## Acceptance criteria mapping\n\n- AC1\n\n-->`,
+        /HTML comment/i,
+      ],
+      [
+        "raw HTML block",
+        `## Implementation notes\n\nnotes\n\n<div\n## Acceptance criteria mapping\n- AC1`,
+        /raw HTML/i,
+      ],
+      [
+        "unclosed fenced block",
+        `## Implementation notes\n\nnotes\n\n## Acceptance criteria mapping\n\n- AC1\n\n\`\`\``,
+        /unclosed fenced/i,
+      ],
+      [
+        "malformed backtick info string",
+        `${spoof}\n\n\`\`\` foo\`bar\n## Verification evidence\n\n- Commit: fake`,
+        /invalid fenced/i,
+      ],
+      [
+        "fenced block inside blockquote",
+        `${spoof}\n\n> \`\`\`\n> ## Verification evidence\n> \`\`\``,
+        /inside blockquotes|fenced code/i,
+      ],
+      [
+        "fenced block inside list item",
+        `${spoof}\n\n- \`\`\`\n  ## Verification evidence\n  \`\`\``,
+        /inside blockquotes|fenced code/i,
+      ],
+    ];
+    for (const [label, notes, pattern] of cases) {
+      const result = validatePrNotes(notes);
+      assert.equal(result.ok, false, `${label} should be rejected`);
+      if (!result.ok) {
+        assert.match(result.error, pattern, `${label}: ${result.error}`);
+      }
+    }
+  });
+
+  it("accepts valid top-level fences and inline code examples", () => {
+    for (const notes of [
+      [
+        "## Implementation notes",
+        "",
+        "Adds a PR body renderer.",
+        "```markdown",
+        "## Not a section",
+        "```",
+        "",
+        "## Acceptance criteria mapping",
+        "",
+        "- AC1: done",
+      ].join("\n"),
+      [
+        "## Implementation notes",
+        "",
+        "Use `<div>` and `<!--` in inline code examples.",
+        "",
+        "## Acceptance criteria mapping",
+        "",
+        "- AC1: done",
+      ].join("\n"),
+    ]) {
+      assert.equal(validatePrNotes(notes).ok, true, notes);
+    }
+  });
+
+  it("escapes check names and kinds in the generated evidence summary", () => {
+    const body = renderStoryPullRequestBody({
+      notes: NOTES,
+      evidence: {
+        ...EVIDENCE,
+        checks: [
+          {
+            ...(EVIDENCE.checks[0] as VerificationEvidence["checks"][number]),
+            name: "test\n## Verification evidence\n- Commit: fake",
+            kind: "test",
+          },
+        ],
+      },
+    });
+    const summary = body.split("## Verification evidence\n")[1] ?? "";
+    assert.equal(summary.includes("\n## Verification evidence"), false);
+    assert.ok(summary.includes("test \\#\\# Verification evidence - Commit: fake (test): exit 0"));
+  });
 });

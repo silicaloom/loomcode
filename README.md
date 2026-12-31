@@ -122,9 +122,13 @@ EOF
 `-`. The notes must contain non-empty `## Implementation notes` and
 `## Acceptance criteria mapping` sections. The CLI appends a generated
 `## Verification evidence` section (commit SHA, config hash, and per-check
-results) to the pull request body; notes that already contain that heading are
-rejected so evidence cannot be spoofed. The PR body is deterministic for the
-same notes and verification evidence.
+results) to the pull request body. Notes that contain that heading in any
+level-1/level-2 form (including indented, setext, blockquoted or list-nested
+headings), unclosed or malformed fences, nested fences, HTML comments or raw
+HTML are rejected so evidence cannot be spoofed or hidden; use inline code for
+HTML or fenced-code examples. Check names and kinds in the generated summary
+are escaped, and configured check names may not contain control characters.
+The PR body is deterministic for the same notes and verification evidence.
 
 `loomcode pr` requires an active story on its `task/*` branch with a clean
 working tree, a recorded release branch, a valid `loomcode.config.json` with

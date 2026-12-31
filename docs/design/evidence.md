@@ -13,7 +13,8 @@ stderrDigest }] }`, serialized with two-space indentation and a trailing
   newline. It is strictly parsed: unknown or missing fields, uppercase or
   non-SHA-256 digests, malformed commit SHAs, non-UTC or impossible timestamps,
   invalid check kinds, exit codes outside `0..255` (or `null` for signal
-  termination), duplicate check names, and empty `checks` all fail closed.
+  termination), check names containing control characters, duplicate check
+  names, and empty `checks` all fail closed.
 - `configHash` is `core/config`'s `hashConfig` (SHA-256 with CRLF normalization),
   so it is directly comparable with the config hash recorded in
   `loomcode.approvals.json` without reserialization.

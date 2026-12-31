@@ -50,9 +50,15 @@ export async function validateRedEvidence(
   const { fs, git } = deps;
   const redPath = redEvidenceRelativePath(gate.storyId);
   try {
+    for (const dir of gate.dirs) {
+      const kind = await fs.entryKind(dir);
+      if (kind !== "missing" && kind !== "directory") {
+        return `Invalid evidence path ${dir}: expected a directory but found ${kind}.`;
+      }
+    }
     const fileKind = await fs.entryKind(`${gate.root}/${redPath}`);
     if (fileKind === "missing") {
-      return `Behavior story ${gate.storyId} requires red-test evidence at ${redPath}; record it with loomcode verify --red first.`;
+      return `Behavior story ${gate.storyId} requires red-test evidence at ${redPath}; record it with loomcode verify --red before verification.`;
     }
     if (fileKind !== "file") {
       return `Invalid red-test evidence ${redPath}: expected a regular file but found ${fileKind}.`;

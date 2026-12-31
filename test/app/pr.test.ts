@@ -127,6 +127,8 @@ interface SetupOptions {
   verificationKind?: "directory" | "symlink";
   red?: string | null;
   redKind?: "directory" | "symlink";
+  stateDirKind?: "file" | "symlink";
+  evidenceDirKind?: "file" | "symlink";
   findError?: string;
   createError?: string;
   updateError?: string;
@@ -140,8 +142,22 @@ function setup(options: SetupOptions = {}) {
   if (configText !== null) {
     fs.seedFile(`${ROOT}/loomcode.config.json`, configText);
   }
-  if (options.stateText !== null) {
+  if (options.stateDirKind === "file") {
+    fs.seedFile(`${ROOT}/.loomcode`, "not a directory\n");
+  } else if (options.stateDirKind === "symlink") {
+    fs.seedSymlink(`${ROOT}/.loomcode`, "/outside/.loomcode");
+  } else {
+    fs.seedDir(`${ROOT}/.loomcode`);
+  }
+  if (options.stateText !== null && options.stateDirKind === undefined) {
     fs.seedFile(`${ROOT}/.loomcode/state.json`, options.stateText ?? stateJson());
+  }
+  if (options.evidenceDirKind === "file") {
+    fs.seedFile(`${ROOT}/.loomcode/evidence`, "not a directory\n");
+  } else if (options.evidenceDirKind === "symlink") {
+    fs.seedSymlink(`${ROOT}/.loomcode/evidence`, "/outside/evidence");
+  } else {
+    fs.seedDir(`${ROOT}/.loomcode/evidence`);
   }
   const verificationPath = `${ROOT}/.loomcode/evidence/${STORY_ID}/verification.json`;
   if (options.verificationKind === "directory") {
@@ -150,7 +166,7 @@ function setup(options: SetupOptions = {}) {
     fs.seedSymlink(verificationPath, "/outside/verification.json");
   } else if (options.verification !== undefined && options.verification !== null) {
     fs.seedFile(verificationPath, options.verification);
-  } else if (options.verification === undefined) {
+  } else if (options.verification === undefined && options.evidenceDirKind === undefined) {
     fs.seedFile(verificationPath, serializeVerificationEvidence(verificationEvidence()));
   }
   const redPath = `${ROOT}/.loomcode/evidence/${STORY_ID}/red.json`;
@@ -160,7 +176,7 @@ function setup(options: SetupOptions = {}) {
     fs.seedSymlink(redPath, "/outside/red.json");
   } else if (options.red !== undefined && options.red !== null) {
     fs.seedFile(redPath, options.red);
-  } else if (options.red === undefined) {
+  } else if (options.red === undefined && options.evidenceDirKind === undefined) {
     fs.seedFile(redPath, serializeRedTestEvidence(redEvidence()));
   }
 
@@ -404,6 +420,26 @@ describe("app/pr", () => {
       assert.equal(fs.writeLog.length, 0, `${label} must not write files`);
     }
     assert.equal(serializeVerificationEvidence(verificationEvidence()).includes(configHash), true);
+  });
+
+  it("fails closed when evidence parent directories are not real directories", async () => {
+    for (const options of [
+      { evidenceDirKind: "file" as const },
+      { evidenceDirKind: "symlink" as const },
+    ]) {
+      const { deps, github } = setup(options);
+      const result = await openStoryPullRequest(deps, ROOT, NOTES);
+      assert.equal(result.ok, false);
+      if (!result.ok) {
+        assert.match(result.message, /Invalid evidence path.*expected a directory/i);
+      }
+      assert.equal(github.calls.findOpenPullRequest.length, 0);
+    }
+
+    const stateGuard = setup({ stateDirKind: "file" });
+    const stateGuardResult = await openStoryPullRequest(stateGuard.deps, ROOT, NOTES);
+    assert.equal(stateGuardResult.ok, false);
+    assert.equal(stateGuard.github.calls.findOpenPullRequest.length, 0);
   });
 
   it("requires valid red-test evidence for behavior stories", async () => {

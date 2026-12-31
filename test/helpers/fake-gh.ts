@@ -6,6 +6,7 @@ import process from "node:process";
 interface FakePullRequest {
   number: number;
   url: string;
+  repository: string;
   head: string;
   base: string;
   headOid: string;
@@ -75,6 +76,95 @@ function option(args: string[], name: string): string | null {
   return args[index + 1] ?? null;
 }
 
+function repositorySlug(cwd: string, remote: string): string | null {
+  let rawUrls: string[];
+  try {
+    rawUrls = execFileSync("git", ["remote", "get-url", "--all", remote], {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    })
+      .split(/\r?\n/)
+      .map((value) => value.trim())
+      .filter((value) => value.length > 0);
+  } catch {
+    return null;
+  }
+  const urls = new Set<string>();
+  for (const url of rawUrls) {
+    const insteadOf = /^(.*?)([^/\s]+)$/.exec(url);
+    let rewritten = url;
+    if (insteadOf !== null) {
+      let best: { prefix: string; replacement: string } | null = null;
+      try {
+        const lines = execFileSync("git", ["config", "--get-regexp", "^url\\..*\\.insteadof$"], {
+          cwd,
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "pipe"],
+        }).split(/\r?\n/);
+        for (const line of lines) {
+          const match = /^url\.(.*)\.insteadof (.*)$/.exec(line.trim());
+          if (match?.[1] === undefined || match[2] === undefined) continue;
+          const replacement = match[1];
+          const prefix = match[2];
+          if (url.startsWith(prefix) && (best === null || prefix.length > best.prefix.length)) {
+            best = { prefix, replacement };
+          }
+        }
+      } catch {
+        // No insteadOf rewrites.
+      }
+      if (best !== null) {
+        rewritten = `${best.replacement}${url.slice(best.prefix.length)}`;
+      }
+    }
+    urls.add(rewritten);
+  }
+  const slugs = new Set<string>();
+  for (const url of urls) {
+    const match =
+      /^https?:\/\/github\.com\/([^/]+)\/([^/]+?)(?:\.git)?\/?$/i.exec(url) ??
+      /^(?:ssh:\/\/)?git@github\.com[:/]([^/]+)\/([^/]+?)(?:\.git)?\/?$/i.exec(url);
+    if (match?.[1] !== undefined && match[2] !== undefined) {
+      slugs.add(`${match[1]}/${match[2]}`.toLowerCase());
+    }
+  }
+  if (slugs.size !== 1) {
+    return null;
+  }
+  return [...slugs][0] as string;
+}
+
+function requireRepository(cwd: string, args: string[]): string | null {
+  const requested = option(args, "--repo");
+  if (requested === null) {
+    return null;
+  }
+  let remotes: string[];
+  try {
+    remotes = execFileSync("git", ["remote"], {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    })
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0);
+  } catch {
+    return requested;
+  }
+  const slugs = remotes
+    .map((remote) => repositorySlug(cwd, remote))
+    .filter((slug): slug is string => slug !== null);
+  if (slugs.length === 0) {
+    return requested;
+  }
+  if (!slugs.includes(requested.toLowerCase())) {
+    fail(`fake gh: repository ${requested} does not match any configured remote`);
+  }
+  return requested;
+}
+
 function remoteFor(cwd: string, base: string): string {
   try {
     const configured = execFileSync("git", ["config", "--get", `branch.${base}.remote`], {
@@ -110,6 +200,7 @@ function remoteSha(cwd: string, remote: string, ref: string): string | null {
 }
 
 function listPullRequests(args: string[]): void {
+  requireRepository(process.cwd(), args);
   const override = process.env.FAKE_GH_LIST_STDOUT;
   if (override !== undefined) {
     process.stdout.write(override);
@@ -117,6 +208,11 @@ function listPullRequests(args: string[]): void {
   }
   const head = option(args, "--head");
   const base = option(args, "--base");
+  const requestedState = option(args, "--state");
+  if (requestedState !== null && requestedState !== "open" && requestedState !== "all") {
+    process.stdout.write("[]\n");
+    return;
+  }
   const state = loadState(process.cwd());
   const matches = state.pullRequests
     .filter((pr) => (head === null || pr.head === head) && (base === null || pr.base === base))
@@ -137,6 +233,7 @@ function createPullRequest(args: string[]): void {
     return;
   }
   const cwd = process.cwd();
+  const repository = requireRepository(cwd, args);
   const base = option(args, "--base");
   const head = option(args, "--head");
   if (base === null || head === null) {
@@ -163,13 +260,23 @@ function createPullRequest(args: string[]): void {
   const url = `https://github.com/acme/loomcode/pull/${number}`;
   const title = option(args, "--title") ?? "";
   const body = option(args, "--body") ?? "";
-  state.pullRequests.push({ number, url, head, base, headOid, title, body });
+  state.pullRequests.push({
+    number,
+    url,
+    repository: repository ?? "acme/loomcode",
+    head,
+    base,
+    headOid,
+    title,
+    body,
+  });
   saveState(cwd, state);
   process.stdout.write(`${url}\n`);
 }
 
 function editPullRequest(args: string[]): void {
   const cwd = process.cwd();
+  const repository = requireRepository(cwd, args);
   const number = Number(args[0]);
   if (!Number.isInteger(number) || number <= 0) {
     fail("fake gh pr edit: missing pull request number");
@@ -184,6 +291,9 @@ function editPullRequest(args: string[]): void {
   if (pr === undefined) {
     fail(`fake gh pr edit: no open pull request #${number}`);
   }
+  if (repository !== null && pr.repository.toLowerCase() !== repository.toLowerCase()) {
+    fail(`fake gh pr edit: pull request #${number} belongs to ${pr.repository}, not ${repository}`);
+  }
   pr.title = title;
   pr.body = body;
   saveState(cwd, state);
@@ -192,6 +302,7 @@ function editPullRequest(args: string[]): void {
 
 function mergePullRequest(args: string[]): void {
   const cwd = process.cwd();
+  const repository = requireRepository(cwd, args);
   const number = Number(args[0]);
   if (!Number.isInteger(number) || number <= 0) {
     fail("fake gh pr merge: missing pull request number");
@@ -203,6 +314,11 @@ function mergePullRequest(args: string[]): void {
   const pr = state.pullRequests.find((candidate) => candidate.number === number);
   if (pr === undefined) {
     fail(`fake gh pr merge: no open pull request #${number}`);
+  }
+  if (repository !== null && pr.repository.toLowerCase() !== repository.toLowerCase()) {
+    fail(
+      `fake gh pr merge: pull request #${number} belongs to ${pr.repository}, not ${repository}`,
+    );
   }
   const remote = remoteFor(cwd, pr.base);
   const headNow = remoteSha(cwd, remote, `refs/heads/${pr.head}`);
