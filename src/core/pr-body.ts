@@ -91,12 +91,12 @@ function parseAtxHeading(line: string): { level: number; title: string } | null 
 function stripContainerPrefixes(line: string): string {
   let rest = line;
   for (;;) {
-    const quote = /^ {0,3}>[ \t]?/.exec(rest);
+    const quote = /^[ \t]*>[ \t]?/.exec(rest);
     if (quote !== null) {
       rest = rest.slice(quote[0].length);
       continue;
     }
-    const list = /^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$)/.exec(rest);
+    const list = /^[ \t]*(?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$)/.exec(rest);
     if (list !== null && list[0].length > 0) {
       rest = rest.slice(list[0].length);
       continue;
@@ -218,10 +218,7 @@ function scanNotes(lines: readonly string[]): { headings: Heading[] } | { error:
           "Notes must not contain HTML comments; they can hide required sections and evidence.",
       };
     }
-    if (
-      FOOTNOTE_DEFINITION.test(withoutInlineCode) ||
-      FOOTNOTE_DEFINITION.test(stripInlineCode(stripped))
-    ) {
+    if (FOOTNOTE_DEFINITION.test(stripped)) {
       return {
         error:
           "Notes must not contain footnote definitions; they can render headings and content outside the required sections.",

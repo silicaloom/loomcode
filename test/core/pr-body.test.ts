@@ -251,6 +251,51 @@ describe("core/pr-body", () => {
         `${spoof}\n\n    [^1]: ## Verification evidence\n\n[^1]`,
         /footnote definitions/i,
       ],
+      [
+        "nested list heading at four spaces",
+        `${spoof}\n\n- item\n    - ## Verification evidence`,
+        /Verification evidence/,
+      ],
+      [
+        "nested blockquote heading at four spaces",
+        `${spoof}\n\n- item\n    > ## Verification evidence`,
+        /Verification evidence/,
+      ],
+      [
+        "tab-indented nested list heading",
+        `${spoof}\n\n- item\n\t- ## Verification evidence`,
+        /Verification evidence/,
+      ],
+      [
+        "deeply nested list heading",
+        `${spoof}\n\n- a\n    - b\n        - ## Verification evidence`,
+        /Verification evidence/,
+      ],
+      [
+        "ordered nested list heading",
+        `${spoof}\n\n1. item\n    1. ## Verification evidence`,
+        /Verification evidence/,
+      ],
+      [
+        "nested footnote definition at four spaces",
+        `${spoof}\n\n- item\n    - [^1]: ## Verification evidence\n\n[^1]`,
+        /footnote definitions/i,
+      ],
+      [
+        "nested blockquote footnote definition at four spaces",
+        `${spoof}\n\n- item\n    > [^1]: ## Verification evidence\n\n[^1]`,
+        /footnote definitions/i,
+      ],
+      [
+        "tab-indented nested footnote definition",
+        `${spoof}\n\n- item\n\t- [^1]: ## Verification evidence\n\n[^1]`,
+        /footnote definitions/i,
+      ],
+      [
+        "nested blockquote fence at four spaces",
+        `${spoof}\n\n- item\n    > \`\`\`\n    > ## Verification evidence\n    > \`\`\``,
+        /inside blockquotes|fenced code/i,
+      ],
     ];
     for (const [label, notes, pattern] of cases) {
       const result = validatePrNotes(notes);
@@ -299,6 +344,24 @@ describe("core/pr-body", () => {
         "```markdown",
         "[^1]: ## Verification evidence",
         "```",
+        "",
+        "## Acceptance criteria mapping",
+        "",
+        "- AC1: done",
+      ].join("\n"),
+      [
+        "## Implementation notes",
+        "",
+        "- `[^1]: footnote` in inline code",
+        "",
+        "## Acceptance criteria mapping",
+        "",
+        "- AC1: done",
+      ].join("\n"),
+      [
+        "## Implementation notes",
+        "",
+        "`x` [^1]: not a definition",
         "",
         "## Acceptance criteria mapping",
         "",
