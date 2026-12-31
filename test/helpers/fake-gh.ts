@@ -9,6 +9,8 @@ interface FakePullRequest {
   head: string;
   base: string;
   headOid: string;
+  title: string;
+  body: string;
 }
 
 interface FakeState {
@@ -155,9 +157,33 @@ function createPullRequest(args: string[]): void {
   const number = state.nextNumber;
   state.nextNumber += 1;
   const url = `https://github.com/acme/loomcode/pull/${number}`;
-  state.pullRequests.push({ number, url, head, base, headOid });
+  const title = option(args, "--title") ?? "";
+  const body = option(args, "--body") ?? "";
+  state.pullRequests.push({ number, url, head, base, headOid, title, body });
   saveState(cwd, state);
   process.stdout.write(`${url}\n`);
+}
+
+function editPullRequest(args: string[]): void {
+  const cwd = process.cwd();
+  const number = Number(args[0]);
+  if (!Number.isInteger(number) || number <= 0) {
+    fail("fake gh pr edit: missing pull request number");
+  }
+  const title = option(args, "--title");
+  const body = option(args, "--body");
+  if (title === null || body === null) {
+    fail("fake gh pr edit: --title and --body are required");
+  }
+  const state = loadState(cwd);
+  const pr = state.pullRequests.find((candidate) => candidate.number === number);
+  if (pr === undefined) {
+    fail(`fake gh pr edit: no open pull request #${number}`);
+  }
+  pr.title = title;
+  pr.body = body;
+  saveState(cwd, state);
+  process.stdout.write(`Edited pull request #${number}\n`);
 }
 
 function mergePullRequest(args: string[]): void {
@@ -236,6 +262,10 @@ function main(argv: string[]): void {
   }
   if (subcommand === "create") {
     createPullRequest(rest);
+    return;
+  }
+  if (subcommand === "edit") {
+    editPullRequest(rest);
     return;
   }
   if (subcommand === "merge") {

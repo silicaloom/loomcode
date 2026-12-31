@@ -186,6 +186,71 @@ describe("adapters/gh-cli", () => {
     );
   });
 
+  it("updates pull requests with gh pr edit and fails closed on errors", async () => {
+    const { dir } = await setupRepo();
+    const logPath = join(dir, "gh.log");
+    process.env.FAKE_GH_LOG = logPath;
+    const gh = new GhCli();
+    const created = await gh.createPullRequest(dir, {
+      repository: REPOSITORY,
+      head: "loomcode/approval",
+      base: "main",
+      title: "old title",
+      body: "old body\n",
+    });
+
+    await gh.updatePullRequest(dir, {
+      repository: REPOSITORY,
+      number: created.number,
+      title: "new title",
+      body: "new body\n",
+    });
+    const state = JSON.parse(await readFile(join(dir, ".git/loomcode-fake-gh.json"), "utf8")) as {
+      pullRequests: Array<{ number: number; title: string; body: string }>;
+    };
+    assert.deepEqual(
+      state.pullRequests.map((pr) => ({ number: pr.number, title: pr.title, body: pr.body })),
+      [{ number: created.number, title: "new title", body: "new body\n" }],
+    );
+
+    process.env.FAKE_GH_FAIL = "edit";
+    await assert.rejects(
+      () =>
+        gh.updatePullRequest(dir, {
+          repository: REPOSITORY,
+          number: created.number,
+          title: "again",
+          body: "again\n",
+        }),
+      /gh pr edit 1 failed: fake gh simulated edit failure/,
+    );
+    delete process.env.FAKE_GH_FAIL;
+
+    const calls = await readLog(logPath);
+    assert.deepEqual(calls.at(-2)?.args, [
+      "pr",
+      "edit",
+      "1",
+      "--repo",
+      REPOSITORY,
+      "--title",
+      "new title",
+      "--body",
+      "new body\n",
+    ]);
+    assert.deepEqual(calls.at(-1)?.args, [
+      "pr",
+      "edit",
+      "1",
+      "--repo",
+      REPOSITORY,
+      "--title",
+      "again",
+      "--body",
+      "again\n",
+    ]);
+  });
+
   it("validates and filters gh pr list output", async () => {
     const dir = await makeTempDir();
     dirs.push(dir);

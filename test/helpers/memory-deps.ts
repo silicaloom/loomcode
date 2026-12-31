@@ -5,6 +5,7 @@ import type {
   GitHubPort,
   MergePullRequestInput,
   PullRequestRef,
+  UpdatePullRequestInput,
 } from "../../src/ports/github.ts";
 import type { ClockPort } from "../../src/ports/clock.ts";
 import type { GitCommit, GitPort, GitRemote, GitTag } from "../../src/ports/git.ts";
@@ -123,6 +124,7 @@ export interface InMemoryGitCalls {
   pushBranch: Array<{ cwd: string; remote: string; branch: string }>;
   deleteRemoteBranch: Array<{ cwd: string; remote: string; branch: string }>;
   getRemoteTags: Array<{ cwd: string; remote: string }>;
+  getRemoteBranchSha: Array<{ cwd: string; remote: string; branch: string }>;
   resolveRef: Array<{ cwd: string; ref: string }>;
   isAncestor: Array<{ cwd: string; ancestor: string; descendant: string }>;
   getFirstParentCommits: Array<{ cwd: string; toRef: string; excludeRef: string | null }>;
@@ -156,6 +158,7 @@ export class InMemoryGit implements GitPort {
   pushError: string | null = null;
   deleteRemoteError: string | null = null;
   tagError: string | null = null;
+  remoteBranchShaError: string | null = null;
   resolveRefError: string | null = null;
   ancestorError: string | null = null;
   historyError: string | null = null;
@@ -180,6 +183,7 @@ export class InMemoryGit implements GitPort {
     pushBranch: [],
     deleteRemoteBranch: [],
     getRemoteTags: [],
+    getRemoteBranchSha: [],
     resolveRef: [],
     isAncestor: [],
     getFirstParentCommits: [],
@@ -311,6 +315,14 @@ export class InMemoryGit implements GitPort {
       throw new Error(this.tagError);
     }
     return this.tags.map((tag) => ({ ...tag }));
+  }
+
+  async getRemoteBranchSha(cwd: string, remote: string, branch: string): Promise<string | null> {
+    this.calls.getRemoteBranchSha.push({ cwd, remote, branch });
+    if (this.remoteBranchShaError !== null) {
+      throw new Error(this.remoteBranchShaError);
+    }
+    return this.refs.get(`refs/remotes/${remote}/${branch}`) ?? null;
   }
 
   async resolveRef(cwd: string, ref: string): Promise<string | null> {
@@ -451,25 +463,30 @@ export class InMemoryGit implements GitPort {
 export interface InMemoryGitHubCalls {
   findOpenPullRequest: Array<{ cwd: string; input: FindOpenPullRequestInput }>;
   createPullRequest: Array<{ cwd: string; input: CreatePullRequestInput }>;
+  updatePullRequest: Array<{ cwd: string; input: UpdatePullRequestInput }>;
   mergePullRequest: Array<{ cwd: string; input: MergePullRequestInput }>;
 }
 
-interface StoredPullRequest extends PullRequestRef {
+export interface StoredPullRequest extends PullRequestRef {
   repository: string;
   head: string;
   base: string;
+  title: string;
+  body: string;
 }
 
 export class InMemoryGitHub implements GitHubPort {
   readonly openPullRequests: StoredPullRequest[] = [];
   findError: string | null = null;
   createError: string | null = null;
+  updateError: string | null = null;
   mergeError: string | null = null;
   nextNumber = 1;
   prUrlPrefix = "https://github.com/acme/demo/pull";
   readonly calls: InMemoryGitHubCalls = {
     findOpenPullRequest: [],
     createPullRequest: [],
+    updatePullRequest: [],
     mergePullRequest: [],
   };
 
@@ -514,9 +531,28 @@ export class InMemoryGitHub implements GitHubPort {
       repository: input.repository,
       head: input.head,
       base: input.base,
+      title: input.title,
+      body: input.body,
     };
     this.openPullRequests.push(pr);
     return { number, url: pr.url };
+  }
+
+  async updatePullRequest(cwd: string, input: UpdatePullRequestInput): Promise<void> {
+    this.calls.updatePullRequest.push({ cwd, input });
+    if (this.updateError !== null) {
+      throw new Error(this.updateError);
+    }
+    const pr = this.openPullRequests.find(
+      (candidate) =>
+        candidate.number === input.number &&
+        candidate.repository.toLowerCase() === input.repository.toLowerCase(),
+    );
+    if (pr === undefined) {
+      throw new Error(`no open pull request #${input.number} in ${input.repository}`);
+    }
+    pr.title = input.title;
+    pr.body = input.body;
   }
 
   async mergePullRequest(cwd: string, input: MergePullRequestInput): Promise<void> {
