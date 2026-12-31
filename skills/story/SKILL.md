@@ -166,10 +166,12 @@ non-empty content; the CLI appends the inlined verification evidence summary
 mismatched verification evidence (and red-test evidence for `behavior` stories)
 and fails closed when the remote story branch tip is not the verified commit.
 Re-running the command updates the same open pull request instead of creating a
-duplicate. Notes are plain Markdown: wrap HTML-like or angle-bracket text
-(such as `Promise<string>`), footnote syntax and code fences in inline code or
-top-level fenced code blocks, since raw HTML, footnote definitions, and
-nested or unclosed fences are rejected.
+duplicate. Write notes as plain text with paragraphs, top-level bullet or
+ordered lists, inline code spans, and top-level fenced code blocks with an
+optional simple language identifier (such as `ts` or `text`); Markdown and HTML punctuation in
+prose is escaped and rendered literally, and the CLI generates section
+headings, list markers, and code fences itself. Do not put content before the
+first required heading, duplicate a section, or leave a fence unclosed.
 
 Show the created or updated pull request number and URL, the repository,
 branch pair, commit SHA, and config hash. If the CLI exits non-zero, show the

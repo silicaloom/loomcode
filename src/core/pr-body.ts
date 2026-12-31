@@ -12,14 +12,42 @@ export interface PrNotesFailure {
 
 export type ValidatePrNotesResult = PrNotesSuccess | PrNotesFailure;
 
-const REQUIRED_SECTIONS = ["Implementation notes", "Acceptance criteria mapping"] as const;
+type SectionKey = "implementation" | "acceptance";
+
+const REQUIRED_SECTIONS: readonly { key: SectionKey; title: string }[] = [
+  { key: "implementation", title: "Implementation notes" },
+  { key: "acceptance", title: "Acceptance criteria mapping" },
+];
+const SECTION_BY_HEADING = new Map<string, SectionKey>([
+  ["## Implementation notes", "implementation"],
+  ["## Acceptance criteria mapping", "acceptance"],
+]);
 const GENERATED_SECTION = "Verification evidence";
-const SETEXT_UNDERLINE = /^[ \t]*(?:=+|-+)[ \t]*$/;
-const RAW_HTML_TAG = /<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*?)?\/?>/;
-const RAW_HTML_BLOCK_START = /^\s*<(?:[!?]|\/?[A-Za-z][A-Za-z0-9-]*(?:\s|\/?>|$))/;
-const ANY_INDENT_ATX_HEADING = /^[ \t]*#{1,6}(?:[ \t]+(.*?))?[ \t]*$/;
 const CONTROL_CHARACTER = /[\p{Cc}\u2028\u2029]/gu;
-const FOOTNOTE_DEFINITION = /^[ \t]*\[\^[^\]]+\]:/;
+const INLINE_ESCAPE = /[\\`*_[\]<>#|~!&$]/g;
+const FENCE_OPENING = /^(`{3,}|~{3,})(.*)$/;
+const FENCE_INFO = /^[A-Za-z0-9_+.-]*$/;
+const BULLET_ITEM = /^([-*+])[ \t]+(.*)$/;
+const ORDERED_ITEM = /^(\d{1,9})[.)][ \t]+(.*)$/;
+const ORDERED_START = /^(\d{1,9})([.)])/;
+
+interface ListItem {
+  ordered: boolean;
+  number: number;
+  text: string;
+}
+
+type NotesBlock =
+  | { kind: "paragraph"; lines: string[] }
+  | { kind: "list"; ordered: boolean; items: ListItem[] }
+  | { kind: "code"; info: string; lines: string[] };
+
+interface ParsedNotes {
+  implementation: NotesBlock[];
+  acceptance: NotesBlock[];
+}
+
+type ParseNotesResult = { ok: true; sections: ParsedNotes } | { ok: false; error: string };
 
 function normalizeNotes(text: string): string {
   const lines = text
@@ -38,70 +66,184 @@ function normalizeNotes(text: string): string {
   return lines.join("\n");
 }
 
-interface Heading {
-  lineIndex: number;
-  level: number;
-  title: string;
-}
-
-interface Fence {
-  char: "`" | "~";
-  length: number;
-}
-
-const NUMERIC_HEX_ENTITY = /^&#[xX]([0-9a-fA-F]+);/;
-const NUMERIC_DECIMAL_ENTITY = /^&#(\d+);/;
-const INVISIBLE_NAMED_ENTITY =
-  /^&(?:shy|NoBreak|ZeroWidthSpace|zwnj|zwj|lrm|rlm|af|ic|it|InvisibleTimes|InvisibleComma|ApplyFunction|NegativeVeryThinSpace|NegativeThinSpace|NegativeMediumSpace|NegativeThickSpace);/;
-const SPACE_NAMED_ENTITY =
-  /^&(?:nbsp|ensp|emsp|emsp13|emsp14|thinsp|hairsp|numsp|puncsp|MediumSpace|ThickSpace|VeryThinSpace|ThinSpace|NonBreakingSpace|Tab|NewLine);/;
-const INVISIBLE_CHARACTER = /\p{Default_Ignorable_Code_Point}/gu;
-const BRAILLE_BLANK = /\u2800/g;
-
-interface EntityMatch {
-  value: string;
-  length: number;
-}
-
-function isAsciiPunctuation(char: string): boolean {
-  const code = char.charCodeAt(0);
-  return (
-    (code >= 0x21 && code <= 0x2f) ||
-    (code >= 0x3a && code <= 0x40) ||
-    (code >= 0x5b && code <= 0x60) ||
-    (code >= 0x7b && code <= 0x7e)
-  );
-}
-
-function isEscapable(text: string, index: number): boolean {
-  return index + 1 < text.length && isAsciiPunctuation(text[index + 1] as string);
-}
-
-function decodeEntityAt(text: string, index: number): EntityMatch | null {
-  const rest = text.slice(index);
-  const hex = NUMERIC_HEX_ENTITY.exec(rest);
-  if (hex !== null) {
-    const codePoint = Number.parseInt(hex[1] as string, 16);
-    return codePoint <= 0x10ffff
-      ? { value: String.fromCodePoint(codePoint), length: hex[0].length }
-      : null;
+function parseFenceOpening(
+  trimmed: string,
+): { char: "`" | "~"; length: number; info: string } | null {
+  const match = FENCE_OPENING.exec(trimmed);
+  if (match === null) {
+    return null;
   }
-  const decimal = NUMERIC_DECIMAL_ENTITY.exec(rest);
-  if (decimal !== null) {
-    const codePoint = Number.parseInt(decimal[1] as string, 10);
-    return codePoint <= 0x10ffff
-      ? { value: String.fromCodePoint(codePoint), length: decimal[0].length }
-      : null;
+  const marker = match[1] as string;
+  return {
+    char: marker[0] as "`" | "~",
+    length: marker.length,
+    info: (match[2] ?? "").trim(),
+  };
+}
+
+function isClosingFence(trimmed: string, fence: { char: "`" | "~"; length: number }): boolean {
+  const match = /^(`{3,}|~{3,})$/.exec(trimmed);
+  if (match === null) {
+    return false;
   }
-  const invisible = INVISIBLE_NAMED_ENTITY.exec(rest);
-  if (invisible !== null) {
-    return { value: "", length: invisible[0].length };
+  const marker = match[1] as string;
+  return marker[0] === fence.char && marker.length >= fence.length;
+}
+
+function parseListLine(trimmed: string): ListItem | null {
+  const bullet = BULLET_ITEM.exec(trimmed);
+  if (bullet !== null) {
+    return { ordered: false, number: 0, text: (bullet[2] as string).trim() };
   }
-  const space = SPACE_NAMED_ENTITY.exec(rest);
-  if (space !== null) {
-    return { value: " ", length: space[0].length };
+  const ordered = ORDERED_ITEM.exec(trimmed);
+  if (ordered !== null) {
+    return {
+      ordered: true,
+      number: Number.parseInt(ordered[1] as string, 10),
+      text: (ordered[2] as string).trim(),
+    };
   }
   return null;
+}
+
+function parseNotes(normalized: string): ParseNotesResult {
+  const sections: ParsedNotes = { implementation: [], acceptance: [] };
+  const seen = new Set<SectionKey>();
+  const lines = normalized.length === 0 ? [] : normalized.split("\n");
+  let current: SectionKey | null = null;
+  let fence: {
+    char: "`" | "~";
+    length: number;
+    info: string;
+    section: SectionKey;
+    lines: string[];
+  } | null = null;
+  let blankSinceLastBlock = true;
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (fence !== null) {
+      if (isClosingFence(trimmed, fence)) {
+        sections[fence.section].push({
+          kind: "code",
+          info: fence.info,
+          lines: fence.lines,
+        });
+        fence = null;
+        blankSinceLastBlock = false;
+      } else {
+        fence.lines.push(line);
+      }
+      continue;
+    }
+
+    const headingKey = SECTION_BY_HEADING.get(trimmed);
+    if (headingKey !== undefined) {
+      if (seen.has(headingKey)) {
+        const title = REQUIRED_SECTIONS.find((section) => section.key === headingKey)?.title;
+        return {
+          ok: false,
+          error: `Notes must contain only one '## ${title}' section.`,
+        };
+      }
+      seen.add(headingKey);
+      current = headingKey;
+      blankSinceLastBlock = true;
+      continue;
+    }
+
+    const opening = parseFenceOpening(trimmed);
+    if (opening !== null) {
+      if (current === null) {
+        return {
+          ok: false,
+          error:
+            "Notes must start with '## Implementation notes' or '## Acceptance criteria mapping'.",
+        };
+      }
+      if (!FENCE_INFO.test(opening.info)) {
+        return {
+          ok: false,
+          error:
+            "Notes contain an invalid fenced code block: the info string must be a simple language identifier.",
+        };
+      }
+      fence = {
+        char: opening.char,
+        length: opening.length,
+        info: opening.info,
+        section: current,
+        lines: [],
+      };
+      continue;
+    }
+
+    if (current === null) {
+      if (trimmed.length === 0) {
+        continue;
+      }
+      return {
+        ok: false,
+        error:
+          "Notes must start with '## Implementation notes' or '## Acceptance criteria mapping'.",
+      };
+    }
+
+    const blocks = sections[current];
+    if (trimmed.length === 0) {
+      blankSinceLastBlock = true;
+      continue;
+    }
+
+    const item = parseListLine(trimmed);
+    if (item !== null) {
+      const last = blocks[blocks.length - 1];
+      if (!blankSinceLastBlock && last?.kind === "list" && last.ordered === item.ordered) {
+        last.items.push(item);
+      } else {
+        blocks.push({ kind: "list", ordered: item.ordered, items: [item] });
+      }
+      blankSinceLastBlock = false;
+      continue;
+    }
+
+    const last = blocks[blocks.length - 1];
+    if (!blankSinceLastBlock && last?.kind === "paragraph") {
+      last.lines.push(trimmed);
+    } else {
+      blocks.push({ kind: "paragraph", lines: [trimmed] });
+    }
+    blankSinceLastBlock = false;
+  }
+
+  if (fence !== null) {
+    return {
+      ok: false,
+      error:
+        "Notes contain an unclosed fenced code block; close it so the generated verification evidence section renders.",
+    };
+  }
+
+  for (const required of REQUIRED_SECTIONS) {
+    if (!seen.has(required.key)) {
+      return {
+        ok: false,
+        error: `Notes must contain a top-level '## ${required.title}' section.`,
+      };
+    }
+    if (sections[required.key].length === 0) {
+      return {
+        ok: false,
+        error: `Notes section '${required.title}' must not be empty.`,
+      };
+    }
+  }
+
+  return { ok: true, sections };
+}
+
+function escapeInlineText(text: string): string {
+  return text.replace(INLINE_ESCAPE, "\\$&");
 }
 
 function backtickRunLength(text: string, start: number): number {
@@ -128,473 +270,103 @@ function findClosingBackticks(text: string, start: number, length: number): numb
   return -1;
 }
 
-function findClosingBracket(text: string, start: number): number {
-  let depth = 1;
-  let index = start;
+function maxBacktickRun(text: string): number {
+  let max = 0;
+  let index = 0;
   while (index < text.length) {
-    const char = text[index] as string;
-    if (char === "\\" && isEscapable(text, index)) {
-      index += 2;
+    if (text[index] !== "`") {
+      index += 1;
       continue;
     }
-    if (char === "`") {
-      const run = backtickRunLength(text, index);
-      const closing = findClosingBackticks(text, index + run, run);
-      index = closing === -1 ? index + run : closing + run;
-      continue;
+    const run = backtickRunLength(text, index);
+    if (run > max) {
+      max = run;
     }
-    if (char === "[") {
-      depth += 1;
-    } else if (char === "]") {
-      depth -= 1;
-      if (depth === 0) {
-        return index;
-      }
-    }
-    index += 1;
+    index += run;
   }
-  return -1;
+  return max;
 }
 
-function findInlineLinkEnd(text: string, openParen: number): number {
-  let index = openParen + 1;
-  while (text[index] === " " || text[index] === "\t") {
-    index += 1;
+function renderCodeSpan(content: string): string {
+  if (content.length === 0) {
+    return "";
   }
-  if (text[index] === "<") {
-    index += 1;
-    let closed = false;
-    while (index < text.length) {
-      const char = text[index] as string;
-      if (char === "\\" && isEscapable(text, index)) {
-        index += 2;
-        continue;
-      }
-      if (char === ">") {
-        closed = true;
-        index += 1;
-        break;
-      }
-      if (char === "<") {
-        return -1;
-      }
-      index += 1;
-    }
-    if (!closed) {
-      return -1;
-    }
-  } else {
-    let depth = 0;
-    while (index < text.length) {
-      const char = text[index] as string;
-      if (char === "\\" && isEscapable(text, index)) {
-        index += 2;
-        continue;
-      }
-      if (char === " " || char === "\t" || char === "<") {
-        break;
-      }
-      if (char === "(") {
-        depth += 1;
-      } else if (char === ")") {
-        if (depth === 0) {
-          break;
-        }
-        depth -= 1;
-      }
-      index += 1;
-    }
-    if (depth !== 0) {
-      return -1;
-    }
-  }
-  const hadSpace = text[index] === " " || text[index] === "\t";
-  while (text[index] === " " || text[index] === "\t") {
-    index += 1;
-  }
-  if (hadSpace && (text[index] === '"' || text[index] === "'" || text[index] === "(")) {
-    const close = text[index] === "(" ? ")" : (text[index] as string);
-    index += 1;
-    let closed = false;
-    while (index < text.length) {
-      const char = text[index] as string;
-      if (char === "\\" && isEscapable(text, index)) {
-        index += 2;
-        continue;
-      }
-      if (char === close) {
-        closed = true;
-        index += 1;
-        break;
-      }
-      if (close === ")" && char === "(") {
-        return -1;
-      }
-      index += 1;
-    }
-    if (!closed) {
-      return -1;
-    }
-    while (text[index] === " " || text[index] === "\t") {
-      index += 1;
-    }
-  }
-  return text[index] === ")" ? index : -1;
+  const delimiter = "`".repeat(maxBacktickRun(content) + 1);
+  const allSpaces = /^ *$/.test(content);
+  const needsPadding =
+    !allSpaces &&
+    (content.startsWith("`") ||
+      content.endsWith("`") ||
+      content.startsWith(" ") ||
+      content.endsWith(" "));
+  const body = needsPadding ? ` ${content} ` : content;
+  return `${delimiter}${body}${delimiter}`;
 }
 
-interface LinkLike {
-  inner: string;
-  end: number;
-}
-
-function parseLinkLike(text: string, openBracket: number): LinkLike | null {
-  const closeBracket = findClosingBracket(text, openBracket + 1);
-  if (closeBracket === -1) {
-    return null;
-  }
-  const inner = text.slice(openBracket + 1, closeBracket);
-  const afterBracket = closeBracket + 1;
-  if (text[afterBracket] === "(") {
-    const closeParen = findInlineLinkEnd(text, afterBracket);
-    if (closeParen === -1) {
-      return null;
-    }
-    return { inner, end: closeParen + 1 };
-  }
-  if (text[afterBracket] === "[") {
-    const closeLabel = findClosingBracket(text, afterBracket + 1);
-    if (closeLabel === -1) {
-      return null;
-    }
-    return { inner, end: closeLabel + 1 };
-  }
-  return { inner, end: afterBracket };
-}
-
-function extractInlineText(text: string): string {
-  let result = "";
-  const pending: string[] = [text];
-  while (pending.length > 0) {
-    const current = pending.pop() as string;
-    let index = 0;
-    while (index < current.length) {
-      const char = current[index] as string;
-      if (char === "\\" && isEscapable(current, index)) {
-        result += current[index + 1] as string;
-        index += 2;
-        continue;
-      }
-      if (char === "&") {
-        const entity = decodeEntityAt(current, index);
-        if (entity !== null) {
-          result += entity.value;
-          index += entity.length;
-          continue;
-        }
-      }
-      if (char === "`") {
-        const run = backtickRunLength(current, index);
-        const closing = findClosingBackticks(current, index + run, run);
-        if (closing === -1) {
-          result += current.slice(index, index + run);
-          index += run;
-        } else {
-          result += current.slice(index + run, closing);
-          index = closing + run;
-        }
-        continue;
-      }
-      if (char === "!" && current[index + 1] === "[") {
-        const image = parseLinkLike(current, index + 1);
-        if (image !== null) {
-          index = image.end;
-          continue;
-        }
-      }
-      if (char === "[") {
-        const link = parseLinkLike(current, index);
-        if (link !== null) {
-          const rest = current.slice(link.end);
-          if (rest.length > 0) {
-            pending.push(rest);
-          }
-          if (link.inner.length > 0) {
-            pending.push(link.inner);
-          }
-          index = current.length;
-          continue;
-        }
-      }
-      result += char;
-      index += 1;
-    }
-  }
-  return result;
-}
-
-function normalizeHeadingTitle(title: string): string {
-  return extractInlineText(title)
-    .replace(/[`*_~]/g, "")
-    .replace(INVISIBLE_CHARACTER, "")
-    .replace(BRAILLE_BLANK, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .toLowerCase();
-}
-
-function parseAtxHeading(line: string): { level: number; title: string } | null {
-  const match = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$/.exec(line);
-  if (match === null) {
-    return null;
-  }
-  const level = (match[1] as string).length;
-  let title = match[2] ?? "";
-  if (/^#+$/.test(title)) {
-    title = "";
-  } else {
-    title = title.replace(/[ \t]+#+[ \t]*$/, "").trim();
-  }
-  return { level, title };
-}
-
-function stripContainerPrefixes(line: string): string {
-  let rest = line;
-  for (;;) {
-    const quote = /^[ \t]*>[ \t]?/.exec(rest);
-    if (quote !== null) {
-      rest = rest.slice(quote[0].length);
-      continue;
-    }
-    const list = /^[ \t]*(?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$)/.exec(rest);
-    if (list !== null && list[0].length > 0) {
-      rest = rest.slice(list[0].length);
-      continue;
-    }
-    return rest;
-  }
-}
-
-function stripInlineCode(line: string): string {
+function renderInline(text: string): string {
   let result = "";
   let index = 0;
-  while (index < line.length) {
-    if (line[index] !== "`") {
-      result += line[index];
-      index += 1;
-      continue;
-    }
-    let openingRun = 1;
-    while (line[index + openingRun] === "`") {
-      openingRun += 1;
-    }
-    let search = index + openingRun;
-    let closing = -1;
-    while (search < line.length) {
-      if (line[search] !== "`") {
-        search += 1;
+  while (index < text.length) {
+    if (text[index] === "`") {
+      const run = backtickRunLength(text, index);
+      const closing = findClosingBackticks(text, index + run, run);
+      if (closing !== -1) {
+        result += renderCodeSpan(text.slice(index + run, closing));
+        index = closing + run;
         continue;
       }
-      let run = 1;
-      while (line[search + run] === "`") {
-        run += 1;
-      }
-      if (run === openingRun) {
-        closing = search;
-        break;
-      }
-      search += run;
-    }
-    if (closing === -1) {
-      result += line.slice(index, index + openingRun);
-      index += openingRun;
+      result += "\\`".repeat(run);
+      index += run;
       continue;
     }
-    const spanEnd = closing + openingRun;
-    result += " ".repeat(spanEnd - index);
-    index = spanEnd;
+    let next = index;
+    while (next < text.length && text[next] !== "`") {
+      next += 1;
+    }
+    result += escapeInlineText(text.slice(index, next));
+    index = next;
   }
   return result;
 }
 
-function openingFence(line: string): { fence: Fence; info: string } | null {
-  const match = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-  if (match === null) {
-    return null;
+function escapeBlockStart(rendered: string): string {
+  if (rendered.startsWith("-") || rendered.startsWith("+") || rendered.startsWith("=")) {
+    return `\\${rendered}`;
   }
-  const marker = match[1] as string;
-  return {
-    fence: { char: marker[0] as "`" | "~", length: marker.length },
-    info: match[2] ?? "",
-  };
+  const ordered = ORDERED_START.exec(rendered);
+  if (ordered !== null) {
+    return `${ordered[1]}\\${ordered[2]}${rendered.slice(ordered[0].length)}`;
+  }
+  return rendered;
 }
 
-function isClosingFence(line: string, fence: Fence): boolean {
-  const match = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
-  if (match === null) {
-    return false;
+function renderBlock(block: NotesBlock): string {
+  if (block.kind === "paragraph") {
+    return block.lines.map((line) => escapeBlockStart(renderInline(line))).join("\n");
   }
-  const marker = match[1] as string;
-  return marker[0] === fence.char && marker.length >= fence.length;
+  if (block.kind === "list") {
+    return block.items
+      .map((item) => {
+        const marker = item.ordered ? `${item.number}. ` : "- ";
+        return `${marker}${escapeBlockStart(renderInline(item.text))}`;
+      })
+      .join("\n");
+  }
+  const maxRun = block.lines.reduce((max, line) => Math.max(max, maxBacktickRun(line)), 0);
+  const fence = "`".repeat(Math.max(3, maxRun + 1));
+  return [`${fence}${block.info}`, ...block.lines, fence].join("\n");
 }
 
-function scanNotes(lines: readonly string[]): { headings: Heading[] } | { error: string } {
-  const headings: Heading[] = [];
-  let fence: Fence | null = null;
-  let previousIsSetextParagraph = false;
-
-  for (const [lineIndex, line] of lines.entries()) {
-    if (fence !== null) {
-      if (isClosingFence(line, fence)) {
-        fence = null;
-        previousIsSetextParagraph = false;
-      }
-      continue;
-    }
-
-    const opening = openingFence(line);
-    if (opening !== null) {
-      if (opening.fence.char === "`" && opening.info.includes("`")) {
-        return {
-          error:
-            "Notes contain an invalid fenced code block: a backtick fence info string cannot contain a backtick.",
-        };
-      }
-      fence = opening.fence;
-      previousIsSetextParagraph = false;
-      continue;
-    }
-
-    const stripped = stripContainerPrefixes(line);
-    if (stripped !== line) {
-      const nestedOpening = openingFence(stripped);
-      if (nestedOpening !== null) {
-        return {
-          error:
-            "Notes must not contain fenced code blocks inside blockquotes or list items; use a top-level fenced code block.",
-        };
-      }
-    }
-    if (/^(?: {4,}|\t)/.test(line) && /^\s*(?:`{3,}|~{3,})/.test(line)) {
-      return {
-        error: "Notes must not contain indented fences; use a top-level fenced code block.",
-      };
-    }
-
-    const withoutInlineCode = stripInlineCode(line);
-    if (withoutInlineCode.includes("<!--") || withoutInlineCode.includes("-->")) {
-      return {
-        error:
-          "Notes must not contain HTML comments; they can hide required sections and evidence.",
-      };
-    }
-    if (FOOTNOTE_DEFINITION.test(stripped)) {
-      return {
-        error:
-          "Notes must not contain footnote definitions; they can render headings and content outside the required sections.",
-      };
-    }
-    if (RAW_HTML_TAG.test(withoutInlineCode) || RAW_HTML_BLOCK_START.test(stripped)) {
-      return {
-        error:
-          "Notes must not contain raw HTML; use inline code for HTML examples so sections render as plain Markdown.",
-      };
-    }
-
-    if (SETEXT_UNDERLINE.test(stripped)) {
-      if (previousIsSetextParagraph) {
-        return {
-          error:
-            "Notes must not use setext headings; use top-level '##' ATX headings for required sections.",
-        };
-      }
-      previousIsSetextParagraph = false;
-      continue;
-    }
-
-    const topHeading = parseAtxHeading(line);
-    const nestedHeading = stripped !== line ? parseAtxHeading(stripped) : null;
-    const heading = topHeading ?? nestedHeading;
-    const anyIndentHeading = ANY_INDENT_ATX_HEADING.exec(line);
-    if (
-      (heading !== null &&
-        heading.level <= 2 &&
-        normalizeHeadingTitle(heading.title) === normalizeHeadingTitle(GENERATED_SECTION)) ||
-      (anyIndentHeading !== null &&
-        normalizeHeadingTitle((anyIndentHeading[1] ?? "").replace(/[ \t]+#+[ \t]*$/, "")) ===
-          normalizeHeadingTitle(GENERATED_SECTION))
-    ) {
-      return {
-        error: `Notes must not contain a '## ${GENERATED_SECTION}' section; it is generated from verification evidence.`,
-      };
-    }
-    if (heading !== null) {
-      if (topHeading !== null) {
-        headings.push({
-          lineIndex,
-          level: topHeading.level,
-          title: topHeading.title,
-        });
-      }
-      previousIsSetextParagraph = false;
-      continue;
-    }
-
-    previousIsSetextParagraph = line.trim().length > 0;
-  }
-
-  if (fence !== null) {
-    return {
-      error:
-        "Notes contain an unclosed fenced code block; close it so the generated verification evidence section renders.",
-    };
-  }
-
-  return { headings };
-}
-
-function sectionIsEmpty(
-  lines: readonly string[],
-  headings: readonly Heading[],
-  heading: Heading,
-): boolean {
-  const next = headings.find(
-    (candidate) => candidate.lineIndex > heading.lineIndex && candidate.level <= 2,
-  );
-  const end = next === undefined ? lines.length : next.lineIndex;
-  const content = lines
-    .slice(heading.lineIndex + 1, end)
-    .join("\n")
-    .trim();
-  return content.length === 0;
+function renderSection(blocks: readonly NotesBlock[]): string {
+  return blocks.map(renderBlock).join("\n\n");
 }
 
 export function validatePrNotes(notes: string): ValidatePrNotesResult {
   const normalized = normalizeNotes(notes);
-  const lines = normalized.length === 0 ? [] : normalized.split("\n");
-  const scanned = scanNotes(lines);
-  if ("error" in scanned) {
-    return { ok: false, error: scanned.error };
+  const parsed = parseNotes(normalized);
+  if (!parsed.ok) {
+    return { ok: false, error: parsed.error };
   }
-  const headings = scanned.headings;
-
-  for (const required of REQUIRED_SECTIONS) {
-    const heading = headings.find(
-      (candidate) => candidate.level === 2 && candidate.title === required,
-    );
-    if (heading === undefined) {
-      return {
-        ok: false,
-        error: `Notes must contain a top-level '## ${required}' section.`,
-      };
-    }
-    if (sectionIsEmpty(lines, headings, heading)) {
-      return {
-        ok: false,
-        error: `Notes section '${required}' must not be empty.`,
-      };
-    }
-  }
-
   return { ok: true, notes: normalized };
 }
 
@@ -609,12 +381,19 @@ function escapeMarkdownInlineText(text: string): string {
 }
 
 export function renderStoryPullRequestBody(input: RenderStoryPullRequestBodyInput): string {
-  const validated = validatePrNotes(input.notes);
-  if (!validated.ok) {
-    throw new Error(validated.error);
+  const normalized = normalizeNotes(input.notes);
+  const parsed = parseNotes(normalized);
+  if (!parsed.ok) {
+    throw new Error(parsed.error);
   }
   const lines = [
-    validated.notes,
+    "## Implementation notes",
+    "",
+    renderSection(parsed.sections.implementation),
+    "",
+    "## Acceptance criteria mapping",
+    "",
+    renderSection(parsed.sections.acceptance),
     "",
     `## ${GENERATED_SECTION}`,
     "",

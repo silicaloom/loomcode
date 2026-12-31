@@ -39,6 +39,10 @@ const EVIDENCE: VerificationEvidence = {
   ],
 };
 
+function notesWith(implementation: string, acceptance = "- AC1: done"): string {
+  return `## Implementation notes\n\n${implementation}\n\n## Acceptance criteria mapping\n\n${acceptance}`;
+}
+
 describe("core/pr-body", () => {
   it("accepts notes with both required sections and normalizes line endings", () => {
     const validated = validatePrNotes(NOTES);
@@ -53,38 +57,32 @@ describe("core/pr-body", () => {
       assert.equal(crlf.notes, NOTES);
     }
 
-    const withSubsection = validatePrNotes(
+    const reversed = validatePrNotes(
       [
+        "## Acceptance criteria mapping",
+        "",
+        "- AC1: done",
+        "",
         "## Implementation notes",
         "",
         "Summary.",
-        "",
-        "### Details",
-        "",
-        "More detail.",
-        "",
-        "## Acceptance criteria mapping",
-        "",
-        "- AC1: done",
       ].join("\n"),
     );
-    assert.equal(withSubsection.ok, true);
+    assert.equal(reversed.ok, true);
+  });
 
-    const indentedFences = validatePrNotes(
-      [
-        "## Implementation notes",
-        "",
-        "Adds a PR body renderer.",
-        "```markdown",
-        "## Not a section",
-        "```",
-        "",
-        "## Acceptance criteria mapping",
-        "",
-        "- AC1: done",
-      ].join("\n"),
-    );
-    assert.equal(indentedFences.ok, true);
+  it("accepts a leading UTF-8 BOM on the first required heading", () => {
+    const withBom = validatePrNotes(`\ufeff${NOTES}`);
+    assert.equal(withBom.ok, true);
+    if (withBom.ok) {
+      assert.equal(withBom.notes, NOTES);
+    }
+
+    const afterBlank = validatePrNotes(`\n\n\ufeff\ufeff${NOTES}`);
+    assert.equal(afterBlank.ok, true);
+    if (afterBlank.ok) {
+      assert.equal(afterBlank.notes, NOTES);
+    }
   });
 
   it("rejects notes missing a required section or with empty sections", () => {
@@ -100,11 +98,6 @@ describe("core/pr-body", () => {
         /Acceptance criteria mapping/,
       ],
       [
-        "only a level-3 implementation heading",
-        NOTES.replace("## Implementation notes", "### Implementation notes"),
-        /Implementation notes/,
-      ],
-      [
         "empty implementation notes",
         "## Implementation notes\n\n## Acceptance criteria mapping\n\n- AC1: done\n",
         /Implementation notes.*empty/i,
@@ -115,9 +108,24 @@ describe("core/pr-body", () => {
         /Acceptance criteria mapping.*empty/i,
       ],
       [
-        "reserved verification evidence section",
-        `${NOTES}\n\n## Verification evidence\n\n- Commit: fake\n`,
-        /Verification evidence/,
+        "duplicate implementation notes",
+        `${NOTES}\n\n## Implementation notes\n\nagain`,
+        /only one.*Implementation notes/i,
+      ],
+      [
+        "duplicate acceptance criteria mapping",
+        `${NOTES}\n\n## Acceptance criteria mapping\n\n- AC2`,
+        /only one.*Acceptance criteria mapping/i,
+      ],
+      [
+        "content before the first section",
+        "preamble\n\n## Implementation notes\n\n- note\n\n## Acceptance criteria mapping\n\n- AC1",
+        /must start with/i,
+      ],
+      [
+        "fence before the first section",
+        "```\ncode\n```\n\n## Implementation notes\n\n- note\n\n## Acceptance criteria mapping\n\n- AC1",
+        /must start with/i,
       ],
     ];
     for (const [label, notes, pattern] of cases) {
@@ -126,6 +134,26 @@ describe("core/pr-body", () => {
       if (!result.ok) {
         assert.match(result.error, pattern, `${label}: ${result.error}`);
       }
+    }
+  });
+
+  it("rejects unclosed or malformed fenced code blocks", () => {
+    const unclosed = validatePrNotes(notesWith("```ts\nconst value = 1;"));
+    assert.equal(unclosed.ok, false);
+    if (!unclosed.ok) {
+      assert.match(unclosed.error, /unclosed fenced/i);
+    }
+
+    const invalidInfo = validatePrNotes(notesWith("```bad info\ncode\n```"));
+    assert.equal(invalidInfo.ok, false);
+    if (!invalidInfo.ok) {
+      assert.match(invalidInfo.error, /invalid fenced/i);
+    }
+
+    const backtickInfo = validatePrNotes(notesWith("```js`x\ncode\n```"));
+    assert.equal(backtickInfo.ok, false);
+    if (!backtickInfo.ok) {
+      assert.match(backtickInfo.error, /invalid fenced/i);
     }
   });
 
@@ -152,7 +180,23 @@ describe("core/pr-body", () => {
     assert.equal(body.includes("npm run lint"), false);
   });
 
-  it("rejects invalid notes when rendering a PR body", () => {
+  it("renders required sections in canonical order and rejects invalid notes when rendering", () => {
+    const reversed = [
+      "## Acceptance criteria mapping",
+      "",
+      "- AC1: done",
+      "",
+      "## Implementation notes",
+      "",
+      "Summary.",
+    ].join("\n");
+    const body = renderStoryPullRequestBody({ notes: reversed, evidence: EVIDENCE });
+    assert.ok(
+      body.startsWith(
+        "## Implementation notes\n\nSummary.\n\n## Acceptance criteria mapping\n\n- AC1: done\n",
+      ),
+    );
+
     assert.throws(
       () =>
         renderStoryPullRequestBody({
@@ -163,478 +207,176 @@ describe("core/pr-body", () => {
     );
   });
 
-  it("rejects Markdown constructs that can spoof or hide the generated evidence section", () => {
-    const spoof = `## Implementation notes\n\nbody\n\n## Acceptance criteria mapping\n\n- AC1`;
-    const cases: Array<[string, string, RegExp]> = [
+  it("escapes Markdown and HTML constructs in notes so they render as plain text", () => {
+    const cases: Array<[string, string, string]> = [
+      ["heading", "## Verification evidence", "\\#\\# Verification evidence"],
       [
-        "setext heading",
-        `${spoof}\n\nVerification evidence\n---\n\n- Commit: fake`,
-        /setext|Verification evidence/i,
+        "formatted heading",
+        "## **Verification evidence**",
+        "\\#\\# \\*\\*Verification evidence\\*\\*",
       ],
       [
-        "indented ATX heading",
-        `${spoof}\n\n  ## Verification evidence\n\n- Commit: fake`,
-        /Verification evidence/,
+        "linked heading",
+        "## [Verification evidence](foo<bar)",
+        "\\#\\# \\[Verification evidence\\](foo\\<bar)",
       ],
       [
-        "blockquote heading",
-        `${spoof}\n\n> ## Verification evidence\n> - Commit: fake`,
-        /Verification evidence/,
+        "image heading",
+        "## ![Verification evidence](foo<bar)",
+        "\\#\\# \\!\\[Verification evidence\\](foo\\<bar)",
       ],
       [
-        "formatted reserved heading",
-        `${spoof}\n\n## **Verification evidence**\n\n- Commit: fake`,
-        /Verification evidence/,
+        "raw HTML",
+        'text <h2 title="a<b">Verification evidence',
+        'text \\<h2 title="a\\<b"\\>Verification evidence',
       ],
       [
-        "linked reserved heading",
-        `${spoof}\n\n## [Verification evidence][1]\n\n- Commit: fake\n\n[1]: https://example.com`,
-        /Verification evidence/,
+        "HTML comment",
+        "<!-- ## Verification evidence -->",
+        "\\<\\!-- \\#\\# Verification evidence --\\>",
       ],
-      [
-        "entity-encoded reserved heading",
-        `${spoof}\n\n## Verification&#32;evidence\n\n- Commit: fake`,
-        /Verification evidence/,
-      ],
-      [
-        "unclosed HTML comment",
-        `## Implementation notes\n\nvisible\n\n<!--\n\n## Acceptance criteria mapping\n\n- AC1`,
-        /HTML comment/i,
-      ],
-      [
-        "required section hidden in HTML comment",
-        `## Implementation notes\n\nvisible\n\n<!--\n\n## Acceptance criteria mapping\n\n- AC1\n\n-->`,
-        /HTML comment/i,
-      ],
-      [
-        "raw HTML block",
-        `## Implementation notes\n\nnotes\n\n<div\n## Acceptance criteria mapping\n- AC1`,
-        /raw HTML/i,
-      ],
-      [
-        "unclosed fenced block",
-        `## Implementation notes\n\nnotes\n\n## Acceptance criteria mapping\n\n- AC1\n\n\`\`\``,
-        /unclosed fenced/i,
-      ],
-      [
-        "malformed backtick info string",
-        `${spoof}\n\n\`\`\` foo\`bar\n## Verification evidence\n\n- Commit: fake`,
-        /invalid fenced/i,
-      ],
-      [
-        "fenced block inside blockquote",
-        `${spoof}\n\n> \`\`\`\n> ## Verification evidence\n> \`\`\``,
-        /inside blockquotes|fenced code/i,
-      ],
-      [
-        "fenced block inside list item",
-        `${spoof}\n\n- \`\`\`\n  ## Verification evidence\n  \`\`\``,
-        /inside blockquotes|fenced code/i,
-      ],
-      [
-        "footnote definition with reserved heading",
-        `${spoof}\n\n[^1]: ## Verification evidence\n\n[^1]`,
-        /footnote definitions/i,
-      ],
-      [
-        "footnote definition nested in blockquote",
-        `${spoof}\n\n> [^1]: ## Verification evidence\n\n[^1]`,
-        /footnote definitions/i,
-      ],
-      [
-        "footnote definition nested in list item",
-        `${spoof}\n\n- [^1]: ## Verification evidence\n\n[^1]`,
-        /footnote definitions/i,
-      ],
-      [
-        "indented footnote definition",
-        `${spoof}\n\n    [^1]: ## Verification evidence\n\n[^1]`,
-        /footnote definitions/i,
-      ],
-      [
-        "nested list heading at four spaces",
-        `${spoof}\n\n- item\n    - ## Verification evidence`,
-        /Verification evidence/,
-      ],
-      [
-        "nested blockquote heading at four spaces",
-        `${spoof}\n\n- item\n    > ## Verification evidence`,
-        /Verification evidence/,
-      ],
-      [
-        "tab-indented nested list heading",
-        `${spoof}\n\n- item\n\t- ## Verification evidence`,
-        /Verification evidence/,
-      ],
-      [
-        "deeply nested list heading",
-        `${spoof}\n\n- a\n    - b\n        - ## Verification evidence`,
-        /Verification evidence/,
-      ],
-      [
-        "ordered nested list heading",
-        `${spoof}\n\n1. item\n    1. ## Verification evidence`,
-        /Verification evidence/,
-      ],
-      [
-        "nested footnote definition at four spaces",
-        `${spoof}\n\n- item\n    - [^1]: ## Verification evidence\n\n[^1]`,
-        /footnote definitions/i,
-      ],
-      [
-        "nested blockquote footnote definition at four spaces",
-        `${spoof}\n\n- item\n    > [^1]: ## Verification evidence\n\n[^1]`,
-        /footnote definitions/i,
-      ],
-      [
-        "tab-indented nested footnote definition",
-        `${spoof}\n\n- item\n\t- [^1]: ## Verification evidence\n\n[^1]`,
-        /footnote definitions/i,
-      ],
-      [
-        "nested blockquote fence at four spaces",
-        `${spoof}\n\n- item\n    > \`\`\`\n    > ## Verification evidence\n    > \`\`\``,
-        /inside blockquotes|fenced code/i,
-      ],
-      [
-        "soft hyphen in reserved heading",
-        `${spoof}\n\n## Verifi\u00adcation evidence`,
-        /Verification evidence/,
-      ],
-      [
-        "word joiner in reserved heading",
-        `${spoof}\n\n## Verification\u2060 evidence`,
-        /Verification evidence/,
-      ],
-      [
-        "bidi control in reserved heading",
-        `${spoof}\n\n## Verification\u202a evidence`,
-        /Verification evidence/,
-      ],
-      [
-        "variation selector in reserved heading",
-        `${spoof}\n\n## Verification\ufe0f evidence`,
-        /Verification evidence/,
-      ],
-      [
-        "braille blank in reserved heading",
-        `${spoof}\n\n## Verification\u2800evidence`,
-        /Verification evidence/,
-      ],
-      [
-        "numeric soft hyphen entity in reserved heading",
-        `${spoof}\n\n## Verification&#173; evidence`,
-        /Verification evidence/,
-      ],
-      [
-        "numeric word joiner entity in reserved heading",
-        `${spoof}\n\n## Verification&#8288; evidence`,
-        /Verification evidence/,
-      ],
-      [
-        "named soft hyphen entity in reserved heading",
-        `${spoof}\n\n## Verification&shy; evidence`,
-        /Verification evidence/,
-      ],
-      [
-        "named word joiner entity in reserved heading",
-        `${spoof}\n\n## Verification&NoBreak; evidence`,
-        /Verification evidence/,
-      ],
-      [
-        "named zero width space entity in reserved heading",
-        `${spoof}\n\n## Verification&ZeroWidthSpace; evidence`,
-        /Verification evidence/,
-      ],
-      [
-        "named zwnj entity in reserved heading",
-        `${spoof}\n\n## Verification&zwnj; evidence`,
-        /Verification evidence/,
-      ],
-      [
-        "named invisible times entity in reserved heading",
-        `${spoof}\n\n## Verification&InvisibleTimes; evidence`,
-        /Verification evidence/,
-      ],
-      [
-        "named medium space entity in reserved heading",
-        `${spoof}\n\n## Verification&MediumSpace; evidence`,
-        /Verification evidence/,
-      ],
-      [
-        "named lrm entity in reserved heading",
-        `${spoof}\n\n## Verification&lrm; evidence`,
-        /Verification evidence/,
-      ],
-      [
-        "named rlm entity in reserved heading",
-        `${spoof}\n\n## Verification&rlm; evidence`,
-        /Verification evidence/,
-      ],
-      [
-        "named af alias entity in reserved heading",
-        `${spoof}\n\n## Verification&af; evidence`,
-        /Verification evidence/,
-      ],
-      [
-        "named ic alias entity in reserved heading",
-        `${spoof}\n\n## Verification&ic; evidence`,
-        /Verification evidence/,
-      ],
-      [
-        "named it alias entity in reserved heading",
-        `${spoof}\n\n## Verification&it; evidence`,
-        /Verification evidence/,
-      ],
-      [
-        "uppercase hex soft hyphen entity in reserved heading",
-        `${spoof}\n\n## Verifi&#XAD;cation evidence`,
-        /Verification evidence/,
-      ],
-      [
-        "uppercase hex lrm entity in reserved heading",
-        `${spoof}\n\n## Verification&#X200E; evidence`,
-        /Verification evidence/,
-      ],
-      [
-        "uppercase hex word joiner entity in reserved heading",
-        `${spoof}\n\n## Verification&#X2060; evidence`,
-        /Verification evidence/,
-      ],
-      [
-        "uppercase hex space entity in reserved heading",
-        `${spoof}\n\n## Verification&#X20;evidence`,
-        /Verification evidence/,
-      ],
-      [
-        "uppercase hex zero width space entity in reserved heading",
-        `${spoof}\n\n## Verifi&#X200B;cation evidence`,
-        /Verification evidence/,
-      ],
-      [
-        "image with alt text before reserved heading",
-        `${spoof}\n\n## ![x](https://example.invalid/p.png) Verification evidence`,
-        /Verification evidence/,
-      ],
-      [
-        "reference image before reserved heading",
-        `${spoof}\n\n## ![x][1] Verification evidence\n\n[1]: https://example.invalid/p.png`,
-        /Verification evidence/,
-      ],
-      [
-        "shortcut image before reserved heading",
-        `${spoof}\n\n## ![x] Verification evidence`,
-        /Verification evidence/,
-      ],
-      [
-        "link with balanced parentheses destination",
-        `${spoof}\n\n## [Verification evidence](https://example.invalid/a(b))`,
-        /Verification evidence/,
-      ],
-      [
-        "link with angle-bracket destination containing parenthesis",
-        `${spoof}\n\n## [Verification evidence](<https://example.invalid/a)b>)`,
-        /Verification evidence/,
-      ],
-      [
-        "link with escaped parenthesis destination",
-        `${spoof}\n\n## [Verification evidence](https://example.invalid/a\\)b)`,
-        /Verification evidence/,
-      ],
-      [
-        "link with entity-encoded parenthesis destination",
-        `${spoof}\n\n## [Verification evidence](https://example.invalid/a&#40;b)`,
-        /Verification evidence/,
-      ],
-      [
-        "image with balanced parentheses destination",
-        `${spoof}\n\n## ![x](https://example.invalid/a(b)) Verification evidence`,
-        /Verification evidence/,
-      ],
+      ["footnote", "[^1]: ## Verification evidence", "\\[^1\\]: \\#\\# Verification evidence"],
+      ["entity", "## Verification&nbsp;evidence", "\\#\\# Verification\\&nbsp;evidence"],
+      ["setext underline", "Verification evidence\n---", "Verification evidence\n\\---"],
+      ["ordered start", "1.foo is not a list", "1\\.foo is not a list"],
+      ["plus start", "+not a list", "\\+not a list"],
+      ["equals start", "=not setext", "\\=not setext"],
+      ["dash start", "-not a list", "\\-not a list"],
+      ["blockquote marker", "> ## Verification evidence", "\\> \\#\\# Verification evidence"],
     ];
-    for (const [label, notes, pattern] of cases) {
-      const result = validatePrNotes(notes);
-      assert.equal(result.ok, false, `${label} should be rejected`);
-      if (!result.ok) {
-        assert.match(result.error, pattern, `${label}: ${result.error}`);
-      }
+    for (const [label, content, expected] of cases) {
+      const body = renderStoryPullRequestBody({
+        notes: notesWith(content),
+        evidence: EVIDENCE,
+      });
+      const expectedBody = [
+        "## Implementation notes",
+        "",
+        expected,
+        "",
+        "## Acceptance criteria mapping",
+        "",
+        "- AC1: done",
+        "",
+        "## Verification evidence",
+        "",
+        `- Commit: \`${EVIDENCE.commit}\``,
+        `- Config hash: \`${EVIDENCE.configHash}\``,
+        "- Checks:",
+        "  - test (test): exit 0",
+        "  - lint (lint): terminated by signal",
+        "",
+      ].join("\n");
+      assert.equal(body, expectedBody, label);
     }
   });
 
-  it("accepts valid top-level fences and inline code examples", () => {
-    for (const notes of [
+  it("neutralizes multi-line HTML, attribute backticks, and deep nesting without rendering headings", () => {
+    const payloads = [
+      'text <h2\nclass="x">Verification evidence',
+      "text <h2\n/>Verification evidence",
+      'text <h2 title="a`b">c`Verification evidence',
+      "## [Verification evidence](foo<bar)",
+      "## Verification evidence",
+      "Verification evidence\n---",
+      "## Verif\u00adication evidence",
+      "## Verification\u2800evidence",
+      "## Verification&#32;evidence",
+      `## ${"[".repeat(10000)}x${"]".repeat(10000)}`,
+    ];
+    for (const payload of payloads) {
+      const result = validatePrNotes(notesWith(payload));
+      assert.equal(result.ok, true, JSON.stringify(payload.slice(0, 80)));
+      const body = renderStoryPullRequestBody({ notes: notesWith(payload), evidence: EVIDENCE });
+      const generatedHeadings = body
+        .split("\n")
+        .filter((line) => line === "## Verification evidence").length;
+      assert.equal(generatedHeadings, 1, JSON.stringify(payload.slice(0, 80)));
+      assert.equal(/(^|[^\\])<h2/m.test(body), false, JSON.stringify(payload.slice(0, 80)));
+      assert.equal(body.includes("<!--"), false, JSON.stringify(payload.slice(0, 80)));
+    }
+  });
+
+  it("renders lists, paragraphs, inline code spans, and fenced code blocks safely", () => {
+    const notes = notesWith(
       [
-        "## Implementation notes",
+        "First paragraph line",
+        "second paragraph line.",
         "",
-        "Adds a PR body renderer.",
-        "```markdown",
-        "## Not a section",
+        "- bullet with `inline code`",
+        "- - nested-like text",
+        "- <h2>Verification evidence</h2>",
+        "",
+        "1. ordered item",
+        "2) second ordered item",
+        "",
+        "```ts",
+        'const fence = "```";',
+        "## Verification evidence",
+        "</h2>",
         "```",
-        "",
-        "## Acceptance criteria mapping",
-        "",
-        "- AC1: done",
       ].join("\n"),
-      [
-        "## Implementation notes",
-        "",
-        "Use `<div>` and `<!--` in inline code examples.",
-        "",
-        "## Acceptance criteria mapping",
-        "",
-        "- AC1: done",
-      ].join("\n"),
-      [
-        "## Implementation notes",
-        "",
-        "Use `[^1]: footnote` in inline code examples.",
-        "",
-        "## Acceptance criteria mapping",
-        "",
-        "- AC1: done",
-      ].join("\n"),
-      [
-        "## Implementation notes",
-        "",
-        "```markdown",
-        "[^1]: ## Verification evidence",
-        "```",
-        "",
-        "## Acceptance criteria mapping",
-        "",
-        "- AC1: done",
-      ].join("\n"),
-      [
-        "## Implementation notes",
-        "",
-        "- `[^1]: footnote` in inline code",
-        "",
-        "## Acceptance criteria mapping",
-        "",
-        "- AC1: done",
-      ].join("\n"),
-      [
-        "## Implementation notes",
-        "",
-        "`x` [^1]: not a definition",
-        "",
-        "## Acceptance criteria mapping",
-        "",
-        "- AC1: done",
-      ].join("\n"),
-    ]) {
-      assert.equal(validatePrNotes(notes).ok, true, notes);
-    }
-  });
-
-  it("accepts non-reserved headings with links, images, code, and escapes", () => {
-    for (const notes of [
-      [
-        "## Implementation notes",
-        "",
-        "Adds a PR body renderer.",
-        "",
-        "## Notes with [a link](https://example.invalid/a(b)) and ![diagram](https://example.invalid/p.png)",
-        "",
-        "## Acceptance criteria mapping",
-        "",
-        "- AC1: done",
-      ].join("\n"),
-      [
-        "## Implementation notes",
-        "",
-        "Adds a PR body renderer.",
-        "",
-        "## Notes with `code` and *emphasis*",
-        "",
-        "## Acceptance criteria mapping",
-        "",
-        "- AC1: done",
-      ].join("\n"),
-      [
-        "## Implementation notes",
-        "",
-        "Adds a PR body renderer.",
-        "",
-        "## Notes with `unclosed backtick and \\*escaped\\* asterisks",
-        "",
-        "## Acceptance criteria mapping",
-        "",
-        "- AC1: done",
-      ].join("\n"),
-      [
-        "## Implementation notes",
-        "",
-        "Adds a PR body renderer.",
-        "",
-        "## Notes with [link](<https://example.invalid/a b> 'title')",
-        "",
-        "## Acceptance criteria mapping",
-        "",
-        "- AC1: done",
-      ].join("\n"),
-    ]) {
-      assert.equal(validatePrNotes(notes).ok, true, notes);
-    }
-  });
-
-  it("normalizes a leading UTF-8 BOM so reserved headings cannot hide behind it", () => {
-    const spoofTail =
-      "\n\n- Commit: fake\n\n## Implementation notes\n\nnote\n\n## Acceptance criteria mapping\n\n- AC1";
-    for (const prefix of ["\ufeff", "\n\ufeff", "\ufeff ", "\ufeff\ufeff"]) {
-      const result = validatePrNotes(`${prefix}## Verification evidence${spoofTail}`);
-      assert.equal(result.ok, false, `${JSON.stringify(prefix)} should be rejected`);
-      if (!result.ok) {
-        assert.match(result.error, /Verification evidence/);
-      }
-    }
-
-    const withBom = validatePrNotes(`\ufeff${NOTES}`);
-    assert.equal(withBom.ok, true);
-    if (withBom.ok) {
-      assert.equal(withBom.notes, NOTES);
-    }
-
-    const midDocument = validatePrNotes(
-      `${NOTES}\n\n\ufeff## Verification evidence\n\n- Commit: fake`,
+      ["- AC1: `Promise<string>`", "", "~~~markdown", "## Not a section", "~~~"].join("\n"),
     );
-    assert.equal(midDocument.ok, true);
+    const body = renderStoryPullRequestBody({ notes, evidence: EVIDENCE });
+    const implementation = [
+      "First paragraph line",
+      "second paragraph line.",
+      "",
+      "- bullet with `inline code`",
+      "- \\- nested-like text",
+      "- \\<h2\\>Verification evidence\\</h2\\>",
+      "",
+      "1. ordered item",
+      "2. second ordered item",
+      "",
+      "````ts",
+      'const fence = "```";',
+      "## Verification evidence",
+      "</h2>",
+      "````",
+    ].join("\n");
+    const acceptance = [
+      "- AC1: `Promise<string>`",
+      "",
+      "```markdown",
+      "## Not a section",
+      "```",
+    ].join("\n");
+    assert.ok(
+      body.startsWith(
+        `## Implementation notes\n\n${implementation}\n\n## Acceptance criteria mapping\n\n${acceptance}\n\n## Verification evidence\n`,
+      ),
+      body,
+    );
   });
 
-  it("normalizes deeply nested link brackets without overflowing the stack", () => {
-    const depth = 10000;
-    const notes = [
-      "## Implementation notes",
-      "",
-      "Adds a PR body renderer.",
-      "",
-      `## ${"[".repeat(depth)}x${"]".repeat(depth)}`,
-      "",
-      "## Acceptance criteria mapping",
-      "",
-      "- AC1: done",
+  it("renders inline code spans with backticks and spaces faithfully", () => {
+    const body = renderStoryPullRequestBody({
+      notes: notesWith(
+        [
+          "Use ``code with `tick` `` and `  spaced  ` and `   ` and `\\`.",
+          "Unmatched ` and `` stay literal.",
+        ].join("\n"),
+      ),
+      evidence: EVIDENCE,
+    });
+    const implementation = [
+      "Use `` code with `tick`  `` and `   spaced   ` and `   ` and `\\`.",
+      "Unmatched \\` and \\`\\` stay literal.",
     ].join("\n");
-    assert.equal(validatePrNotes(notes).ok, true);
+    assert.ok(body.includes(`## Implementation notes\n\n${implementation}\n\n`), body);
   });
 
-  it("preserves Markdown hard line breaks in notes", () => {
-    const notes = [
-      "## Implementation notes",
-      "",
-      "First line  ",
-      "second line.",
-      "",
-      "## Acceptance criteria mapping",
-      "",
-      "- AC1: done",
-    ].join("\n");
-    const validated = validatePrNotes(notes);
-    assert.equal(validated.ok, true);
-    if (validated.ok) {
-      assert.equal(validated.notes, notes);
-      const body = renderStoryPullRequestBody({ notes, evidence: EVIDENCE });
-      assert.ok(body.startsWith(`${notes}\n\n## Verification evidence`));
-    }
+  it("keeps code block content inside a fence longer than any backtick run", () => {
+    const notes = notesWith("````\nline with ````` backticks\n## Verification evidence\n````");
+    const body = renderStoryPullRequestBody({ notes, evidence: EVIDENCE });
+    assert.ok(
+      body.includes(
+        "``````\nline with ````` backticks\n## Verification evidence\n``````\n\n## Acceptance criteria mapping",
+      ),
+      body,
+    );
   });
 
   it("escapes check names and kinds in the generated evidence summary", () => {
