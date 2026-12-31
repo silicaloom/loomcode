@@ -296,6 +296,111 @@ describe("core/pr-body", () => {
         `${spoof}\n\n- item\n    > \`\`\`\n    > ## Verification evidence\n    > \`\`\``,
         /inside blockquotes|fenced code/i,
       ],
+      [
+        "soft hyphen in reserved heading",
+        `${spoof}\n\n## Verifi\u00adcation evidence`,
+        /Verification evidence/,
+      ],
+      [
+        "word joiner in reserved heading",
+        `${spoof}\n\n## Verification\u2060 evidence`,
+        /Verification evidence/,
+      ],
+      [
+        "bidi control in reserved heading",
+        `${spoof}\n\n## Verification\u202a evidence`,
+        /Verification evidence/,
+      ],
+      [
+        "variation selector in reserved heading",
+        `${spoof}\n\n## Verification\ufe0f evidence`,
+        /Verification evidence/,
+      ],
+      [
+        "braille blank in reserved heading",
+        `${spoof}\n\n## Verification\u2800evidence`,
+        /Verification evidence/,
+      ],
+      [
+        "numeric soft hyphen entity in reserved heading",
+        `${spoof}\n\n## Verification&#173; evidence`,
+        /Verification evidence/,
+      ],
+      [
+        "numeric word joiner entity in reserved heading",
+        `${spoof}\n\n## Verification&#8288; evidence`,
+        /Verification evidence/,
+      ],
+      [
+        "named soft hyphen entity in reserved heading",
+        `${spoof}\n\n## Verification&shy; evidence`,
+        /Verification evidence/,
+      ],
+      [
+        "named word joiner entity in reserved heading",
+        `${spoof}\n\n## Verification&NoBreak; evidence`,
+        /Verification evidence/,
+      ],
+      [
+        "named zero width space entity in reserved heading",
+        `${spoof}\n\n## Verification&ZeroWidthSpace; evidence`,
+        /Verification evidence/,
+      ],
+      [
+        "named zwnj entity in reserved heading",
+        `${spoof}\n\n## Verification&zwnj; evidence`,
+        /Verification evidence/,
+      ],
+      [
+        "named invisible times entity in reserved heading",
+        `${spoof}\n\n## Verification&InvisibleTimes; evidence`,
+        /Verification evidence/,
+      ],
+      [
+        "named medium space entity in reserved heading",
+        `${spoof}\n\n## Verification&MediumSpace; evidence`,
+        /Verification evidence/,
+      ],
+      [
+        "image with alt text before reserved heading",
+        `${spoof}\n\n## ![x](https://example.invalid/p.png) Verification evidence`,
+        /Verification evidence/,
+      ],
+      [
+        "reference image before reserved heading",
+        `${spoof}\n\n## ![x][1] Verification evidence\n\n[1]: https://example.invalid/p.png`,
+        /Verification evidence/,
+      ],
+      [
+        "shortcut image before reserved heading",
+        `${spoof}\n\n## ![x] Verification evidence`,
+        /Verification evidence/,
+      ],
+      [
+        "link with balanced parentheses destination",
+        `${spoof}\n\n## [Verification evidence](https://example.invalid/a(b))`,
+        /Verification evidence/,
+      ],
+      [
+        "link with angle-bracket destination containing parenthesis",
+        `${spoof}\n\n## [Verification evidence](<https://example.invalid/a)b>)`,
+        /Verification evidence/,
+      ],
+      [
+        "link with escaped parenthesis destination",
+        `${spoof}\n\n## [Verification evidence](https://example.invalid/a\\)b)`,
+        /Verification evidence/,
+      ],
+      [
+        "link with entity-encoded parenthesis destination",
+        `${spoof}\n\n## [Verification evidence](https://example.invalid/a&#40;b)`,
+        /Verification evidence/,
+      ],
+      [
+        "image with balanced parentheses destination",
+        `${spoof}\n\n## ![x](https://example.invalid/a(b)) Verification evidence`,
+        /Verification evidence/,
+      ],
     ];
     for (const [label, notes, pattern] of cases) {
       const result = validatePrNotes(notes);
@@ -362,6 +467,57 @@ describe("core/pr-body", () => {
         "## Implementation notes",
         "",
         "`x` [^1]: not a definition",
+        "",
+        "## Acceptance criteria mapping",
+        "",
+        "- AC1: done",
+      ].join("\n"),
+    ]) {
+      assert.equal(validatePrNotes(notes).ok, true, notes);
+    }
+  });
+
+  it("accepts non-reserved headings with links, images, code, and escapes", () => {
+    for (const notes of [
+      [
+        "## Implementation notes",
+        "",
+        "Adds a PR body renderer.",
+        "",
+        "## Notes with [a link](https://example.invalid/a(b)) and ![diagram](https://example.invalid/p.png)",
+        "",
+        "## Acceptance criteria mapping",
+        "",
+        "- AC1: done",
+      ].join("\n"),
+      [
+        "## Implementation notes",
+        "",
+        "Adds a PR body renderer.",
+        "",
+        "## Notes with `code` and *emphasis*",
+        "",
+        "## Acceptance criteria mapping",
+        "",
+        "- AC1: done",
+      ].join("\n"),
+      [
+        "## Implementation notes",
+        "",
+        "Adds a PR body renderer.",
+        "",
+        "## Notes with `unclosed backtick and \\*escaped\\* asterisks",
+        "",
+        "## Acceptance criteria mapping",
+        "",
+        "- AC1: done",
+      ].join("\n"),
+      [
+        "## Implementation notes",
+        "",
+        "Adds a PR body renderer.",
+        "",
+        "## Notes with [link](<https://example.invalid/a b> 'title')",
         "",
         "## Acceptance criteria mapping",
         "",

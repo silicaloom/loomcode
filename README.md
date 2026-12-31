@@ -124,8 +124,10 @@ EOF
 `## Verification evidence` section (commit SHA, config hash, and per-check
 results) to the pull request body. Notes that contain that heading in any
 level-1/level-2 form (including indented, setext, blockquoted or list-nested
-headings), footnote definitions, unclosed or malformed fences, nested fences,
-HTML comments or raw HTML are rejected so evidence cannot be spoofed or hidden;
+headings, and forms using formatting, links, images, HTML entities or invisible
+Unicode characters), footnote definitions, unclosed or malformed fences, nested
+fences, HTML comments or raw HTML are rejected so evidence cannot be spoofed or
+hidden;
 use inline code for HTML, footnote or fenced-code examples, and for
 angle-bracket prose such as `Promise<string>` that Markdown would otherwise
 parse as raw HTML. Check names and kinds in the generated summary

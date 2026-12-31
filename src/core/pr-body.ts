@@ -46,31 +46,287 @@ interface Fence {
   length: number;
 }
 
-function decodeHtmlEntities(text: string): string {
-  return text
-    .replace(/&#x([0-9a-fA-F]+);/g, (match, hex: string) => {
-      const codePoint = Number.parseInt(hex, 16);
-      return Number.isFinite(codePoint) && codePoint <= 0x10ffff
-        ? String.fromCodePoint(codePoint)
-        : match;
-    })
-    .replace(/&#(\d+);/g, (match, decimal: string) => {
-      const codePoint = Number.parseInt(decimal, 10);
-      return Number.isFinite(codePoint) && codePoint <= 0x10ffff
-        ? String.fromCodePoint(codePoint)
-        : match;
-    })
-    .replace(/&(?:nbsp|ensp|emsp|thinsp|Tab|NewLine);/g, " ");
+const NUMERIC_HEX_ENTITY = /^&#x([0-9a-fA-F]+);/;
+const NUMERIC_DECIMAL_ENTITY = /^&#(\d+);/;
+const INVISIBLE_NAMED_ENTITY =
+  /^&(?:shy|NoBreak|ZeroWidthSpace|zwnj|zwj|InvisibleTimes|InvisibleComma|ApplyFunction|NegativeVeryThinSpace|NegativeThinSpace|NegativeMediumSpace|NegativeThickSpace);/;
+const SPACE_NAMED_ENTITY =
+  /^&(?:nbsp|ensp|emsp|emsp13|emsp14|thinsp|hairsp|numsp|puncsp|MediumSpace|ThickSpace|VeryThinSpace|ThinSpace|NonBreakingSpace|Tab|NewLine);/;
+const INVISIBLE_CHARACTER = /\p{Default_Ignorable_Code_Point}/gu;
+const BRAILLE_BLANK = /\u2800/g;
+
+interface EntityMatch {
+  value: string;
+  length: number;
+}
+
+function isAsciiPunctuation(char: string): boolean {
+  const code = char.charCodeAt(0);
+  return (
+    (code >= 0x21 && code <= 0x2f) ||
+    (code >= 0x3a && code <= 0x40) ||
+    (code >= 0x5b && code <= 0x60) ||
+    (code >= 0x7b && code <= 0x7e)
+  );
+}
+
+function isEscapable(text: string, index: number): boolean {
+  return index + 1 < text.length && isAsciiPunctuation(text[index + 1] as string);
+}
+
+function decodeEntityAt(text: string, index: number): EntityMatch | null {
+  const rest = text.slice(index);
+  const hex = NUMERIC_HEX_ENTITY.exec(rest);
+  if (hex !== null) {
+    const codePoint = Number.parseInt(hex[1] as string, 16);
+    return codePoint <= 0x10ffff
+      ? { value: String.fromCodePoint(codePoint), length: hex[0].length }
+      : null;
+  }
+  const decimal = NUMERIC_DECIMAL_ENTITY.exec(rest);
+  if (decimal !== null) {
+    const codePoint = Number.parseInt(decimal[1] as string, 10);
+    return codePoint <= 0x10ffff
+      ? { value: String.fromCodePoint(codePoint), length: decimal[0].length }
+      : null;
+  }
+  const invisible = INVISIBLE_NAMED_ENTITY.exec(rest);
+  if (invisible !== null) {
+    return { value: "", length: invisible[0].length };
+  }
+  const space = SPACE_NAMED_ENTITY.exec(rest);
+  if (space !== null) {
+    return { value: " ", length: space[0].length };
+  }
+  return null;
+}
+
+function backtickRunLength(text: string, start: number): number {
+  let length = 0;
+  while (text[start + length] === "`") {
+    length += 1;
+  }
+  return length;
+}
+
+function findClosingBackticks(text: string, start: number, length: number): number {
+  let index = start;
+  while (index < text.length) {
+    if (text[index] !== "`") {
+      index += 1;
+      continue;
+    }
+    const run = backtickRunLength(text, index);
+    if (run === length) {
+      return index;
+    }
+    index += run;
+  }
+  return -1;
+}
+
+function findClosingBracket(text: string, start: number): number {
+  let depth = 1;
+  let index = start;
+  while (index < text.length) {
+    const char = text[index] as string;
+    if (char === "\\" && isEscapable(text, index)) {
+      index += 2;
+      continue;
+    }
+    if (char === "`") {
+      const run = backtickRunLength(text, index);
+      const closing = findClosingBackticks(text, index + run, run);
+      index = closing === -1 ? index + run : closing + run;
+      continue;
+    }
+    if (char === "[") {
+      depth += 1;
+    } else if (char === "]") {
+      depth -= 1;
+      if (depth === 0) {
+        return index;
+      }
+    }
+    index += 1;
+  }
+  return -1;
+}
+
+function findInlineLinkEnd(text: string, openParen: number): number {
+  let index = openParen + 1;
+  while (text[index] === " " || text[index] === "\t") {
+    index += 1;
+  }
+  if (text[index] === "<") {
+    index += 1;
+    let closed = false;
+    while (index < text.length) {
+      const char = text[index] as string;
+      if (char === "\\" && isEscapable(text, index)) {
+        index += 2;
+        continue;
+      }
+      if (char === ">") {
+        closed = true;
+        index += 1;
+        break;
+      }
+      if (char === "<") {
+        return -1;
+      }
+      index += 1;
+    }
+    if (!closed) {
+      return -1;
+    }
+  } else {
+    let depth = 0;
+    while (index < text.length) {
+      const char = text[index] as string;
+      if (char === "\\" && isEscapable(text, index)) {
+        index += 2;
+        continue;
+      }
+      if (char === " " || char === "\t" || char === "<") {
+        break;
+      }
+      if (char === "(") {
+        depth += 1;
+      } else if (char === ")") {
+        if (depth === 0) {
+          break;
+        }
+        depth -= 1;
+      }
+      index += 1;
+    }
+    if (depth !== 0) {
+      return -1;
+    }
+  }
+  const hadSpace = text[index] === " " || text[index] === "\t";
+  while (text[index] === " " || text[index] === "\t") {
+    index += 1;
+  }
+  if (hadSpace && (text[index] === '"' || text[index] === "'" || text[index] === "(")) {
+    const close = text[index] === "(" ? ")" : (text[index] as string);
+    index += 1;
+    let closed = false;
+    while (index < text.length) {
+      const char = text[index] as string;
+      if (char === "\\" && isEscapable(text, index)) {
+        index += 2;
+        continue;
+      }
+      if (char === close) {
+        closed = true;
+        index += 1;
+        break;
+      }
+      if (close === ")" && char === "(") {
+        return -1;
+      }
+      index += 1;
+    }
+    if (!closed) {
+      return -1;
+    }
+    while (text[index] === " " || text[index] === "\t") {
+      index += 1;
+    }
+  }
+  return text[index] === ")" ? index : -1;
+}
+
+interface LinkLike {
+  inner: string;
+  end: number;
+}
+
+function parseLinkLike(text: string, openBracket: number): LinkLike | null {
+  const closeBracket = findClosingBracket(text, openBracket + 1);
+  if (closeBracket === -1) {
+    return null;
+  }
+  const inner = text.slice(openBracket + 1, closeBracket);
+  const afterBracket = closeBracket + 1;
+  if (text[afterBracket] === "(") {
+    const closeParen = findInlineLinkEnd(text, afterBracket);
+    if (closeParen === -1) {
+      return null;
+    }
+    return { inner, end: closeParen + 1 };
+  }
+  if (text[afterBracket] === "[") {
+    const closeLabel = findClosingBracket(text, afterBracket + 1);
+    if (closeLabel === -1) {
+      return null;
+    }
+    return { inner, end: closeLabel + 1 };
+  }
+  return { inner, end: afterBracket };
+}
+
+function extractInlineText(text: string): string {
+  let result = "";
+  let index = 0;
+  while (index < text.length) {
+    const char = text[index] as string;
+    if (char === "\\" && isEscapable(text, index)) {
+      result += text[index + 1] as string;
+      index += 2;
+      continue;
+    }
+    if (char === "&") {
+      const entity = decodeEntityAt(text, index);
+      if (entity !== null) {
+        result += entity.value;
+        index += entity.length;
+        continue;
+      }
+    }
+    if (char === "`") {
+      const run = backtickRunLength(text, index);
+      const closing = findClosingBackticks(text, index + run, run);
+      if (closing === -1) {
+        result += text.slice(index, index + run);
+        index += run;
+      } else {
+        result += text.slice(index + run, closing);
+        index = closing + run;
+      }
+      continue;
+    }
+    if (char === "!" && text[index + 1] === "[") {
+      const image = parseLinkLike(text, index + 1);
+      if (image !== null) {
+        index = image.end;
+        continue;
+      }
+    }
+    if (char === "[") {
+      const link = parseLinkLike(text, index);
+      if (link !== null) {
+        result += extractInlineText(link.inner);
+        index = link.end;
+        continue;
+      }
+    }
+    result += char;
+    index += 1;
+  }
+  return result;
 }
 
 function normalizeHeadingTitle(title: string): string {
-  const withoutLinks = decodeHtmlEntities(title)
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/!?\[([^\]]*)\]\[[^\]]*\]/g, "$1")
-    .replace(/!?\[([^\]]*)\]/g, "$1")
+  return extractInlineText(title)
     .replace(/[`*_~]/g, "")
-    .replace(/[\u200b-\u200d\ufeff]/g, "");
-  return withoutLinks.replace(/\s+/g, " ").trim().toLowerCase();
+    .replace(INVISIBLE_CHARACTER, "")
+    .replace(BRAILLE_BLANK, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
 }
 
 function parseAtxHeading(line: string): { level: number; title: string } | null {
