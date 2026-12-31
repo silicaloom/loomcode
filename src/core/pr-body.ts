@@ -46,10 +46,10 @@ interface Fence {
   length: number;
 }
 
-const NUMERIC_HEX_ENTITY = /^&#x([0-9a-fA-F]+);/;
+const NUMERIC_HEX_ENTITY = /^&#[xX]([0-9a-fA-F]+);/;
 const NUMERIC_DECIMAL_ENTITY = /^&#(\d+);/;
 const INVISIBLE_NAMED_ENTITY =
-  /^&(?:shy|NoBreak|ZeroWidthSpace|zwnj|zwj|InvisibleTimes|InvisibleComma|ApplyFunction|NegativeVeryThinSpace|NegativeThinSpace|NegativeMediumSpace|NegativeThickSpace);/;
+  /^&(?:shy|NoBreak|ZeroWidthSpace|zwnj|zwj|lrm|rlm|af|ic|it|InvisibleTimes|InvisibleComma|ApplyFunction|NegativeVeryThinSpace|NegativeThinSpace|NegativeMediumSpace|NegativeThickSpace);/;
 const SPACE_NAMED_ENTITY =
   /^&(?:nbsp|ensp|emsp|emsp13|emsp14|thinsp|hairsp|numsp|puncsp|MediumSpace|ThickSpace|VeryThinSpace|ThinSpace|NonBreakingSpace|Tab|NewLine);/;
 const INVISIBLE_CHARACTER = /\p{Default_Ignorable_Code_Point}/gu;
@@ -270,51 +270,61 @@ function parseLinkLike(text: string, openBracket: number): LinkLike | null {
 
 function extractInlineText(text: string): string {
   let result = "";
-  let index = 0;
-  while (index < text.length) {
-    const char = text[index] as string;
-    if (char === "\\" && isEscapable(text, index)) {
-      result += text[index + 1] as string;
-      index += 2;
-      continue;
-    }
-    if (char === "&") {
-      const entity = decodeEntityAt(text, index);
-      if (entity !== null) {
-        result += entity.value;
-        index += entity.length;
+  const pending: string[] = [text];
+  while (pending.length > 0) {
+    const current = pending.pop() as string;
+    let index = 0;
+    while (index < current.length) {
+      const char = current[index] as string;
+      if (char === "\\" && isEscapable(current, index)) {
+        result += current[index + 1] as string;
+        index += 2;
         continue;
       }
-    }
-    if (char === "`") {
-      const run = backtickRunLength(text, index);
-      const closing = findClosingBackticks(text, index + run, run);
-      if (closing === -1) {
-        result += text.slice(index, index + run);
-        index += run;
-      } else {
-        result += text.slice(index + run, closing);
-        index = closing + run;
+      if (char === "&") {
+        const entity = decodeEntityAt(current, index);
+        if (entity !== null) {
+          result += entity.value;
+          index += entity.length;
+          continue;
+        }
       }
-      continue;
-    }
-    if (char === "!" && text[index + 1] === "[") {
-      const image = parseLinkLike(text, index + 1);
-      if (image !== null) {
-        index = image.end;
+      if (char === "`") {
+        const run = backtickRunLength(current, index);
+        const closing = findClosingBackticks(current, index + run, run);
+        if (closing === -1) {
+          result += current.slice(index, index + run);
+          index += run;
+        } else {
+          result += current.slice(index + run, closing);
+          index = closing + run;
+        }
         continue;
       }
-    }
-    if (char === "[") {
-      const link = parseLinkLike(text, index);
-      if (link !== null) {
-        result += extractInlineText(link.inner);
-        index = link.end;
-        continue;
+      if (char === "!" && current[index + 1] === "[") {
+        const image = parseLinkLike(current, index + 1);
+        if (image !== null) {
+          index = image.end;
+          continue;
+        }
       }
+      if (char === "[") {
+        const link = parseLinkLike(current, index);
+        if (link !== null) {
+          const rest = current.slice(link.end);
+          if (rest.length > 0) {
+            pending.push(rest);
+          }
+          if (link.inner.length > 0) {
+            pending.push(link.inner);
+          }
+          index = current.length;
+          continue;
+        }
+      }
+      result += char;
+      index += 1;
     }
-    result += char;
-    index += 1;
   }
   return result;
 }

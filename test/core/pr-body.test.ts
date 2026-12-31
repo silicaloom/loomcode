@@ -362,6 +362,56 @@ describe("core/pr-body", () => {
         /Verification evidence/,
       ],
       [
+        "named lrm entity in reserved heading",
+        `${spoof}\n\n## Verification&lrm; evidence`,
+        /Verification evidence/,
+      ],
+      [
+        "named rlm entity in reserved heading",
+        `${spoof}\n\n## Verification&rlm; evidence`,
+        /Verification evidence/,
+      ],
+      [
+        "named af alias entity in reserved heading",
+        `${spoof}\n\n## Verification&af; evidence`,
+        /Verification evidence/,
+      ],
+      [
+        "named ic alias entity in reserved heading",
+        `${spoof}\n\n## Verification&ic; evidence`,
+        /Verification evidence/,
+      ],
+      [
+        "named it alias entity in reserved heading",
+        `${spoof}\n\n## Verification&it; evidence`,
+        /Verification evidence/,
+      ],
+      [
+        "uppercase hex soft hyphen entity in reserved heading",
+        `${spoof}\n\n## Verifi&#XAD;cation evidence`,
+        /Verification evidence/,
+      ],
+      [
+        "uppercase hex lrm entity in reserved heading",
+        `${spoof}\n\n## Verification&#X200E; evidence`,
+        /Verification evidence/,
+      ],
+      [
+        "uppercase hex word joiner entity in reserved heading",
+        `${spoof}\n\n## Verification&#X2060; evidence`,
+        /Verification evidence/,
+      ],
+      [
+        "uppercase hex space entity in reserved heading",
+        `${spoof}\n\n## Verification&#X20;evidence`,
+        /Verification evidence/,
+      ],
+      [
+        "uppercase hex zero width space entity in reserved heading",
+        `${spoof}\n\n## Verifi&#X200B;cation evidence`,
+        /Verification evidence/,
+      ],
+      [
         "image with alt text before reserved heading",
         `${spoof}\n\n## ![x](https://example.invalid/p.png) Verification evidence`,
         /Verification evidence/,
@@ -526,6 +576,22 @@ describe("core/pr-body", () => {
     ]) {
       assert.equal(validatePrNotes(notes).ok, true, notes);
     }
+  });
+
+  it("normalizes deeply nested link brackets without overflowing the stack", () => {
+    const depth = 10000;
+    const notes = [
+      "## Implementation notes",
+      "",
+      "Adds a PR body renderer.",
+      "",
+      `## ${"[".repeat(depth)}x${"]".repeat(depth)}`,
+      "",
+      "## Acceptance criteria mapping",
+      "",
+      "- AC1: done",
+    ].join("\n");
+    assert.equal(validatePrNotes(notes).ok, true);
   });
 
   it("preserves Markdown hard line breaks in notes", () => {
