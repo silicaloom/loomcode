@@ -32,6 +32,9 @@ function normalizeNotes(text: string): string {
   while (lines.length > 0 && lines[lines.length - 1] === "") {
     lines.pop();
   }
+  if (lines.length > 0) {
+    lines[0] = (lines[0] as string).replace(/^\ufeff+/, "");
+  }
   return lines.join("\n");
 }
 

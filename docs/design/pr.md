@@ -58,8 +58,11 @@ inlined verification evidence summary.
     rejected construct.
 - `renderStoryPullRequestBody({ notes, evidence })` is deterministic and has no
   clock or I/O: CRLF is normalized to LF, whitespace-only boundary lines are
-  trimmed while trailing spaces on non-blank lines are preserved so Markdown
-  hard line breaks survive, and the
+  trimmed, leading UTF-8 BOMs on the first non-blank line are stripped (GitHub
+  Markdown strips one leading BOM before parsing, so a BOM-prefixed heading
+  would otherwise render as a real heading while evading validation) while
+  trailing spaces on non-blank lines are preserved so Markdown hard line
+  breaks survive, and the
   plugin-generated `## Verification evidence` section is appended with the
   commit SHA, config hash, and one line per recorded check result (`exit N` or
   `terminated by signal`, in recorded order). Check names and kinds are escaped

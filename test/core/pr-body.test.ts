@@ -578,6 +578,29 @@ describe("core/pr-body", () => {
     }
   });
 
+  it("normalizes a leading UTF-8 BOM so reserved headings cannot hide behind it", () => {
+    const spoofTail =
+      "\n\n- Commit: fake\n\n## Implementation notes\n\nnote\n\n## Acceptance criteria mapping\n\n- AC1";
+    for (const prefix of ["\ufeff", "\n\ufeff", "\ufeff ", "\ufeff\ufeff"]) {
+      const result = validatePrNotes(`${prefix}## Verification evidence${spoofTail}`);
+      assert.equal(result.ok, false, `${JSON.stringify(prefix)} should be rejected`);
+      if (!result.ok) {
+        assert.match(result.error, /Verification evidence/);
+      }
+    }
+
+    const withBom = validatePrNotes(`\ufeff${NOTES}`);
+    assert.equal(withBom.ok, true);
+    if (withBom.ok) {
+      assert.equal(withBom.notes, NOTES);
+    }
+
+    const midDocument = validatePrNotes(
+      `${NOTES}\n\n\ufeff## Verification evidence\n\n- Commit: fake`,
+    );
+    assert.equal(midDocument.ok, true);
+  });
+
   it("normalizes deeply nested link brackets without overflowing the stack", () => {
     const depth = 10000;
     const notes = [
