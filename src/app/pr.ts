@@ -213,10 +213,15 @@ export async function openStoryPullRequest(
   }
 
   const title = `Story ${story.id}: ${story.title}`;
-  const body = renderStoryPullRequestBody({
-    notes: validatedNotes.notes,
-    evidence: verification.evidence,
-  });
+  let body: string;
+  try {
+    body = renderStoryPullRequestBody({
+      notes: validatedNotes.notes,
+      evidence: verification.evidence,
+    });
+  } catch (error) {
+    return fail(`Cannot render pull request body: ${errorDetail(error)}`);
+  }
   const success = (action: "created" | "updated", number: number, url: string): PrSuccess => ({
     ok: true,
     root,

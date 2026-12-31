@@ -170,11 +170,12 @@ duplicate. Write notes as plain text with paragraphs, top-level bullet or
 ordered lists, inline code spans, and top-level fenced code blocks with an
 optional simple language identifier (such as `ts` or `text`); Markdown and HTML
 punctuation in prose is escaped, GFM extensions such as task lists, autolinks,
-mentions, emoji shortcodes, and math are neutralized, and the CLI generates
-section headings, list markers, and bare code fences itself (language
-identifiers are validated but not emitted so code blocks always render as
-code). Do not put content before the first required heading, duplicate a
-section, or leave a fence unclosed.
+mentions, emoji shortcodes, math, and issue references are neutralized, every
+generated list item marker is followed by a zero-width space before user
+content, and the CLI generates section headings, list markers, and bare code
+fences itself (language identifiers are validated but not emitted so code
+blocks always render as code). Do not put content before the first required
+heading, duplicate a section, or leave a fence unclosed.
 
 Show the created or updated pull request number and URL, the repository,
 branch pair, commit SHA, and config hash. If the CLI exits non-zero, show the

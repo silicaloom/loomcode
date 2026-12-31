@@ -31,7 +31,8 @@ const GFM_EMOJI = /:([A-Za-z0-9_+-]+):/g;
 const GFM_DOLLAR = /\$/g;
 const GFM_AT_SIGN = /@/g;
 const GFM_WWW_DOT = /www(?=\.)/gi;
-const TASK_LIST_PREFIX = /^(\s*)\\\[/;
+const GFM_ISSUE_NUMBER = /#(?=\d)/g;
+const GFM_GH_ISSUE = /\bGH-(?=\d)/gi;
 const FENCE_OPENING = /^(`{3,}|~{3,})(.*)$/;
 const FENCE_INFO = /^[A-Za-z0-9_+.-]*$/;
 const BULLET_ITEM = /^([-*+])[ \t]+(.*)$/;
@@ -252,11 +253,13 @@ function neutralizeGfmExtensions(text: string): string {
     .replace(GFM_EMOJI, `${GFM_SEPARATOR}:$1:`)
     .replace(GFM_DOLLAR, `${GFM_SEPARATOR}$`)
     .replace(GFM_AT_SIGN, `@${GFM_SEPARATOR}`)
-    .replace(GFM_WWW_DOT, `www${GFM_SEPARATOR}`);
+    .replace(GFM_WWW_DOT, `www${GFM_SEPARATOR}`)
+    .replace(GFM_ISSUE_NUMBER, `${GFM_SEPARATOR}#`)
+    .replace(GFM_GH_ISSUE, `GH${GFM_SEPARATOR}-`);
 }
 
-function neutralizeTaskListPrefix(rendered: string): string {
-  return rendered.replace(TASK_LIST_PREFIX, `$1${GFM_SEPARATOR}\\[`);
+function prefixWithGfmSeparator(rendered: string): string {
+  return rendered.startsWith(GFM_SEPARATOR) ? rendered : `${GFM_SEPARATOR}${rendered}`;
 }
 
 function escapeInlineText(text: string): string {
@@ -362,7 +365,7 @@ function renderBlock(block: NotesBlock): string {
     return block.items
       .map((item) => {
         const marker = item.ordered ? `${item.number}. ` : "- ";
-        return `${marker}${neutralizeTaskListPrefix(escapeBlockStart(renderInline(item.text)))}`;
+        return `${marker}${prefixWithGfmSeparator(escapeBlockStart(renderInline(item.text)))}`;
       })
       .join("\n");
   }
@@ -420,7 +423,7 @@ export function renderStoryPullRequestBody(input: RenderStoryPullRequestBodyInpu
     "- Checks:",
     ...input.evidence.checks.map(
       (check) =>
-        `  - ${neutralizeTaskListPrefix(escapeMarkdownInlineText(check.name))} (${escapeMarkdownInlineText(check.kind)}): ${formatCheckStatus(check)}`,
+        `  - ${prefixWithGfmSeparator(escapeMarkdownInlineText(check.name))} (${escapeMarkdownInlineText(check.kind)}): ${formatCheckStatus(check)}`,
     ),
   ];
   return `${lines.join("\n")}\n`;

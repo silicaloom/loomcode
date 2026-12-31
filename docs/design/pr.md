@@ -54,9 +54,12 @@ inlined verification evidence summary.
   are also neutralized by inserting U+200B ZERO WIDTH SPACE at the trigger
   position: before every `$` (math), before the colon of `://` URL schemes and
   of `:name:` emoji shortcodes, after every `@` (mentions and email
-  autolinks), between `www` and a following `.` (URL autolinks), and before a
-  leading escaped `[` in list items and evidence check names (task-list
-  checkboxes). Inline code spans are re-rendered with a backtick delimiter
+  autolinks), between `www` and a following `.` (URL autolinks), before the `#`
+  of issue references (`#123`, `owner/repo#123`), between `GH` and `-` of
+  `GH-123` references, and immediately after every plugin-generated list item
+  marker and evidence check marker before user content, so list item content
+  and check names cannot form nested lists, task-list checkboxes, or indented
+  code blocks. Inline code spans are re-rendered with a backtick delimiter
   longer than any backtick run in the span, with CommonMark space padding, and
   unmatched backtick runs are escaped; GFM extensions are not applied inside
   code spans or fenced code blocks. Fenced code blocks are always rendered with
@@ -71,10 +74,11 @@ inlined verification evidence summary.
   commit SHA, config hash, and one line per recorded check result (`exit N` or
   `terminated by signal`, in recorded order). Check names and kinds are escaped
   as inline Markdown with control characters replaced by spaces and the same
-  GFM neutralization (including the task-list prefix rule for names), and
-  `core/config` rejects control characters in configured check names, so a
-  check name cannot inject headings, links, mentions, checkboxes, emoji, math,
-  entities, or extra Markdown into the evidence summary. `recordedAt` and check
+  GFM neutralization, and each check line starts with a plugin-generated
+  ` -` marker followed by U+200B before the name; `core/config` rejects
+  control characters in configured check names, so a check name cannot inject
+  headings, links, mentions, checkboxes, emoji, math, entities, or extra
+  Markdown into the evidence summary. `recordedAt` and check
   output digests are deliberately not included, so re-rendering the same notes
   and verification evidence produces byte-identical PR bodies and does not leak
   command output.
@@ -90,6 +94,9 @@ body }): Promise<void>` alongside the existing find/create/merge methods.
   `adapters/gh-cli` runs `gh pr edit <number> --repo <repository> --title
   <title> --body <body>` and fails closed on a non-zero exit (or spawn error)
   with `gh pr edit <number> failed: ...`.
+- `findOpenPullRequest` validates the shape of `gh pr list` entries and rejects
+  a pull request URL outside the requested repository, matching the check on
+  created pull request URLs.
 - `ports/git` gains `getRemoteBranchSha(cwd, remote, branch): Promise<string |
 null>` so `app/pr` can prove the remote story branch tip is the verified
   commit before opening or updating a PR (R8.3). `adapters/git-cli` runs

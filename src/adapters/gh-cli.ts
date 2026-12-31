@@ -56,7 +56,7 @@ interface ListedPullRequest {
   isCrossRepository: unknown;
 }
 
-function parsePullRequest(value: unknown): PullRequestRef {
+function parsePullRequest(value: unknown, repository: string): PullRequestRef {
   if (typeof value !== "object" || value === null) {
     throw new Error("gh returned an unexpected pull request shape");
   }
@@ -69,6 +69,9 @@ function parsePullRequest(value: unknown): PullRequestRef {
     entry.url.length === 0
   ) {
     throw new Error("gh returned an unexpected pull request shape");
+  }
+  if (!pullRequestUrlMatchesRepository(entry.url, repository)) {
+    throw new Error(`gh returned a pull request URL outside ${repository}: ${entry.url}`);
   }
   return { number: entry.number, url: entry.url };
 }
@@ -148,7 +151,7 @@ export class GhCli implements GitHubPort {
       if (entry.isCrossRepository) {
         continue;
       }
-      matches.push(parsePullRequest(item));
+      matches.push(parsePullRequest(item, input.repository));
     }
     if (matches.length > 1) {
       throw new Error(

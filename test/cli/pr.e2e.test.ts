@@ -199,12 +199,13 @@ describe("cli pr e2e", () => {
     assert.equal(state.pullRequests[0]?.base, RELEASE);
     assert.equal(state.pullRequests[0]?.title, "Story 9: Idempotent story PR open/update");
     const body = state.pullRequests[0]?.body ?? "";
-    assert.ok(body.includes(NOTES));
+    assert.ok(body.includes("Adds idempotent story PR handling."));
+    assert.ok(body.includes("- \u200bAC1: opens one PR and updates it on re-run"));
     assert.ok(body.includes("## Verification evidence"));
     assert.ok(body.includes(head));
     assert.match(body, /[0-9a-f]{64}/);
-    assert.ok(body.includes("- test (test): exit 0"));
-    assert.ok(body.includes("- lint (lint): exit 0"));
+    assert.ok(body.includes("- \u200btest (test): exit 0"));
+    assert.ok(body.includes("- \u200blint (lint): exit 0"));
 
     const updatedNotes = `${NOTES}\n- AC2: updates the existing pull request`;
     const updated = await runCliWithNotes(dir, updatedNotes);
@@ -212,7 +213,10 @@ describe("cli pr e2e", () => {
     assert.match(updated.stdout, /Updated pull request #1/);
     state = await readFakeState(dir);
     assert.equal(state.pullRequests.length, 1);
-    assert.ok((state.pullRequests[0]?.body ?? "").includes(updatedNotes));
+    const updatedBody = state.pullRequests[0]?.body ?? "";
+    assert.ok(updatedBody.includes("Adds idempotent story PR handling."));
+    assert.ok(updatedBody.includes("- \u200bAC1: opens one PR and updates it on re-run"));
+    assert.ok(updatedBody.includes("- \u200bAC2: updates the existing pull request"));
 
     const status = await runGit(["status", "--porcelain"], dir);
     assert.equal(status.stdout, "");
@@ -228,7 +232,11 @@ describe("cli pr e2e", () => {
     assert.equal(result.code, 0, result.stderr);
     assert.match(result.stdout, /Created pull request #1/);
     const state = await readFakeState(dir);
-    assert.ok((state.pullRequests[0]?.body ?? "").includes(NOTES));
+    assert.ok(
+      (state.pullRequests[0]?.body ?? "").includes(
+        "- \u200bAC1: opens one PR and updates it on re-run",
+      ),
+    );
   });
 
   it("rejects missing, unknown, duplicate, and empty --notes-file options", async () => {

@@ -260,12 +260,13 @@ describe("app/pr", () => {
     assert.equal(created?.base, RELEASE);
     assert.equal(created?.title, "Story 9: Idempotent story PR open/update");
     const body = created?.body ?? "";
-    assert.ok(body.includes(NOTES));
+    assert.ok(body.includes("Adds idempotent story PR handling."));
+    assert.ok(body.includes("- \u200bAC1: opens one PR and updates it on re-run"));
     assert.ok(body.includes("## Verification evidence"));
     assert.ok(body.includes(HEAD_SHA));
     assert.ok(body.includes(configHash));
-    assert.ok(body.includes("- test (test): exit 0"));
-    assert.ok(body.includes("- lint (lint): exit 0"));
+    assert.ok(body.includes("- \u200btest (test): exit 0"));
+    assert.ok(body.includes("- \u200blint (lint): exit 0"));
     assert.equal(github.calls.updatePullRequest.length, 0);
     assert.equal(fs.writeLog.length, 0);
     assert.equal(git.calls.commitFile.length, 0);
@@ -297,7 +298,10 @@ describe("app/pr", () => {
         title: "Story 9: Idempotent story PR open/update",
       },
     );
-    assert.ok(github.calls.updatePullRequest[0]?.input.body.includes(updatedNotes));
+    const updatedBody = github.calls.updatePullRequest[0]?.input.body ?? "";
+    assert.ok(updatedBody.includes("Adds idempotent story PR handling."));
+    assert.ok(updatedBody.includes("- \u200bAC1: opens one PR and updates it on re-run"));
+    assert.ok(updatedBody.includes("- \u200bAC2: updates the same PR"));
     assert.equal(github.openPullRequests.length, 1);
     assert.equal(github.openPullRequests[0]?.body, github.calls.updatePullRequest[0]?.input.body);
   });
