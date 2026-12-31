@@ -432,6 +432,33 @@ describe("adapters/git-cli", () => {
     );
   });
 
+  it("returns the zero-context diff between a base and a branch head", async () => {
+    const dir = await makeCommittedRepo();
+    const base = (await runGit(["rev-parse", "HEAD"], dir)).stdout.trim();
+    assert.equal((await runGit(["checkout", "-q", "-b", "feature"], dir)).code, 0);
+    await writeFile(join(dir, "with space.txt"), "one\n");
+    await writeFile(join(dir, "file.txt"), "changed\n");
+    assert.equal((await runGit(["add", "."], dir)).code, 0);
+    assert.equal((await runGit(["commit", "-q", "-m", "feature"], dir)).code, 0);
+    assert.equal((await runGit(["checkout", "-q", "main"], dir)).code, 0);
+    await writeFile(join(dir, "main-only.txt"), "main\n");
+    assert.equal((await runGit(["add", "."], dir)).code, 0);
+    assert.equal((await runGit(["commit", "-q", "-m", "main advance"], dir)).code, 0);
+    assert.equal((await runGit(["checkout", "-q", "feature"], dir)).code, 0);
+
+    const git = new GitCli();
+    const diff = await git.getDiff(dir, base, "feature");
+    assert.match(diff, /diff --git a\/file\.txt b\/file\.txt/);
+    assert.match(diff, /@@ -1 \+1 @@/);
+    assert.doesNotMatch(diff, /^ initial$/m);
+    assert.match(diff, /\+changed/);
+    assert.match(diff, /\+one/);
+    assert.doesNotMatch(diff, /main-only/);
+    assert.match(diff, /diff --git a\/with space\.txt b\/with space\.txt/);
+    assert.deepEqual(await git.getDiff(dir, base, base), "");
+    await assert.rejects(git.getDiff(dir, "missing-ref", "feature"), /git diff/);
+  });
+
   it("returns exact changed paths with whitespace and submodule changes", async () => {
     const dir = await makeCommittedRepo();
     const base = (await runGit(["rev-parse", "HEAD"], dir)).stdout.trim();

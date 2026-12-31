@@ -74,6 +74,32 @@ evidence when every test check passes or no `test` check is configured. Red-test
 evidence is recorded only through this CLI mode; never write or edit evidence
 files by hand.
 
+## `loomcode push` CLI
+
+After verification passes, push the active story branch with the secret-scanned
+CLI instead of a raw `git push`:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/src/cli.ts" push
+```
+
+`loomcode push` resolves the repository root, requires an active story on its
+`task/*` branch with a clean working tree and a valid `loomcode.config.json`,
+selects the single GitHub remote, scans the lines added by the story branch
+relative to the recorded release branch, and only then pushes the branch. The
+scan is a basic pre-push guard, not a replacement for dedicated secret
+scanners: it uses a small curated set of common token patterns. It reports each
+finding as `ruleId path:line` and never echoes the matched secret or the source
+line. Any finding blocks the push with a non-zero exit. Failed Git, filesystem
+or config queries fail closed.
+
+The scan is enabled by default and is controlled by the `secretScan` boolean in
+`loomcode.config.json`. Set `"secretScan": false` to skip the scan and push
+directly (the CLI reports the scan as disabled); a disabled scan is accepted
+only when `loomcode.approvals.json` approves the current config and planning
+documents, so an unapproved config edit cannot silently bypass the scan.
+`loomcode push` accepts no options or flags.
+
 ## Recommended Claude Code permission rules
 
 LoomCode keeps its developer-only CLI subcommands out of autonomous AI turns
