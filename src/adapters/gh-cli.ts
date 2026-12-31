@@ -5,6 +5,7 @@ import type {
   GitHubPort,
   MergePullRequestInput,
   PullRequestRef,
+  UpdatePullRequestInput,
 } from "../ports/github.ts";
 
 interface GhRunResult {
@@ -192,6 +193,26 @@ export class GhCli implements GitHubPort {
       );
     }
     return { number, url: match[1] };
+  }
+
+  async updatePullRequest(cwd: string, input: UpdatePullRequestInput): Promise<void> {
+    const result = await runGh(
+      [
+        "pr",
+        "edit",
+        String(input.number),
+        "--repo",
+        input.repository,
+        "--title",
+        input.title,
+        "--body",
+        input.body,
+      ],
+      cwd,
+    );
+    if (result.code !== 0) {
+      throw new Error(`gh pr edit ${input.number} failed: ${failureDetail(result)}`);
+    }
   }
 
   async mergePullRequest(cwd: string, input: MergePullRequestInput): Promise<void> {

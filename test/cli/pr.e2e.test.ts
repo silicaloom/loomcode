@@ -220,8 +220,11 @@ describe("cli pr e2e", () => {
 
   it("reads notes from a file path and reports the same result", async () => {
     const { dir } = await prepareVerifiedAndPushed({ storyType: "refactor" });
-    await writeFile(join(dir, "notes.md"), NOTES);
-    const result = await runCli(dir, "pr", "--notes-file", "notes.md");
+    const notesDir = await makeTempDir("loomcode-notes-");
+    dirs.push(notesDir);
+    const notesPath = join(notesDir, "notes.md");
+    await writeFile(notesPath, NOTES);
+    const result = await runCli(dir, "pr", "--notes-file", notesPath);
     assert.equal(result.code, 0, result.stderr);
     assert.match(result.stdout, /Created pull request #1/);
     const state = await readFakeState(dir);

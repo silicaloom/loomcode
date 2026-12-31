@@ -96,7 +96,9 @@ stderrDigest }] }`, with the same strict parsing and canonical two-space JSON
   failing run); read-back errors fail closed.
 - Shared state/file helpers were extracted from `app/story` into
   `app/state-file.ts` so story start and verification use the same regular-file
-  and state-schema rules.
+  and state-schema rules. Red-test evidence validation and verification evidence
+  loading were extracted into `app/evidence-gate.ts` so `app/pr` enforces the
+  same gates as `app/verify` without duplicating them.
 - Self-hosting bootstrap: Story 7 is the story that introduces `verify --red`,
   so its own red-test evidence was recorded at the red commit (`617da4b`, the
   commit containing the failing acceptance tests) by checking out that commit in

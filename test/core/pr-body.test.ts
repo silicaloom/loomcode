@@ -69,6 +69,22 @@ describe("core/pr-body", () => {
       ].join("\n"),
     );
     assert.equal(withSubsection.ok, true);
+
+    const indentedFences = validatePrNotes(
+      [
+        "## Implementation notes",
+        "",
+        "Adds a PR body renderer.",
+        "```markdown",
+        "## Not a section",
+        "```",
+        "",
+        "## Acceptance criteria mapping",
+        "",
+        "- AC1: done",
+      ].join("\n"),
+    );
+    assert.equal(indentedFences.ok, true);
   });
 
   it("rejects notes missing a required section or with empty sections", () => {

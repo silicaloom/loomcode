@@ -100,6 +100,50 @@ only when `loomcode.approvals.json` approves the current config and planning
 documents, so an unapproved config edit cannot silently bypass the scan.
 `loomcode push` accepts no options or flags.
 
+## `loomcode pr` CLI
+
+After verification passes and the story branch has been pushed with
+`loomcode push`, open or update the story pull request targeting the active
+release branch:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/src/cli.ts" pr --notes-file - <<'EOF'
+## Implementation notes
+
+<concise implementation notes>
+
+## Acceptance criteria mapping
+
+- AC1: <how the acceptance criteria are met>
+EOF
+```
+
+`--notes-file <path|->` reads the notes from a file or from stdin when set to
+`-`. The notes must contain non-empty `## Implementation notes` and
+`## Acceptance criteria mapping` sections. The CLI appends a generated
+`## Verification evidence` section (commit SHA, config hash, and per-check
+results) to the pull request body; notes that already contain that heading are
+rejected so evidence cannot be spoofed. The PR body is deterministic for the
+same notes and verification evidence.
+
+`loomcode pr` requires an active story on its `task/*` branch with a clean
+working tree, a recorded release branch, a valid `loomcode.config.json` with
+configured checks, and valid verification evidence for the current commit SHA,
+config hash, and configured check sequence. `behavior` stories also require
+valid red-test evidence bound to the same config hash with a red commit that is
+an ancestor of the verified commit. The remote story branch tip must equal the
+verified commit, so run `loomcode push` first. The CLI selects the single
+GitHub remote and targets its repository.
+
+Opening is idempotent: when an open pull request for the story branch targeting
+the release branch exists, the CLI updates that same pull request (title and
+body) instead of creating a duplicate, and reports whether it created or
+updated the PR together with the PR number, URL, commit SHA, and config hash.
+Any missing, corrupted, or mismatched evidence, remote branch mismatch, or Git
+and GitHub error fails closed with a non-zero exit and does not write
+`.loomcode/` or Git state. Review, merge, and docs-only PRs (`--docs`) are not
+part of this command yet.
+
 ## Recommended Claude Code permission rules
 
 LoomCode keeps its developer-only CLI subcommands out of autonomous AI turns

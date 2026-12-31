@@ -77,7 +77,11 @@ function option(args: string[], name: string): string | null {
 
 function remoteFor(cwd: string, base: string): string {
   try {
-    const configured = git(["config", "--get", `branch.${base}.remote`], cwd);
+    const configured = execFileSync("git", ["config", "--get", `branch.${base}.remote`], {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
     if (configured.length > 0 && configured !== ".") {
       return configured;
     }

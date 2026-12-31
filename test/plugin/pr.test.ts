@@ -20,7 +20,7 @@ describe("story PR command and design surface", () => {
     assert.match(readme, /Verification evidence/);
     assert.match(readme, /commit SHA/i);
     assert.match(readme, /config hash/i);
-    assert.match(readme, /check results?/i);
+    assert.match(readme, /per-check\s+results|check results?/i);
     assert.match(readme, /updates? (?:the )?(?:same|existing) (?:open )?pull request|idempotent/i);
     assert.match(readme, /fails? closed/i);
   });

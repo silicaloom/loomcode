@@ -17,6 +17,13 @@ export interface CreatePullRequestInput {
   body: string;
 }
 
+export interface UpdatePullRequestInput {
+  repository: string;
+  number: number;
+  title: string;
+  body: string;
+}
+
 export interface MergePullRequestInput {
   repository: string;
   number: number;
@@ -26,5 +33,6 @@ export interface MergePullRequestInput {
 export interface GitHubPort {
   findOpenPullRequest(cwd: string, input: FindOpenPullRequestInput): Promise<PullRequestRef | null>;
   createPullRequest(cwd: string, input: CreatePullRequestInput): Promise<PullRequestRef>;
+  updatePullRequest(cwd: string, input: UpdatePullRequestInput): Promise<void>;
   mergePullRequest(cwd: string, input: MergePullRequestInput): Promise<void>;
 }

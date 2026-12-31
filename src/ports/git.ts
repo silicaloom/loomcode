@@ -29,6 +29,7 @@ export interface GitPort {
   pushBranch(cwd: string, remote: string, branch: string): Promise<void>;
   deleteRemoteBranch(cwd: string, remote: string, branch: string): Promise<void>;
   getRemoteTags(cwd: string, remote: string): Promise<GitTag[]>;
+  getRemoteBranchSha(cwd: string, remote: string, branch: string): Promise<string | null>;
   resolveRef(cwd: string, ref: string): Promise<string | null>;
   isAncestor(cwd: string, ancestor: string, descendant: string): Promise<boolean>;
   getFirstParentCommits(cwd: string, toRef: string, excludeRef?: string): Promise<GitCommit[]>;
