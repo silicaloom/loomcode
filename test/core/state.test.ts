@@ -256,7 +256,7 @@ describe("core/state state schema", () => {
     const empty = createEmptyState();
     assert.equal(
       serializeState(empty),
-      '{\n  "schemaVersion": 1,\n  "releaseBranch": null,\n  "activeStory": null,\n  "releaseRun": null\n}\n',
+      '{\n  "schemaVersion": 1,\n  "releaseBranch": null,\n  "activeStory": null,\n  "releaseRun": null,\n  "reviewRound": null\n}\n',
     );
     assert.deepEqual(parseState(serializeState(empty)), { ok: true, state: empty });
 
@@ -270,11 +270,98 @@ describe("core/state state schema", () => {
         branch: "task/5-story-lifecycle",
       },
       releaseRun: { status: "completed" as const },
+      reviewRound: {
+        storyId: 5,
+        round: 1,
+        commit: "1".repeat(40),
+        configHash: "a".repeat(64),
+        packetFiles: [".loomcode/evidence/5/review/round-1/packet.md"],
+        openedAt: "2026-12-29T08:00:00.000Z",
+      },
     };
     const serialized = serializeState(active);
     assert.match(serialized, /"releaseBranch": "release\/v0\.1\.0"/);
+    assert.match(serialized, /"reviewRound": \{\n {4}"storyId": 5/);
     assert.ok(serialized.endsWith("\n"));
     assert.deepEqual(parseState(serialized), { ok: true, state: active });
+  });
+
+  it("accepts legacy state without reviewRound and rejects invalid review rounds", () => {
+    const base = {
+      schemaVersion: 1,
+      releaseBranch: null,
+      activeStory: null,
+      releaseRun: null,
+    };
+    const legacy = parseState(JSON.stringify(base));
+    assert.deepEqual(legacy, {
+      ok: true,
+      state: { ...base, reviewRound: null },
+    });
+
+    const activeStory = {
+      id: 5,
+      title: "Story lifecycle",
+      type: "refactor",
+      branch: "task/5-story-lifecycle",
+    };
+    const validRound = {
+      storyId: 5,
+      round: 1,
+      commit: "1".repeat(40),
+      configHash: "a".repeat(64),
+      packetFiles: ["packet.md"],
+      openedAt: "2026-12-29T08:00:00.000Z",
+    };
+    const cases: Array<[unknown, RegExp]> = [
+      [{ ...base, reviewRound: "round" }, /reviewRound must be null or an object/i],
+      [{ ...base, reviewRound: { ...validRound } }, /reviewRound requires an active story/i],
+      [
+        { ...base, activeStory, reviewRound: { ...validRound, storyId: 6 } },
+        /reviewRound\.storyId must match activeStory\.id/i,
+      ],
+      [
+        { ...base, activeStory, reviewRound: { ...validRound, extra: true } },
+        /reviewRound has unknown field/i,
+      ],
+      [
+        { ...base, activeStory, reviewRound: { ...validRound, round: 0 } },
+        /reviewRound\.round must be a positive integer/i,
+      ],
+      [
+        { ...base, activeStory, reviewRound: { ...validRound, commit: "abc" } },
+        /reviewRound\.commit must be a lowercase 40-character commit SHA/i,
+      ],
+      [
+        { ...base, activeStory, reviewRound: { ...validRound, configHash: "abc" } },
+        /reviewRound\.configHash must be a lowercase SHA-256 hash/i,
+      ],
+      [
+        { ...base, activeStory, reviewRound: { ...validRound, packetFiles: [] } },
+        /reviewRound\.packetFiles must be a non-empty array/i,
+      ],
+      [
+        {
+          ...base,
+          activeStory,
+          reviewRound: { ...validRound, packetFiles: ["packet.md", "packet.md"] },
+        },
+        /duplicate packet file/i,
+      ],
+      [
+        { ...base, activeStory, reviewRound: { ...validRound, packetFiles: [""] } },
+        /packetFiles\[0\] must be a non-empty string/i,
+      ],
+      [
+        { ...base, activeStory, reviewRound: { ...validRound, openedAt: "now" } },
+        /reviewRound\.openedAt must be an ISO-8601 UTC timestamp/i,
+      ],
+    ];
+    for (const [value, expected] of cases) {
+      const parsed = parseState(JSON.stringify(value));
+      assert.equal(parsed.ok, false, JSON.stringify(value));
+      assert.match(parsed.ok ? "" : parsed.error, expected);
+    }
   });
 
   it("fails closed on invalid state documents", () => {
