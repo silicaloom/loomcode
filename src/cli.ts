@@ -8,6 +8,7 @@ import { approveProject, checkApproval } from "./app/approve.ts";
 import { initProject } from "./app/init.ts";
 import { openDocsPullRequest, openStoryPullRequest } from "./app/pr.ts";
 import { pushBranch } from "./app/push.ts";
+import { getReviewStatus, openReviewRound } from "./app/review.ts";
 import { startStory, type StoryOptions } from "./app/story.ts";
 import { verifyRedStory, verifyStory } from "./app/verify.ts";
 import type { CheckInput } from "./core/config.ts";
@@ -25,6 +26,8 @@ const USAGE = [
   "  verify --red     Run only test checks and record failing red-test evidence",
   "  push             Run the pre-push secret scan and push the story or docs branch",
   "  pr               Open or update the story pull request with notes and evidence, or a docs-only pull request with --docs",
+  "  review           Open a local review round and write its fixed review packet",
+  "  review --status  Report the recorded review verdict and findings",
   "",
   "Verify options:",
   "  --red    Run only test checks and record failing red-test evidence (TDD red phase)",
@@ -39,6 +42,9 @@ const USAGE = [
   "PR options:",
   "  --notes-file <path|->    Implementation notes and acceptance criteria mapping",
   "  --docs                   Open or update a docs-only pull request (no notes, evidence, or review)",
+  "",
+  "Review options:",
+  "  --status                 Report the recorded review verdict instead of opening a round",
 ].join("\n");
 
 type CheckArgResult = { ok: true; check: CheckInput } | { ok: false; error: string };
@@ -457,6 +463,82 @@ async function runPr(args: string[]): Promise<number> {
   return 0;
 }
 
+type ParsedReviewArgs = { ok: true; status: boolean } | { ok: false; error: string };
+
+function parseReviewArgs(args: string[]): ParsedReviewArgs {
+  let status = false;
+  for (const arg of args) {
+    if (arg !== "--status") {
+      return { ok: false, error: `Unknown option: ${arg}` };
+    }
+    if (status) {
+      return { ok: false, error: "Duplicate option: --status" };
+    }
+    status = true;
+  }
+  return { ok: true, status };
+}
+
+async function runReview(args: string[]): Promise<number> {
+  const parsedArgs = parseReviewArgs(args);
+  if (!parsedArgs.ok) {
+    process.stderr.write(`Error: ${parsedArgs.error}\n${USAGE}\n`);
+    return 1;
+  }
+
+  const deps = { fs: new FsNode(), git: new GitCli(), clock: new ClockSystem() };
+  if (parsedArgs.status) {
+    const result = await getReviewStatus(deps, process.cwd());
+    if (!result.ok) {
+      process.stderr.write(`Error: ${result.message}\n`);
+      return 1;
+    }
+    if (result.status === "pending") {
+      process.stderr.write(
+        `Error: Review round ${result.round} for story ${result.storyId} is pending; no verdict has been recorded at ${result.evidencePath}.\n`,
+      );
+      return 1;
+    }
+    const lines = [
+      `Review verdict for story ${result.storyId} round ${result.round}: ${result.verdict}`,
+      `  commit ${result.commit}`,
+      `  config ${result.configHash}`,
+      `  agent ${result.agentId} (${result.agentType})`,
+      `  evidence ${result.evidencePath}`,
+    ];
+    if (result.findings.length === 0) {
+      lines.push("  no findings");
+    } else {
+      lines.push("  findings:");
+      for (const finding of result.findings) {
+        lines.push(
+          `    - [${finding.severity}/${finding.category}] ${finding.summary} (${finding.citation})`,
+        );
+      }
+    }
+    process.stdout.write(`${lines.join("\n")}\n`);
+    return 0;
+  }
+
+  const result = await openReviewRound(deps, process.cwd());
+  if (!result.ok) {
+    process.stderr.write(`Error: ${result.message}\n`);
+    return 1;
+  }
+  const lines = [
+    `Opened review round ${result.round} for story ${result.storyId}: ${result.storyTitle}`,
+    `  commit ${result.commit}`,
+    `  config ${result.configHash}`,
+    `  packet ${result.packetPath}`,
+    `  diff ${result.diffPath}`,
+    "  files:",
+    ...result.packetFiles.map((path) => `    ${path}`),
+    `  verdict ${result.evidencePath}`,
+  ];
+  process.stdout.write(`${lines.join("\n")}\n`);
+  return 0;
+}
+
 async function main(argv: string[]): Promise<number> {
   const [command, ...args] = argv;
   if (command === "init") {
@@ -479,6 +561,9 @@ async function main(argv: string[]): Promise<number> {
   }
   if (command === "pr") {
     return runPr(args);
+  }
+  if (command === "review") {
+    return runReview(args);
   }
   process.stderr.write(`${USAGE}\n`);
   return 1;

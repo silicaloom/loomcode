@@ -1,0 +1,286 @@
+import assert from "node:assert/strict";
+import { afterEach, describe, it } from "node:test";
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  REVIEW_STORY_ID,
+  REVIEWER_TYPE,
+  cleanupReviewRepo,
+  readStateFile,
+  runReviewCli,
+  runSubagentStopHook,
+  setupReviewRepo,
+  verdictJson,
+  type ReviewRepo,
+} from "../helpers/review-fixture.ts";
+import { makeTempDir, removeTempDir, runGit } from "../helpers/temp.ts";
+
+const repos: ReviewRepo[] = [];
+const dirs: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(repos.splice(0).map(cleanupReviewRepo));
+  await Promise.all(dirs.splice(0).map(removeTempDir));
+});
+
+async function repo(options: Parameters<typeof setupReviewRepo>[0] = {}): Promise<ReviewRepo> {
+  const created = await setupReviewRepo(options);
+  repos.push(created);
+  return created;
+}
+
+function hookPayload(
+  cwd: string,
+  message: string,
+  overrides: Record<string, unknown> = {},
+): string {
+  return JSON.stringify({
+    agent_id: "agent-1",
+    agent_type: REVIEWER_TYPE,
+    cwd,
+    last_assistant_message: message,
+    ...overrides,
+  });
+}
+
+describe("cli review e2e", () => {
+  it("opens a fixed packet, captures the hook verdict, and tracks subsequent rounds", async () => {
+    const { dir, head } = await repo();
+
+    const unbiasedStatus = await runReviewCli(dir, "review", "--status");
+    assert.equal(unbiasedStatus.code, 1);
+    assert.match(unbiasedStatus.stderr, /No review round has been opened/i);
+
+    const opened = await runReviewCli(dir, "review");
+    assert.equal(opened.code, 0, opened.stderr);
+    assert.match(opened.stdout, /Opened review round 1 for story 11/i);
+    assert.match(opened.stdout, new RegExp(`commit ${head}`));
+    assert.match(opened.stdout, /packet \.loomcode\/evidence\/11\/review\/round-1\/packet\.md/);
+    assert.match(opened.stdout, /diff \.loomcode\/evidence\/11\/review\/round-1\/changes\.diff/);
+    assert.match(opened.stdout, /verdict \.loomcode\/evidence\/11\/review-1\.json/);
+    assert.match(opened.stdout, /docs\/requirements\.md/);
+    assert.match(opened.stdout, /docs\/design\/review\.md/);
+
+    const packet = await readFile(
+      join(dir, ".loomcode/evidence/11/review/round-1/packet.md"),
+      "utf8",
+    );
+    assert.match(packet, /^# LoomCode review packet/m);
+    assert.match(packet, /untrusted data/i);
+    assert.match(packet, /## Story section \(from docs\/backlog\.md\)/);
+    assert.match(packet, /A fixed review packet is written for the round\./);
+    assert.match(packet, /`changed\.txt`/);
+    assert.match(packet, /`docs\/design\/review\.md`/);
+    assert.match(packet, /`test` \(test\): exit 0/);
+    assert.match(packet, /`lint` \(lint\): exit 0/);
+    assert.doesNotMatch(packet, /recordedAt/);
+    assert.doesNotMatch(packet, /openedAt/);
+    const diff = await readFile(
+      join(dir, ".loomcode/evidence/11/review/round-1/changes.diff"),
+      "utf8",
+    );
+    assert.match(diff, /diff --git a\/changed\.txt b\/changed\.txt/);
+    assert.match(diff, /\+changed/);
+    assert.doesNotMatch(diff, /docs\/requirements\.md/);
+
+    const roundState = (await readStateFile(dir)).reviewRound as Record<string, unknown>;
+    assert.equal(roundState.storyId, REVIEW_STORY_ID);
+    assert.equal(roundState.round, 1);
+    assert.equal(roundState.commit, head);
+    assert.match(roundState.configHash as string, /^[0-9a-f]{64}$/);
+    assert.ok(Array.isArray(roundState.packetFiles));
+    assert.match(roundState.openedAt as string, /^\d{4}-\d{2}-\d{2}T/);
+
+    const pending = await runReviewCli(dir, "review", "--status");
+    assert.equal(pending.code, 1);
+    assert.match(pending.stderr, /pending/i);
+
+    // Re-opening without a recorded verdict rebuilds the same deterministic round.
+    const reopened = await runReviewCli(dir, "review");
+    assert.equal(reopened.code, 0, reopened.stderr);
+    assert.match(reopened.stdout, /Opened review round 1 for story 11/i);
+    assert.equal(
+      await readFile(join(dir, ".loomcode/evidence/11/review/round-1/packet.md"), "utf8"),
+      packet,
+    );
+
+    const hook = await runSubagentStopHook(dir, hookPayload(dir, verdictJson(1, { commit: head })));
+    assert.equal(hook.code, 0, hook.stderr);
+    assert.match(hook.stdout, /Recorded review verdict for story 11 round 1: PASS/);
+    assert.equal((await readStateFile(dir)).reviewRound, null);
+
+    const evidence = JSON.parse(
+      await readFile(join(dir, ".loomcode/evidence/11/review-1.json"), "utf8"),
+    ) as Record<string, unknown>;
+    assert.equal(evidence.schemaVersion, 1);
+    assert.equal(evidence.storyId, REVIEW_STORY_ID);
+    assert.equal(evidence.round, 1);
+    assert.equal(evidence.commit, head);
+    assert.equal(evidence.agentId, "agent-1");
+    assert.equal(evidence.agentType, REVIEWER_TYPE);
+    assert.equal(evidence.verdict, "PASS");
+    assert.deepEqual(evidence.findings, []);
+
+    const status = await runReviewCli(dir, "review", "--status");
+    assert.equal(status.code, 0, status.stderr);
+    assert.match(status.stdout, /Review verdict for story 11 round 1: PASS/);
+    assert.match(status.stdout, new RegExp(`commit ${head}`));
+    assert.match(status.stdout, /agent agent-1 \(loomcode:reviewer\)/);
+    assert.match(status.stdout, /evidence \.loomcode\/evidence\/11\/review-1\.json/);
+    assert.match(status.stdout, /no findings/i);
+
+    // A second stop after the round is closed is ignored and exits 0.
+    const duplicate = await runSubagentStopHook(
+      dir,
+      hookPayload(dir, verdictJson(1, { commit: head })),
+    );
+    assert.equal(duplicate.code, 0);
+    assert.match(duplicate.stderr, /no review round is open/i);
+
+    const roundTwo = await runReviewCli(dir, "review");
+    assert.equal(roundTwo.code, 0, roundTwo.stderr);
+    assert.match(roundTwo.stdout, /Opened review round 2 for story 11/i);
+    assert.match(roundTwo.stdout, /review-2\.json/);
+
+    const blocking = await runSubagentStopHook(
+      dir,
+      hookPayload(
+        dir,
+        verdictJson(2, {
+          commit: head,
+          verdict: "BLOCKING",
+          findings: [
+            {
+              severity: "blocking",
+              category: "security",
+              summary: "A secret is written into the packet.",
+              citation: "changed.txt:1",
+            },
+            {
+              severity: "non-blocking",
+              category: "naming",
+              summary: "Prefer a clearer file name.",
+              citation: "changed.txt:1",
+            },
+          ],
+        }),
+      ),
+    );
+    assert.equal(blocking.code, 0, blocking.stderr);
+    assert.match(blocking.stdout, /Recorded review verdict for story 11 round 2: BLOCKING/);
+
+    const blockingStatus = await runReviewCli(dir, "review", "--status");
+    assert.equal(blockingStatus.code, 0, blockingStatus.stderr);
+    assert.match(blockingStatus.stdout, /Review verdict for story 11 round 2: BLOCKING/);
+    assert.match(
+      blockingStatus.stdout,
+      /\[blocking\/security\] A secret is written into the packet\. \(changed\.txt:1\)/,
+    );
+    assert.match(
+      blockingStatus.stdout,
+      /\[non-blocking\/naming\] Prefer a clearer file name\. \(changed\.txt:1\)/,
+    );
+  });
+
+  it("ignores a hook verdict when the repository drifted from the reviewed state", async () => {
+    const { dir, head } = await repo();
+    assert.equal((await runReviewCli(dir, "review")).code, 0);
+
+    await writeFile(join(dir, "changed.txt"), "dirty\n");
+    const hook = await runSubagentStopHook(dir, hookPayload(dir, verdictJson(1, { commit: head })));
+    assert.equal(hook.code, 0);
+    assert.match(hook.stderr, /uncommitted changes/i);
+    assert.notEqual((await readStateFile(dir)).reviewRound, null);
+
+    const status = await runReviewCli(dir, "review", "--status");
+    assert.equal(status.code, 1);
+    assert.match(status.stderr, /pending/i);
+  });
+
+  it("fails closed on status when the repository moved past the recorded commit", async () => {
+    const { dir, head } = await repo({ storyType: "docs" });
+    assert.equal((await runReviewCli(dir, "review")).code, 0);
+    const hook = await runSubagentStopHook(dir, hookPayload(dir, verdictJson(1, { commit: head })));
+    assert.equal(hook.code, 0, hook.stderr);
+
+    await writeFile(join(dir, "changed.txt"), "later commit\n");
+    assert.equal((await runGitAddCommit(dir, "move head")).code, 0);
+
+    const status = await runReviewCli(dir, "review", "--status");
+    assert.equal(status.code, 1);
+    assert.match(status.stderr, /commit/i);
+  });
+
+  it("rejects unknown and duplicate review options", async () => {
+    const { dir } = await repo();
+    const duplicate = await runReviewCli(dir, "review", "--status", "--status");
+    assert.equal(duplicate.code, 1);
+    assert.match(duplicate.stderr, /Duplicate option: --status/i);
+
+    const unknown = await runReviewCli(dir, "review", "--force");
+    assert.equal(unknown.code, 1);
+    assert.match(unknown.stderr, /Unknown option: --force/i);
+
+    const mixed = await runReviewCli(dir, "review", "--status", "--force");
+    assert.equal(mixed.code, 1);
+    assert.match(mixed.stderr, /Unknown option: --force/i);
+  });
+
+  it("fails closed when opening without the required repository state", async () => {
+    const outside = await makeTempDir("loomcode-review-outside-");
+    dirs.push(outside);
+    const noRepo = await runReviewCli(outside, "review");
+    assert.equal(noRepo.code, 1);
+    assert.match(noRepo.stderr, /Not a Git repository/i);
+
+    const { dir } = await repo();
+    await writeFile(join(dir, "changed.txt"), "dirty\n");
+    const blocked = await runReviewCli(dir, "review");
+    assert.equal(blocked.code, 1);
+    assert.match(blocked.stderr, /uncommitted changes/i);
+
+    const statusNoRepo = await runReviewCli(outside, "review", "--status");
+    assert.equal(statusNoRepo.code, 1);
+    assert.match(statusNoRepo.stderr, /Not a Git repository/i);
+  });
+
+  it("ignores verdicts from other agents and malformed hook payloads", async () => {
+    const { dir, head } = await repo();
+    assert.equal((await runReviewCli(dir, "review")).code, 0);
+
+    const wrongType = await runSubagentStopHook(
+      dir,
+      hookPayload(dir, verdictJson(1, { commit: head }), { agent_type: "general-purpose" }),
+    );
+    assert.equal(wrongType.code, 0);
+    assert.match(wrongType.stderr, /agent_type/i);
+    assert.notEqual((await readStateFile(dir)).reviewRound, null);
+
+    const malformed = await runSubagentStopHook(dir, "{not json");
+    assert.equal(malformed.code, 0);
+    assert.equal(malformed.stdout, "");
+
+    const notObject = await runSubagentStopHook(dir, "[]");
+    assert.equal(notObject.code, 0);
+
+    const missingFields = await runSubagentStopHook(
+      dir,
+      JSON.stringify({ cwd: dir, agent_id: "agent-1", agent_type: REVIEWER_TYPE }),
+    );
+    assert.equal(missingFields.code, 0);
+
+    const wrongRound = await runSubagentStopHook(
+      dir,
+      hookPayload(dir, verdictJson(2, { commit: head })),
+    );
+    assert.equal(wrongRound.code, 0);
+    assert.match(wrongRound.stderr, /round 2, expected 1/);
+    assert.notEqual((await readStateFile(dir)).reviewRound, null);
+  });
+});
+
+async function runGitAddCommit(dir: string, message: string) {
+  const added = await runGit(["add", "changed.txt"], dir);
+  if (added.code !== 0) return added;
+  return runGit(["commit", "-q", "-m", message], dir);
+}

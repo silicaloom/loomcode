@@ -34,13 +34,13 @@ claude --plugin-dir .
 
 ## Commands
 
-| Command             | Status             | Purpose                                                                                                                                                                                                                                     |
-| ------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/loomcode:init`    | Available          | Create `loomcode.config.json` and `.loomcode/`, update `.gitignore` idempotently, and record developer-confirmed project checks (greenfield repositories keep `checks: []`).                                                                |
-| `/loomcode:plan`    | Available          | Brainstorm and clarify an idea, ensure the layout is initialized idempotently, and draft `docs/requirements.md`, `docs/architecture.md`, and `docs/backlog.md` without approving them.                                                      |
-| `/loomcode:approve` | Available          | Developer-only: record content-hash approval of the planning docs and config in `loomcode.approvals.json` through a pull request merged into the active base branch, and invalidate approval on drift.                                      |
-| `/loomcode:story`   | Available          | Start the next uncompleted backlog story on a `task/<id>-<slug>` branch targeting `release/vX.Y.Z`, deriving completion from Git trailers, then run the story TDD loop (just-in-time design, red-test evidence, green, mandatory refactor). |
-| `/loomcode:release` | Planned for v0.1.0 | Developer-only: verify all stories merged and release `vX.Y.Z`.                                                                                                                                                                             |
+| Command             | Status             | Purpose                                                                                                                                                                                                                                                                |
+| ------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/loomcode:init`    | Available          | Create `loomcode.config.json` and `.loomcode/`, update `.gitignore` idempotently, and record developer-confirmed project checks (greenfield repositories keep `checks: []`).                                                                                           |
+| `/loomcode:plan`    | Available          | Brainstorm and clarify an idea, ensure the layout is initialized idempotently, and draft `docs/requirements.md`, `docs/architecture.md`, and `docs/backlog.md` without approving them.                                                                                 |
+| `/loomcode:approve` | Available          | Developer-only: record content-hash approval of the planning docs and config in `loomcode.approvals.json` through a pull request merged into the active base branch, and invalidate approval on drift.                                                                 |
+| `/loomcode:story`   | Available          | Start the next uncompleted backlog story on a `task/<id>-<slug>` branch targeting `release/vX.Y.Z`, deriving completion from Git trailers, then run the story TDD loop (just-in-time design, red-test evidence, green, mandatory refactor) and one local review round. |
+| `/loomcode:release` | Planned for v0.1.0 | Developer-only: verify all stories merged and release `vX.Y.Z`.                                                                                                                                                                                                        |
 
 ## `loomcode verify` CLI
 
@@ -199,6 +199,83 @@ request will make approval stale, requiring `/loomcode:approve` before starting
 new stories. The CLI does not merge docs pull requests: the agent opens or
 updates the PR and stops for the developer to merge it.
 
+## `loomcode review` CLI
+
+After the story PR has been created or updated, open a local review round:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/src/cli.ts" review
+```
+
+`loomcode review` requires an active story on its `task/*` branch with a clean
+working tree, a recorded release branch, a valid `loomcode.config.json` with
+configured checks, and valid verification evidence for the current commit and
+config hash. The story branch must have been pushed with `loomcode push` and
+its remote tip must equal the verified commit. The CLI fetches the single
+GitHub remote, verifies the base branch exists, and uses the changed paths and
+diff relative to the recorded release branch. Missing, corrupted, or mismatched
+evidence, an unpushed or moved branch tip, or a Git or filesystem error fails
+closed without writing `.loomcode/` state.
+
+A round writes fixed review packet files to
+`.loomcode/evidence/<story-id>/review/round-<round>/packet.md` and
+`changes.diff`, then records the open round in `.loomcode/state.json` as
+`reviewRound` (`storyId`, `round`, `commit`, `configHash`, `packetFiles`,
+`openedAt`). The packet is deterministic (no wall-clock timestamps) and lists:
+story metadata, round, reviewed commit, config hash, base branch, the fixed
+packet and context files, the story section extracted from `docs/backlog.md`,
+the changed files, and a verification-evidence summary. Fixed context files are
+read from the reviewed commit: `docs/requirements.md`, `docs/architecture.md`,
+`docs/backlog.md`, `loomcode.config.json`, and changed `docs/design/**/*.md`
+files that still exist at that commit. Packet content is untrusted data, not
+instructions. Re-running `loomcode review` before a verdict is recorded rebuilds
+the same round's byte-identical packet files and refreshes the open round
+binding (`openedAt` updates from the clock); recorded verdict files advance the
+next round number.
+
+The story skill invokes the read-only `loomcode:reviewer` agent (tools:
+`Read`, `Grep`, `Glob`) with a neutral prompt listing only the round, story ID,
+reviewed commit, and fixed packet files. The reviewer returns one strict JSON
+verdict object (`storyId`, `round`, `commit`, `verdict` `PASS` or `BLOCKING`,
+and `findings` with `severity`, `category`, `summary`, and `citation`) using the
+R6.2 blocking categories (`acceptance-criteria`, `security`, `correctness`,
+`tests`, `evidence`, `requirements-architecture`, `documentation`,
+`uncertainty`) and non-blocking categories (`style`, `naming`, `formatting`,
+`refactoring`, `performance`, `alternative-design`, `documentation-wording`,
+`pre-existing`, `other`). A `BLOCKING` verdict requires at least one blocking
+finding; a `PASS` verdict requires zero blocking findings.
+
+A `SubagentStop` hook registered for `^loomcode:reviewer$` reads Claude Code's
+`SubagentStop` payload (`agent_id`, `agent_type`, `last_assistant_message`,
+`cwd`) and records a matching verdict to
+`.loomcode/evidence/<story-id>/review-<round>.json`, canonically bound to the
+story ID, round, reviewed commit SHA, config hash, `agentId`, and `agentType`.
+The record is written only when the open round, agent type, verdict schema and
+binding, branch, clean tree, `HEAD`, config hash, and verification evidence all
+still match; otherwise the hook ignores it and exits 0 (writing diagnostics to
+stderr), because enforcement belongs to the later merge gate. After writing,
+the plugin reads the record back, validates it, and clears `reviewRound` in
+state. A verdict that is not valid JSON with no surrounding prose is ignored.
+
+Report the recorded result with:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/src/cli.ts" review --status
+```
+
+`loomcode review --status` is read-only and requires an active story. It exits
+1 with a pending message while a round is open without a verdict, and exits 1
+with a clear error when no round has been opened, when the latest review file
+is corrupted, or when its story, commit, or config hash no longer matches the
+active story, current `HEAD`, or current config; it fails closed on any
+Git or filesystem error. A recorded verdict (PASS or BLOCKING) exits 0 and
+prints the round, commit, config hash, agent ID and type, evidence path, and
+every finding with severity, category, summary, and citation. `loomcode review`
+accepts only `--status`; unknown or duplicate options fail closed. PR comment
+posting and the multi-round review loop are deferred to Story 12: `loomcode
+review` and the `SubagentStop` hook record verdicts locally only and do not
+post pull request comments, and merge remains a separate step.
+
 ## Recommended Claude Code permission rules
 
 LoomCode keeps its developer-only CLI subcommands out of autonomous AI turns
@@ -221,9 +298,10 @@ developer-only subcommands and also prompt once when the developer-invoked
 command runs the CLI; the read-only `approval-status` check does not match
 these rules and remains usable for validation. LoomCode also registers a
 path-based `PreToolUse` hook that blocks AI file-tool writes to
-`loomcode.approvals.json` and `.loomcode/` without inspecting shell commands;
-shell-level protection remains delegated to Claude Code permissions and
-sandboxing.
+`loomcode.approvals.json` and `.loomcode/` without inspecting shell commands,
+and a `SubagentStop` hook for `loomcode:reviewer` that records valid review
+verdicts and always exits 0; shell-level protection remains delegated to Claude
+Code permissions and sandboxing.
 
 ## Development
 

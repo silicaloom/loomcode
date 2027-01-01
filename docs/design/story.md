@@ -164,13 +164,18 @@ backlog parsing, completion derived from Git trailers, and local state.
   normalized with combining diacritics stripped, runs of non-`[a-z0-9]`
   collapsed to `-`, trimmed, truncated to 60 characters, with fallback
   `story` when empty. Existing local or remote task branches fail closed.
-- `.loomcode/state.json` is local gitignored state with the minimal schema
-  `{ schemaVersion: 1, releaseBranch, activeStory, releaseRun }`. Unknown or
-  missing fields, wrong versions, invalid release branches, malformed active
-  story/branch pairs, and invalid release run statuses fail closed. The file
-  is written canonically with two-space indentation and a trailing newline.
-  `readState` treats a missing `.loomcode/` or missing file as the empty
-  state; non-directory `.loomcode/` or non-file state fails closed.
+- `.loomcode/state.json` is local gitignored state with the schema
+  `{ schemaVersion: 1, releaseBranch, activeStory, releaseRun, reviewRound }`,
+  where `reviewRound` is `null` or the open review round object documented in
+  `docs/design/review.md` (bound to the active story). State files written
+  before Story 11 that omit `reviewRound` parse as `reviewRound: null`, while
+  serialization always writes the field explicitly. Unknown or missing other
+  fields, wrong versions, invalid release branches, malformed active
+  story/branch pairs, invalid release run statuses, and invalid `reviewRound`
+  values fail closed. The file is written canonically with two-space
+  indentation and a trailing newline. `readState` treats a missing `.loomcode/`
+  or missing file as the empty state; non-directory `.loomcode/` or non-file
+  state fails closed.
 - Starting a story refuses when approval is not approved, the tree is dirty,
   HEAD is detached, `activeStory` is set, or `releaseRun.status` is
   `in-progress`. A `completed` release run record is replaced by the new
@@ -186,6 +191,19 @@ backlog parsing, completion derived from Git trailers, and local state.
   `--version`, and missing values exit 1 with usage. Started and all-complete
   outcomes exit 0 with human-readable stdout; failures print `Error: ...` to
   stderr and exit 1.
+
+## Review round handoff (Story 11)
+
+- After opening or updating the story PR, the skill continues with one local
+  review round through `loomcode review`: the CLI writes the fixed deterministic
+  review packet, the skill invokes `loomcode:reviewer` with a neutral prompt
+  listing only the round, story ID, commit SHA, and fixed packet files, and the
+  `SubagentStop` hook records a matching verdict bound to the open round. The
+  skill then runs `loomcode review --status` and reports the verdict and
+  findings, or stops on a pending/invalid result without editing `.loomcode/`.
+  PR comment posting and the multi-round loop remain Story 12; merge and
+  release remain separate developer or later-story steps. See
+  `docs/design/review.md`.
 
 ## Verification
 

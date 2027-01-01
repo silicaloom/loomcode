@@ -154,6 +154,7 @@ describe("app/story", () => {
         branch: "task/1-walking-skeleton",
       },
       releaseRun: null,
+      reviewRound: null,
     });
   });
 

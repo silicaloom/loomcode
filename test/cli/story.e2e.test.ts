@@ -147,6 +147,7 @@ describe("cli story e2e", () => {
         branch: "task/1-walking-skeleton",
       },
       releaseRun: null,
+      reviewRound: null,
     });
 
     const second = await runCli(dir, "story");
