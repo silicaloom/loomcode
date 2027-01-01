@@ -183,10 +183,14 @@ HEAD)` (merge-base diff). `core/docs-change` validates them as non-empty and
 
 ## CLI and tests
 
-- `src/cli.ts pr` requires exactly one `--notes-file <path|->` option, rejects
-  unknown/duplicate options and a missing value, reads `-` from stdin (for
-  heredoc usage in the story skill) or the named file from the current working
-  directory, and fails closed on unreadable input or invalid notes.
+- `src/cli.ts pr` accepts either exactly one `--notes-file <path|->` option
+  (story PRs) or the standalone `--docs` option (docs-only PRs); the two are
+  mutually exclusive. It rejects unknown/duplicate options and a missing
+  `--notes-file` value, reads `-` from stdin (for heredoc usage in the story
+  skill) or the named file from the current working directory, and fails closed
+  on unreadable input or invalid notes. In `--docs` mode it calls
+  `openDocsPullRequest` and prints the result plus any warnings; see the
+  `pr --docs` section above.
 - Tests cover `core/pr-body` validation and deterministic rendering
   (`test/core/pr-body.test.ts`), `GhCli.updatePullRequest` and
   `GitCli.getRemoteBranchSha` (`test/adapters/gh-cli.test.ts`,
