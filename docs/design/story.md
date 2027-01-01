@@ -77,8 +77,8 @@ backlog parsing, completion derived from Git trailers, and local state.
   non-version tags are ignored for base selection. Tag names are parsed from
   the full `refs/tags/` ref so a same-named branch cannot rewrite them.
 - `GitCli.getFirstParentCommits` reads
-  `git log -z --first-parent --format=%H%x00%P%x00%B <base>..<releaseHead>`
-  (or `<releaseHead>` with no base) and parses the NUL-separated triplets.
+  `git log -z --first-parent --format=%H%x00%P%x00%B <base>..<releaseHead> --`
+  (or `<releaseHead> --` with no base) and parses the NUL-separated triplets.
   `runGit` raises `execFile`'s `maxBuffer` to 64 MiB so a full first-parent
   history with large commit messages does not fail at Node's 1 MiB default.
   Only commits with at least two parents (merged story PR merge commits)

@@ -84,6 +84,26 @@ export function parseReleaseBranch(branch: string): string | null {
   return isVersionTag(version) ? version : null;
 }
 
+export type FindActiveReleaseBranchResult =
+  { ok: true; branch: string | null } | { ok: false; branches: string[]; error: string };
+
+export function findActiveReleaseBranch(
+  branchNames: readonly string[],
+  targetLabel = "active release branch",
+): FindActiveReleaseBranchResult {
+  const releaseBranches = [
+    ...new Set(branchNames.filter((name) => parseReleaseBranch(name) !== null)),
+  ].sort();
+  if (releaseBranches.length > 1) {
+    return {
+      ok: false,
+      branches: releaseBranches,
+      error: `Multiple release branches exist (${releaseBranches.join(", ")}); cannot determine the ${targetLabel}.`,
+    };
+  }
+  return { ok: true, branch: releaseBranches[0] ?? null };
+}
+
 export type ValidateNextVersionResult =
   { ok: true; version: string } | { ok: false; error: string };
 

@@ -4,8 +4,10 @@ import { scanDiff, type Finding } from "../core/secret-scan.ts";
 import type { FsPort } from "../ports/fs.ts";
 import type { GitPort } from "../ports/git.ts";
 import { checkApproval } from "./approve.ts";
+import { errorDetail } from "./errors.ts";
+import { CONFIG_FILE } from "./evidence-gate.ts";
 import { selectGitHubRemote } from "./github-remote.ts";
-import { readRequiredFile, readState } from "./state-file.ts";
+import { loadActiveStoryGate } from "./story-gate.ts";
 
 export interface PushDeps {
   fs: FsPort;
@@ -28,33 +30,8 @@ export interface PushFailure {
 
 export type PushResult = PushSuccess | PushFailure;
 
-const CONFIG_FILE = "loomcode.config.json";
-
-function errorDetail(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 function fail(message: string, findings?: Finding[]): PushFailure {
   return findings === undefined ? { ok: false, message } : { ok: false, message, findings };
-}
-
-async function loadConfig(
-  fs: FsPort,
-  root: string,
-): Promise<{ ok: true; config: LoomCodeConfig } | PushFailure> {
-  let raw: string;
-  try {
-    const loaded = await readRequiredFile(fs, root, CONFIG_FILE, "Cannot push");
-    if (!loaded.ok) return fail(loaded.message);
-    raw = loaded.content;
-  } catch (error) {
-    return fail(`Cannot read ${CONFIG_FILE}: ${errorDetail(error)}`);
-  }
-  const parsed = parseConfig(raw);
-  if (!parsed.ok) {
-    return fail(`Cannot push: invalid ${CONFIG_FILE}: ${parsed.error}`);
-  }
-  return { ok: true, config: parsed.config };
 }
 
 function safePath(path: string): string {
@@ -140,7 +117,11 @@ async function verifyDisabledScanApproval(
     if (recordedHash !== null) {
       let baseConfigText: string | null;
       try {
-        baseConfigText = await deps.git.readFileAtRef(root, releaseBranch, CONFIG_FILE);
+        baseConfigText = await deps.git.readFileAtRef(
+          root,
+          `refs/heads/${releaseBranch}`,
+          CONFIG_FILE,
+        );
       } catch (error) {
         return fail(`Cannot read ${CONFIG_FILE} from ${releaseBranch}: ${errorDetail(error)}`);
       }
@@ -159,77 +140,21 @@ async function verifyDisabledScanApproval(
 }
 
 export async function pushBranch(deps: PushDeps, cwd: string): Promise<PushResult> {
-  const { fs, git } = deps;
+  const { git } = deps;
 
-  let root: string | null;
-  try {
-    root = await git.getRepositoryRoot(cwd);
-  } catch (error) {
-    return fail(`Cannot resolve repository root: ${errorDetail(error)}`);
-  }
-  if (root === null) {
-    return fail(
-      "Not a Git repository (or any parent directory). Run loomcode push inside the target repository.",
-    );
-  }
+  const gate = await loadActiveStoryGate(deps, cwd, {
+    command: "loomcode push",
+    action: "push",
+    beforeReleaseRun: "pushing",
+    beforeCleanTree: "pushing the story branch",
+  });
+  if (!gate.ok) return gate;
 
-  let stateResult: Awaited<ReturnType<typeof readState>>;
-  try {
-    stateResult = await readState(fs, root);
-  } catch (error) {
-    return fail(`Cannot read .loomcode/state.json: ${errorDetail(error)}`);
-  }
-  if (!stateResult.ok) {
-    return fail(stateResult.message);
-  }
-  const state = stateResult.state;
-  if (state.activeStory === null) {
-    return fail(
-      "No active story is recorded in .loomcode/state.json; start a story with /loomcode:story first.",
-    );
-  }
-  const storyBranch = state.activeStory.branch;
-  if (state.releaseRun?.status === "in-progress") {
-    return fail(
-      "An incomplete release run is recorded in .loomcode/state.json; finish or recover the release before pushing.",
-    );
-  }
+  const { root, story, releaseBranch, config } = gate;
+  const storyBranch = story.branch;
 
-  let branch: string | null;
-  try {
-    branch = await git.getCurrentBranch(root);
-  } catch (error) {
-    return fail(`Cannot read current branch: ${errorDetail(error)}`);
-  }
-  if (branch === null) {
-    return fail("Cannot push on a detached HEAD; check out the active story branch first.");
-  }
-  if (branch !== storyBranch) {
-    return fail(`Current branch '${branch}' is not the active story branch '${storyBranch}'.`);
-  }
-
-  let clean: boolean;
-  try {
-    clean = await git.isWorkingTreeClean(root);
-  } catch (error) {
-    return fail(`Cannot check working tree status: ${errorDetail(error)}`);
-  }
-  if (!clean) {
-    return fail(
-      "Working tree has uncommitted changes; commit or stash them before pushing the story branch.",
-    );
-  }
-
-  const loaded = await loadConfig(fs, root);
-  if (!loaded.ok) return loaded;
-
-  if (!loaded.config.secretScan) {
-    const approvalGate = await verifyDisabledScanApproval(
-      deps,
-      root,
-      state.releaseBranch,
-      loaded.config,
-    );
+  if (!config.secretScan) {
+    const approvalGate = await verifyDisabledScanApproval(deps, root, releaseBranch, config);
     if (!approvalGate.ok) {
       return approvalGate;
     }
@@ -248,16 +173,16 @@ export async function pushBranch(deps: PushDeps, cwd: string): Promise<PushResul
   const remoteName = selectedRemote.remote.name;
 
   let scan: "enabled" | "disabled" = "disabled";
-  if (loaded.config.secretScan) {
+  if (config.secretScan) {
     scan = "enabled";
-    if (state.releaseBranch === null) {
+    if (releaseBranch === null) {
       return fail(
         "Cannot scan the branch diff: no release branch is recorded in .loomcode/state.json.",
       );
     }
     let diff: string;
     try {
-      diff = await git.getDiff(root, state.releaseBranch, storyBranch);
+      diff = await git.getDiff(root, `refs/heads/${releaseBranch}`, `refs/heads/${storyBranch}`);
     } catch (error) {
       return fail(`Cannot scan the branch diff: ${errorDetail(error)}`);
     }

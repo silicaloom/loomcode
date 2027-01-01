@@ -1,4 +1,4 @@
-import { parseConfig, type LoomCodeConfig } from "../core/config.ts";
+import type { LoomCodeConfig } from "../core/config.ts";
 import {
   completedStoryIds,
   parseBacklog,
@@ -9,6 +9,7 @@ import {
   type LoomCodeState,
 } from "../core/state.ts";
 import {
+  findActiveReleaseBranch,
   isVersionTag,
   parseReleaseBranch,
   releaseBranchFor,
@@ -17,12 +18,14 @@ import {
 import type { FsPort } from "../ports/fs.ts";
 import type { GitPort, GitTag } from "../ports/git.ts";
 import { checkApproval } from "./approve.ts";
+import { errorDetail } from "./errors.ts";
 import { selectGitHubRemote } from "./github-remote.ts";
 import {
   readRequiredFile,
   readState as readStateFile,
   writeState as writeStateFile,
 } from "./state-file.ts";
+import { loadProjectConfig } from "./story-gate.ts";
 
 export interface StoryDeps {
   fs: FsPort;
@@ -70,13 +73,8 @@ interface NextStoryResult {
   completedStoryIds: number[];
 }
 
-const CONFIG_FILE = "loomcode.config.json";
 const BACKLOG_FILE = "docs/backlog.md";
 const MAIN_BRANCH = "main";
-
-function errorDetail(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 function fail(message: string): StoryFailure {
   return { ok: false, message };
@@ -88,18 +86,9 @@ async function loadTargetInputs(
 ): Promise<{ ok: true; inputs: TargetInputs } | StoryFailure> {
   const { fs } = deps;
 
-  let config: LoomCodeConfig;
-  try {
-    const loadedConfig = await readRequiredFile(fs, root, CONFIG_FILE, "Cannot start story");
-    if (!loadedConfig.ok) return loadedConfig;
-    const parsedConfig = parseConfig(loadedConfig.content);
-    if (!parsedConfig.ok) {
-      return fail(`Cannot start story: invalid ${CONFIG_FILE}: ${parsedConfig.error}`);
-    }
-    config = parsedConfig.config;
-  } catch (error) {
-    return fail(`Cannot read ${CONFIG_FILE}: ${errorDetail(error)}`);
-  }
+  const loadedConfig = await loadProjectConfig(fs, root, "Cannot start story");
+  if (!loadedConfig.ok) return loadedConfig;
+  const config = loadedConfig.config;
 
   let approval;
   try {
@@ -404,13 +393,9 @@ export async function startStory(
   } catch (error) {
     return fail(`Cannot list branches for ${remoteName}: ${errorDetail(error)}`);
   }
-  const releaseBranches = [
-    ...new Set(branchNames.filter((name) => parseReleaseBranch(name) !== null)),
-  ].sort();
-  if (releaseBranches.length > 1) {
-    return fail(
-      `Multiple release branches exist (${releaseBranches.join(", ")}); cannot determine the active release branch.`,
-    );
+  const activeRelease = findActiveReleaseBranch(branchNames);
+  if (!activeRelease.ok) {
+    return fail(activeRelease.error);
   }
 
   let tags: GitTag[];
@@ -421,95 +406,112 @@ export async function startStory(
   }
   const versionTagNames = tags.map((tag) => tag.name).filter((name) => isVersionTag(name));
 
-  if (releaseBranches.length === 0) {
+  const existingReleaseBranch = activeRelease.branch;
+  const isNewCycle = existingReleaseBranch === null;
+  if (existingReleaseBranch !== null && options.version !== undefined) {
+    if (!isVersionTag(options.version)) {
+      return fail(`Invalid release version '${options.version}': expected vX.Y.Z.`);
+    }
+    const activeVersion = parseReleaseBranch(existingReleaseBranch);
+    if (existingReleaseBranch !== releaseBranchFor(options.version)) {
+      return fail(
+        `Active release branch is ${existingReleaseBranch}; --version ${options.version} does not match. Omit --version or pass ${activeVersion}.`,
+      );
+    }
+  }
+
+  const baseBranch = existingReleaseBranch ?? MAIN_BRANCH;
+  try {
+    await git.syncBranchFromRemote(root, remoteName, baseBranch);
+  } catch (error) {
+    return fail(`Cannot sync ${baseBranch} with ${remoteName}: ${errorDetail(error)}`);
+  }
+
+  let currentBranch = previousBranch;
+  if (previousBranch !== baseBranch) {
     try {
-      await git.syncBranchFromRemote(root, remoteName, MAIN_BRANCH);
+      await git.switchBranch(root, baseBranch);
     } catch (error) {
-      return fail(`Cannot sync ${MAIN_BRANCH} with ${remoteName}: ${errorDetail(error)}`);
+      return fail(`Cannot switch to ${baseBranch}: ${errorDetail(error)}`);
     }
+    currentBranch = baseBranch;
+  }
 
-    let currentBranch = previousBranch;
-    if (previousBranch !== MAIN_BRANCH) {
-      try {
-        await git.switchBranch(root, MAIN_BRANCH);
-      } catch (error) {
-        return fail(`Cannot switch to ${MAIN_BRANCH}: ${errorDetail(error)}`);
-      }
-      currentBranch = MAIN_BRANCH;
-    }
+  const loaded = await loadTargetInputs(deps, root);
+  if (!loaded.ok) {
+    return failAfterRestore(git, root, previousBranch, currentBranch, loaded.message);
+  }
 
-    const loaded = await loadTargetInputs(deps, root);
-    if (!loaded.ok) {
-      return failAfterRestore(git, root, previousBranch, currentBranch, loaded.message);
-    }
+  let releaseBranch: string;
+  if (existingReleaseBranch === null) {
     const selectedVersion = resolveNewCycleVersion(options, loaded.inputs.config, versionTagNames);
     if (!selectedVersion.ok) {
       return failAfterRestore(git, root, previousBranch, currentBranch, selectedVersion.message);
     }
-    const releaseBranch = releaseBranchFor(selectedVersion.version);
+    releaseBranch = releaseBranchFor(selectedVersion.version);
+  } else {
+    releaseBranch = existingReleaseBranch;
+  }
 
-    let releaseHead: string | null;
-    try {
-      releaseHead = await git.resolveRef(root, `refs/heads/${MAIN_BRANCH}`);
-    } catch (error) {
-      return failAfterRestore(
-        git,
-        root,
-        previousBranch,
-        currentBranch,
-        `Cannot resolve ${MAIN_BRANCH}: ${errorDetail(error)}`,
-      );
-    }
-    if (releaseHead === null) {
-      return failAfterRestore(
-        git,
-        root,
-        previousBranch,
-        currentBranch,
-        `Cannot resolve ${MAIN_BRANCH}.`,
-      );
-    }
-
-    const derived = await findNextStory(
+  const refLabel = isNewCycle ? MAIN_BRANCH : `release branch ${releaseBranch}`;
+  let releaseHead: string | null;
+  try {
+    releaseHead = await git.resolveRef(root, `refs/heads/${baseBranch}`);
+  } catch (error) {
+    return failAfterRestore(
       git,
       root,
-      releaseHead,
-      tags,
-      loaded.inputs.stories,
-      versionTagNames,
+      previousBranch,
+      currentBranch,
+      `Cannot resolve ${refLabel}: ${errorDetail(error)}`,
     );
-    if (!derived.ok) {
-      return failAfterRestore(git, root, previousBranch, currentBranch, derived.message);
-    }
-    if (derived.result.nextStory === null) {
-      const restoreError = await restorePreviousBranch(git, root, previousBranch, currentBranch);
-      if (restoreError !== null) {
-        return fail(
-          `All backlog stories are already complete on ${MAIN_BRANCH} (no release branch was created), but restoring ${previousBranch} failed: ${restoreError}.`,
-        );
-      }
-      return {
-        ok: true,
-        status: "all-complete",
-        root,
-        releaseBranch: null,
-        completedStoryIds: derived.result.completedStoryIds,
-      };
-    }
-
-    const nextStory = derived.result.nextStory;
-    const taskBranch = storyTaskBranchName(nextStory);
-    const collision = await checkTaskBranchAvailable(
+  }
+  if (releaseHead === null) {
+    return failAfterRestore(
       git,
       root,
-      remoteName,
-      taskBranch,
-      nextStory.id,
+      previousBranch,
+      currentBranch,
+      `Cannot resolve ${refLabel}.`,
     );
-    if (collision !== null) {
-      return failAfterRestore(git, root, previousBranch, currentBranch, collision.message);
-    }
+  }
 
+  const derived = await findNextStory(
+    git,
+    root,
+    releaseHead,
+    tags,
+    loaded.inputs.stories,
+    versionTagNames,
+  );
+  if (!derived.ok) {
+    return failAfterRestore(git, root, previousBranch, currentBranch, derived.message);
+  }
+  if (derived.result.nextStory === null) {
+    const restoreError = await restorePreviousBranch(git, root, previousBranch, currentBranch);
+    if (restoreError !== null) {
+      const prefix = isNewCycle
+        ? `All backlog stories are already complete on ${MAIN_BRANCH} (no release branch was created)`
+        : `All backlog stories are complete on ${releaseBranch}`;
+      return fail(`${prefix}, but restoring ${previousBranch} failed: ${restoreError}.`);
+    }
+    return {
+      ok: true,
+      status: "all-complete",
+      root,
+      releaseBranch: isNewCycle ? null : releaseBranch,
+      completedStoryIds: derived.result.completedStoryIds,
+    };
+  }
+
+  const nextStory = derived.result.nextStory;
+  const taskBranch = storyTaskBranchName(nextStory);
+  const collision = await checkTaskBranchAvailable(git, root, remoteName, taskBranch, nextStory.id);
+  if (collision !== null) {
+    return failAfterRestore(git, root, previousBranch, currentBranch, collision.message);
+  }
+
+  if (isNewCycle) {
     try {
       await git.createLocalBranch(root, releaseBranch, MAIN_BRANCH);
     } catch (error) {
@@ -533,151 +535,20 @@ export async function startStory(
         `Failed to push release branch ${releaseBranch} to ${remoteName}: ${errorDetail(error)}.${cleanupNote}`,
       );
     }
-    try {
-      await git.createAndSwitchBranch(root, taskBranch, releaseBranch);
-    } catch (error) {
-      const cleanupNote = await cleanupNewReleaseBranch(git, root, remoteName, releaseBranch);
-      return failAfterRestore(
-        git,
-        root,
-        previousBranch,
-        currentBranch,
-        `Cannot create task branch ${taskBranch}: ${errorDetail(error)}.${cleanupNote}`,
-      );
-    }
-
-    const clearedCompletedReleaseRun = state.releaseRun?.status === "completed";
-    const nextState: LoomCodeState = {
-      schemaVersion: 1,
-      releaseBranch,
-      activeStory: {
-        id: nextStory.id,
-        title: nextStory.title,
-        type: nextStory.type,
-        branch: taskBranch,
-      },
-      releaseRun: null,
-    };
-    const written = await writeStateFile(fs, root, nextState);
-    if (!written.ok) {
-      const rollbackError = await rollbackTaskBranch(git, root, previousBranch, taskBranch);
-      const rollbackNote =
-        rollbackError === null ? "" : ` Rollback of ${taskBranch} failed: ${rollbackError}.`;
-      const cleanupNote = await cleanupNewReleaseBranch(git, root, remoteName, releaseBranch);
-      return fail(`${written.message}${rollbackNote}${cleanupNote}`);
-    }
-
-    return {
-      ok: true,
-      status: "started",
-      root,
-      remote: remoteName,
-      releaseBranch,
-      releaseBranchCreated: true,
-      clearedCompletedReleaseRun,
-      story: nextStory,
-      branch: taskBranch,
-    };
-  }
-
-  const releaseBranch = releaseBranches[0] as string;
-  if (options.version !== undefined) {
-    if (!isVersionTag(options.version)) {
-      return fail(`Invalid release version '${options.version}': expected vX.Y.Z.`);
-    }
-    const activeVersion = parseReleaseBranch(releaseBranch);
-    if (releaseBranch !== releaseBranchFor(options.version)) {
-      return fail(
-        `Active release branch is ${releaseBranch}; --version ${options.version} does not match. Omit --version or pass ${activeVersion}.`,
-      );
-    }
-  }
-  try {
-    await git.syncBranchFromRemote(root, remoteName, releaseBranch);
-  } catch (error) {
-    return fail(`Cannot sync ${releaseBranch} with ${remoteName}: ${errorDetail(error)}`);
-  }
-
-  let currentBranch = previousBranch;
-  if (previousBranch !== releaseBranch) {
-    try {
-      await git.switchBranch(root, releaseBranch);
-    } catch (error) {
-      return fail(`Cannot switch to ${releaseBranch}: ${errorDetail(error)}`);
-    }
-    currentBranch = releaseBranch;
-  }
-
-  const loaded = await loadTargetInputs(deps, root);
-  if (!loaded.ok) {
-    return failAfterRestore(git, root, previousBranch, currentBranch, loaded.message);
-  }
-
-  let releaseHead: string | null;
-  try {
-    releaseHead = await git.resolveRef(root, `refs/heads/${releaseBranch}`);
-  } catch (error) {
-    return failAfterRestore(
-      git,
-      root,
-      previousBranch,
-      currentBranch,
-      `Cannot resolve release branch ${releaseBranch}: ${errorDetail(error)}`,
-    );
-  }
-  if (releaseHead === null) {
-    return failAfterRestore(
-      git,
-      root,
-      previousBranch,
-      currentBranch,
-      `Cannot resolve release branch ${releaseBranch}.`,
-    );
-  }
-
-  const derived = await findNextStory(
-    git,
-    root,
-    releaseHead,
-    tags,
-    loaded.inputs.stories,
-    versionTagNames,
-  );
-  if (!derived.ok) {
-    return failAfterRestore(git, root, previousBranch, currentBranch, derived.message);
-  }
-  if (derived.result.nextStory === null) {
-    const restoreError = await restorePreviousBranch(git, root, previousBranch, currentBranch);
-    if (restoreError !== null) {
-      return fail(
-        `All backlog stories are complete on ${releaseBranch}, but restoring ${previousBranch} failed: ${restoreError}.`,
-      );
-    }
-    return {
-      ok: true,
-      status: "all-complete",
-      root,
-      releaseBranch,
-      completedStoryIds: derived.result.completedStoryIds,
-    };
-  }
-
-  const nextStory = derived.result.nextStory;
-  const taskBranch = storyTaskBranchName(nextStory);
-  const collision = await checkTaskBranchAvailable(git, root, remoteName, taskBranch, nextStory.id);
-  if (collision !== null) {
-    return failAfterRestore(git, root, previousBranch, currentBranch, collision.message);
   }
 
   try {
     await git.createAndSwitchBranch(root, taskBranch, releaseBranch);
   } catch (error) {
+    const cleanupNote = isNewCycle
+      ? await cleanupNewReleaseBranch(git, root, remoteName, releaseBranch)
+      : "";
     return failAfterRestore(
       git,
       root,
       previousBranch,
       currentBranch,
-      `Cannot create task branch ${taskBranch}: ${errorDetail(error)}`,
+      `Cannot create task branch ${taskBranch}: ${errorDetail(error)}.${cleanupNote}`,
     );
   }
 
@@ -698,7 +569,10 @@ export async function startStory(
     const rollbackError = await rollbackTaskBranch(git, root, previousBranch, taskBranch);
     const rollbackNote =
       rollbackError === null ? "" : ` Rollback of ${taskBranch} failed: ${rollbackError}.`;
-    return fail(`${written.message}${rollbackNote}`);
+    const cleanupNote = isNewCycle
+      ? await cleanupNewReleaseBranch(git, root, remoteName, releaseBranch)
+      : "";
+    return fail(`${written.message}${rollbackNote}${cleanupNote}`);
   }
 
   return {
@@ -707,7 +581,7 @@ export async function startStory(
     root,
     remote: remoteName,
     releaseBranch,
-    releaseBranchCreated: false,
+    releaseBranchCreated: isNewCycle,
     clearedCompletedReleaseRun,
     story: nextStory,
     branch: taskBranch,

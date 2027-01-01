@@ -112,12 +112,25 @@ describe("adapters/gh-cli", () => {
       head: "loomcode/approval",
       base: "main",
       title: "chore: record LoomCode approval",
-      body: "Approval body\n",
+      body: "Approval body\nLine 2\n",
     });
     assert.deepEqual(created, {
       number: 1,
       url: "https://github.com/acme/loomcode/pull/1",
     });
+    const createdState = JSON.parse(
+      await readFile(join(dir, ".git/loomcode-fake-gh.json"), "utf8"),
+    ) as {
+      pullRequests: Array<{ number: number; title: string; body: string }>;
+    };
+    assert.deepEqual(
+      createdState.pullRequests.map((pr) => ({
+        number: pr.number,
+        title: pr.title,
+        body: pr.body,
+      })),
+      [{ number: 1, title: "chore: record LoomCode approval", body: "Approval body\nLine 2\n" }],
+    );
     assert.deepEqual(
       await gh.findOpenPullRequest(dir, {
         repository: REPOSITORY,
@@ -174,8 +187,8 @@ describe("adapters/gh-cli", () => {
           "loomcode/approval",
           "--title",
           "chore: record LoomCode approval",
-          "--body",
-          "Approval body\n",
+          "--body-file",
+          "-",
         ],
         listArgs("loomcode/approval", "main"),
         listArgs("other", "main"),
@@ -235,8 +248,8 @@ describe("adapters/gh-cli", () => {
       REPOSITORY,
       "--title",
       "new title",
-      "--body",
-      "new body\n",
+      "--body-file",
+      "-",
     ]);
     assert.deepEqual(calls.at(-1)?.args, [
       "pr",
@@ -246,8 +259,8 @@ describe("adapters/gh-cli", () => {
       REPOSITORY,
       "--title",
       "again",
-      "--body",
-      "again\n",
+      "--body-file",
+      "-",
     ]);
   });
 

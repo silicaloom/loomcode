@@ -88,7 +88,7 @@ inlined verification evidence summary.
 - `ports/github` gains `updatePullRequest(cwd, { repository, number, title,
 body }): Promise<void>` alongside the existing find/create/merge methods.
   `adapters/gh-cli` runs `gh pr edit <number> --repo <repository> --title
-  <title> --body <body>` and fails closed on a non-zero exit with
+  <title> --body-file -` (passing the body over stdin) and fails closed on a non-zero exit with
   `gh pr edit <number> failed: ...` (propagating spawn errors fail-closed).
 - `findOpenPullRequest` validates the shape of `gh pr list` entries and rejects
   a pull request URL outside the requested repository or with a mismatched pull

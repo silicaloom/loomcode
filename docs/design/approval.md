@@ -84,7 +84,7 @@ approval, the story-start approval gate, and the simple AI write guard.
   (`gh pr merge --merge --match-head-commit`), all scoped to the selected
   repository with `--repo`. Before reusing or merging any pending local or
   remote `loomcode/approval` branch, approve inspects
-  `git diff --name-only --no-renames --ignore-submodules=none -z <base head>...<branch head>`
+  `git diff --name-only --no-renames --ignore-submodules=none -z <base head>...<branch head> --`
   (NUL-delimited, without trimming or line splitting, so whitespace-bearing
   paths and submodule changes are preserved) and refuses to proceed unless the
   branch's only change relative to the base is `loomcode.approvals.json`; extra
@@ -202,8 +202,9 @@ approval, the story-start approval gate, and the simple AI write guard.
 - The entrypoint also canonicalizes the repository root, payload cwd, and each
   target through `realpath` (walking up until an existing ancestor for a target
   that does not exist yet, while preserving the final component; dangling final
-  symlinks are detected with `lstat` and resolved with `readlink`, with a
-  depth limit that fails closed on link cycles) and applies the same rule to
+  and intermediate directory symlinks are detected with `lstat` and resolved
+  with `readlink`, with a depth limit that fails closed on link cycles) and
+  applies the same rule to
   the canonical paths, closing symlinked workspace and repository directory
   aliases. It resolves each target's nearest existing ancestor repository root
   and applies the same protection to nested repositories whenever that root
@@ -227,7 +228,8 @@ approval, the story-start approval gate, and the simple AI write guard.
 --state open --json number,url,headRefName,baseRefName,isCrossRepository
 --limit 1000` with exact head/base filtering, cross-repository PR skipping,
   shape validation, and duplicate rejection; `gh pr create --repo <owner/repo>
---base <base> --head <head> --title <title> --body <body>` parsing and
+--base <base> --head <head> --title <title> --body-file -` (with the body passed
+  over stdin to avoid command-line length limits) parsing and
   validating that the resulting URL belongs to the target repository; and
   `gh pr merge <number> --repo <owner/repo> --merge --match-head-commit <sha>`.
   It fails closed on non-zero exits or malformed output and does not use
@@ -243,7 +245,7 @@ approval, the story-start approval gate, and the simple AI write guard.
   selected remote, `status --porcelain --untracked-files=all`,
   `ls-files --error-unmatch`, `ls-files` + `rev-parse HEAD:<path>` +
   `hash-object --path=<path>` for `isFileCommittedClean`, `git diff
---name-only --no-renames --ignore-submodules=none -z <from>...<to>` for
+--name-only --no-renames --ignore-submodules=none -z <from>...<to> --` for
   `getChangedPaths`, `add` +
   `commit -- <path>`, and `push <remote> <branch>`. `ports/fs` gains
   `entryKind` (via `lstat`, so symlinks are reported without being followed)

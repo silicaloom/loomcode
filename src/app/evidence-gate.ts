@@ -8,6 +8,7 @@ import {
 } from "../core/evidence.ts";
 import type { FsPort } from "../ports/fs.ts";
 import type { GitPort } from "../ports/git.ts";
+import { errorDetail } from "./errors.ts";
 
 export const CONFIG_FILE = "loomcode.config.json";
 export const STATE_DIR = ".loomcode";
@@ -25,10 +26,6 @@ export interface EvidenceGate {
   configHash: string;
   config: LoomCodeConfig;
   dirs: readonly string[];
-}
-
-function errorDetail(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 export function evidenceRelativePath(storyId: number): string {

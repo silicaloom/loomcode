@@ -1,8 +1,8 @@
-import { hashConfig, parseConfig, type LoomCodeConfig } from "../core/config.ts";
 import { renderStoryPullRequestBody, validatePrNotes } from "../core/pr-body.ts";
 import type { FsPort } from "../ports/fs.ts";
 import type { GitHubPort } from "../ports/github.ts";
 import type { GitPort } from "../ports/git.ts";
+import { errorDetail } from "./errors.ts";
 import {
   CONFIG_FILE,
   evidenceDirs,
@@ -11,7 +11,7 @@ import {
   type EvidenceGate,
 } from "./evidence-gate.ts";
 import { resolveGitHubRepository } from "./github-remote.ts";
-import { readRequiredFile, readState } from "./state-file.ts";
+import { loadActiveStoryGate } from "./story-gate.ts";
 
 export interface PrDeps {
   fs: FsPort;
@@ -41,10 +41,6 @@ export interface PrFailure {
 
 export type PrResult = PrSuccess | PrFailure;
 
-function errorDetail(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 function fail(message: string): PrFailure {
   return { ok: false, message };
 }
@@ -54,111 +50,28 @@ export async function openStoryPullRequest(
   cwd: string,
   notes: string,
 ): Promise<PrResult> {
-  const { fs, git, github } = deps;
+  const { git, github } = deps;
 
   const validatedNotes = validatePrNotes(notes);
   if (!validatedNotes.ok) {
     return fail(`Cannot open a pull request: invalid notes: ${validatedNotes.error}`);
   }
 
-  let root: string | null;
-  try {
-    root = await git.getRepositoryRoot(cwd);
-  } catch (error) {
-    return fail(`Cannot resolve repository root: ${errorDetail(error)}`);
-  }
-  if (root === null) {
-    return fail(
-      "Not a Git repository (or any parent directory). Run loomcode pr inside the target repository.",
-    );
-  }
-
-  let stateResult: Awaited<ReturnType<typeof readState>>;
-  try {
-    stateResult = await readState(fs, root);
-  } catch (error) {
-    return fail(`Cannot read .loomcode/state.json: ${errorDetail(error)}`);
-  }
-  if (!stateResult.ok) {
-    return fail(stateResult.message);
-  }
-  const state = stateResult.state;
-  if (state.activeStory === null) {
-    return fail(
-      "No active story is recorded in .loomcode/state.json; start a story with /loomcode:story first.",
-    );
-  }
-  if (state.releaseRun?.status === "in-progress") {
-    return fail(
-      "An incomplete release run is recorded in .loomcode/state.json; finish or recover the release before opening a pull request.",
-    );
-  }
-  if (state.releaseBranch === null) {
-    return fail(
-      "Cannot open a pull request: no release branch is recorded in .loomcode/state.json.",
-    );
-  }
-  const releaseBranch = state.releaseBranch;
-  const story = state.activeStory;
-  const storyBranch = story.branch;
-
-  let branch: string | null;
-  try {
-    branch = await git.getCurrentBranch(root);
-  } catch (error) {
-    return fail(`Cannot read current branch: ${errorDetail(error)}`);
-  }
-  if (branch === null) {
-    return fail(
-      "Cannot open a pull request on a detached HEAD; check out the active story branch first.",
-    );
-  }
-  if (branch !== storyBranch) {
-    return fail(`Current branch '${branch}' is not the active story branch '${storyBranch}'.`);
-  }
-
-  let clean: boolean;
-  try {
-    clean = await git.isWorkingTreeClean(root);
-  } catch (error) {
-    return fail(`Cannot check working tree status: ${errorDetail(error)}`);
-  }
-  if (!clean) {
-    return fail(
-      "Working tree has uncommitted changes; commit or stash them before opening a pull request.",
-    );
-  }
-
-  let headSha: string | null;
-  try {
-    headSha = await git.resolveRef(root, "HEAD");
-  } catch (error) {
-    return fail(`Cannot resolve HEAD: ${errorDetail(error)}`);
-  }
-  if (headSha === null) {
-    return fail("Cannot resolve HEAD commit to bind verification evidence.");
-  }
-
-  let rawConfig: string;
-  try {
-    const loaded = await readRequiredFile(fs, root, CONFIG_FILE, "Cannot open a pull request");
-    if (!loaded.ok) return fail(loaded.message);
-    rawConfig = loaded.content;
-  } catch (error) {
-    return fail(`Cannot read ${CONFIG_FILE}: ${errorDetail(error)}`);
-  }
-  const parsedConfig = parseConfig(rawConfig);
-  if (!parsedConfig.ok) {
-    return fail(`Cannot open a pull request: invalid ${CONFIG_FILE}: ${parsedConfig.error}`);
-  }
-  const config: LoomCodeConfig = parsedConfig.config;
-  if (config.checks.length === 0) {
-    return fail(
+  const loaded = await loadActiveStoryGate(deps, cwd, {
+    command: "loomcode pr",
+    action: "open a pull request",
+    beforeReleaseRun: "opening a pull request",
+    beforeCleanTree: "opening a pull request",
+    requireReleaseBranch: true,
+    missingHeadMessage: "Cannot resolve HEAD commit to bind verification evidence.",
+    missingChecksMessage:
       `Cannot open a pull request: no checks are configured in ${CONFIG_FILE}. ` +
-        "Record confirmed checks before opening a pull request.",
-    );
-  }
-  const configHash = hashConfig(rawConfig);
+      "Record confirmed checks before opening a pull request.",
+  });
+  if (!loaded.ok) return loaded;
+
+  const { root, story, releaseBranch, headSha, config, configHash } = loaded;
+  const storyBranch = story.branch;
   const gate: EvidenceGate = {
     root,
     storyId: story.id,
