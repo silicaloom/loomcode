@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { openStoryPullRequest, type PrDeps } from "../../src/app/pr.ts";
+import { openDocsPullRequest, openStoryPullRequest, type PrDeps } from "../../src/app/pr.ts";
 import { hashConfig } from "../../src/core/config.ts";
 import {
   serializeRedTestEvidence,
@@ -665,6 +665,426 @@ describe("app/pr", () => {
 
     const update = setup({ existingPr: true, updateError: "gh pr edit 4 failed: locked" });
     const updateResult = await openStoryPullRequest(update.deps, ROOT, NOTES);
+    assert.equal(updateResult.ok, false);
+    if (!updateResult.ok) assert.match(updateResult.message, /locked/);
+    assert.equal(update.github.calls.createPullRequest.length, 0);
+    assert.equal(update.github.openPullRequests.length, 1);
+  });
+});
+
+const DOCS_BRANCH = "docs/update-docs";
+const DOCS_HEAD = "5".repeat(40);
+const MAIN_BASE_REF = "refs/remotes/origin/main";
+const RELEASE_BASE_REF = `refs/remotes/origin/${RELEASE}`;
+const DOCS_CONFIG_TEXT = `${JSON.stringify(
+  {
+    checks: [],
+    coverageTarget: 90,
+    secretScan: true,
+    versionFiles: [],
+    initialVersion: "v0.1.0",
+  },
+  null,
+  2,
+)}\n`;
+
+interface DocsSetupOptions {
+  configText?: string | null;
+  stateText?: string | null;
+  branch?: string | null;
+  clean?: boolean;
+  remotes?: GitRemote[];
+  branchNames?: string[];
+  releaseBranch?: boolean;
+  refs?: Record<string, string>;
+  changedPaths?: string[];
+  changedPathsError?: string;
+  fetchError?: string;
+  branchNamesError?: string;
+  remoteBranchShaError?: string;
+  resolveRefError?: string;
+  currentBranchError?: string;
+  workingTreeCleanError?: string;
+  remotesError?: string;
+  findError?: string;
+  createError?: string;
+  updateError?: string;
+  existingPr?: boolean;
+  missingRemoteBranch?: boolean;
+  missingBaseRef?: boolean;
+  missingHead?: boolean;
+  stateDirKind?: "file";
+  fsReadError?: string;
+}
+
+function setupDocs(options: DocsSetupOptions = {}) {
+  const fs = new InMemoryFs();
+  fs.seedDir(ROOT);
+  const configText = options.configText === undefined ? DOCS_CONFIG_TEXT : options.configText;
+  if (configText !== null) {
+    fs.seedFile(`${ROOT}/loomcode.config.json`, configText);
+  }
+  if (options.stateDirKind === "file") {
+    fs.seedFile(`${ROOT}/.loomcode`, "not a directory\n");
+  } else {
+    fs.seedDir(`${ROOT}/.loomcode`);
+    const stateText =
+      options.stateText === undefined
+        ? stateJson({ releaseBranch: null, activeStory: null })
+        : options.stateText;
+    if (stateText !== null) {
+      fs.seedFile(`${ROOT}/.loomcode/state.json`, stateText);
+    }
+  }
+  const remotes = options.remotes ?? [
+    { name: "origin", fetchUrls: [GITHUB_URL], pushUrls: [GITHUB_URL] },
+  ];
+  const baseBranch = options.releaseBranch === true ? RELEASE : "main";
+  const baseRef = options.releaseBranch === true ? RELEASE_BASE_REF : MAIN_BASE_REF;
+  const branchNames =
+    options.branchNames ??
+    (options.releaseBranch === true ? ["main", RELEASE, DOCS_BRANCH] : ["main", DOCS_BRANCH]);
+  const refs: Record<string, string> = {
+    HEAD: DOCS_HEAD,
+    [MAIN_BASE_REF]: "6".repeat(40),
+    ...(options.releaseBranch === true ? { [RELEASE_BASE_REF]: "7".repeat(40) } : {}),
+    [`refs/remotes/origin/${DOCS_BRANCH}`]: DOCS_HEAD,
+    ...(options.refs ?? {}),
+  };
+  if (options.missingHead === true) delete refs.HEAD;
+  if (options.missingBaseRef === true) delete refs[baseRef];
+  if (options.missingRemoteBranch === true) delete refs[`refs/remotes/origin/${DOCS_BRANCH}`];
+
+  const changedPaths: Record<string, string[]> = {
+    [`${baseRef}...${DOCS_HEAD}`]: options.changedPaths ?? ["docs/design/guide.md"],
+  };
+  const git = new InMemoryGit(
+    ROOT,
+    remotes.map((remote) => remote.fetchUrls[0] ?? ""),
+    {
+      currentBranch: options.branch === undefined ? DOCS_BRANCH : options.branch,
+      workingTreeClean: options.clean ?? true,
+      remotes,
+      branchNames,
+      refs,
+      changedPaths,
+    },
+  );
+  if (options.changedPathsError !== undefined) git.changedPathsError = options.changedPathsError;
+  if (options.fetchError !== undefined) git.fetchError = options.fetchError;
+  if (options.branchNamesError !== undefined) git.branchNamesError = options.branchNamesError;
+  if (options.remoteBranchShaError !== undefined) {
+    git.remoteBranchShaError = options.remoteBranchShaError;
+  }
+  if (options.resolveRefError !== undefined) git.resolveRefError = options.resolveRefError;
+  if (options.currentBranchError !== undefined) {
+    git.currentBranchError = options.currentBranchError;
+  }
+  if (options.workingTreeCleanError !== undefined) {
+    git.workingTreeCleanError = options.workingTreeCleanError;
+  }
+  if (options.remotesError !== undefined) git.remotesError = options.remotesError;
+  if (options.fsReadError !== undefined) fs.readError = options.fsReadError;
+
+  const github = new InMemoryGitHub();
+  github.prUrlPrefix = `https://github.com/${REPOSITORY}/pull`;
+  if (options.findError !== undefined) github.findError = options.findError;
+  if (options.createError !== undefined) github.createError = options.createError;
+  if (options.updateError !== undefined) github.updateError = options.updateError;
+  if (options.existingPr === true) {
+    github.openPullRequests.push({
+      number: 4,
+      url: `https://github.com/${REPOSITORY}/pull/4`,
+      repository: REPOSITORY,
+      head: DOCS_BRANCH,
+      base: baseBranch,
+      title: "old title",
+      body: "old body",
+    });
+    github.nextNumber = 5;
+  }
+
+  const deps: PrDeps = { fs, git, github };
+  return { deps, fs, git, github };
+}
+
+describe("app/pr docs pull requests", () => {
+  it("creates a docs pull request targeting main without checks, notes, or evidence", async () => {
+    const { deps, fs, git, github } = setupDocs();
+    const result = await openDocsPullRequest(deps, `${ROOT}/subdir`);
+    assert.deepEqual(result, {
+      ok: true,
+      root: ROOT,
+      action: "created",
+      number: 1,
+      url: `https://github.com/${REPOSITORY}/pull/1`,
+      repository: REPOSITORY,
+      remote: "origin",
+      head: DOCS_BRANCH,
+      base: "main",
+      title: "Docs: update docs",
+      commit: DOCS_HEAD,
+      paths: ["docs/design/guide.md"],
+      warnings: [],
+    });
+    assert.deepEqual(git.calls.fetchRemote, [{ cwd: ROOT, remote: "origin" }]);
+    assert.deepEqual(git.calls.getChangedPaths, [
+      { cwd: ROOT, fromRef: MAIN_BASE_REF, toRef: DOCS_HEAD },
+    ]);
+    assert.equal(git.calls.getDiff.length, 0);
+    assert.equal(github.calls.findOpenPullRequest.length, 1);
+    assert.deepEqual(github.calls.findOpenPullRequest[0]?.input, {
+      repository: REPOSITORY,
+      head: DOCS_BRANCH,
+      base: "main",
+    });
+    assert.equal(github.calls.createPullRequest.length, 1);
+    const created = github.calls.createPullRequest[0]?.input;
+    assert.equal(created?.repository, REPOSITORY);
+    assert.equal(created?.head, DOCS_BRANCH);
+    assert.equal(created?.base, "main");
+    assert.equal(created?.title, "Docs: update docs");
+    const body = created?.body ?? "";
+    assert.ok(body.includes("## Summary"));
+    assert.match(body, /developer merges this pull request/i);
+    assert.ok(body.includes("## Changed files"));
+    assert.ok(body.includes("- `docs/design/guide.md`"));
+    assert.equal(body.includes("## Approval impact"), false);
+    assert.equal(github.calls.updatePullRequest.length, 0);
+    assert.equal(fs.writeLog.length, 0);
+    assert.equal(git.calls.commitFile.length, 0);
+    assert.equal(git.calls.pushBranch.length, 0);
+  });
+
+  it("targets the active release branch from Git refs instead of state.releaseBranch", async () => {
+    const release = setupDocs({
+      releaseBranch: true,
+      stateText: stateJson({ releaseBranch: null, activeStory: null }),
+    });
+    const releaseResult = await openDocsPullRequest(release.deps, ROOT);
+    assert.equal(releaseResult.ok, true);
+    if (!releaseResult.ok) return;
+    assert.equal(releaseResult.base, RELEASE);
+    assert.deepEqual(release.git.calls.getChangedPaths, [
+      { cwd: ROOT, fromRef: RELEASE_BASE_REF, toRef: DOCS_HEAD },
+    ]);
+    assert.equal(release.github.calls.createPullRequest[0]?.input.base, RELEASE);
+
+    const cachedOnly = setupDocs({
+      stateText: stateJson({ releaseBranch: RELEASE, activeStory: null }),
+    });
+    const cachedResult = await openDocsPullRequest(cachedOnly.deps, ROOT);
+    assert.equal(cachedResult.ok, true);
+    if (!cachedResult.ok) return;
+    assert.equal(cachedResult.base, "main");
+    assert.deepEqual(cachedOnly.git.calls.getChangedPaths, [
+      { cwd: ROOT, fromRef: MAIN_BASE_REF, toRef: DOCS_HEAD },
+    ]);
+  });
+
+  it("updates the same open docs pull request on re-run with deterministic content", async () => {
+    const { deps, github } = setupDocs();
+    const first = await openDocsPullRequest(deps, ROOT);
+    assert.equal(first.ok, true);
+    const second = await openDocsPullRequest(deps, ROOT);
+    assert.equal(second.ok, true);
+    if (!second.ok) return;
+    assert.equal(second.action, "updated");
+    assert.equal(second.number, 1);
+    assert.equal(second.url, `https://github.com/${REPOSITORY}/pull/1`);
+    assert.equal(github.calls.createPullRequest.length, 1);
+    assert.equal(github.calls.updatePullRequest.length, 1);
+    assert.equal(
+      github.calls.createPullRequest[0]?.input.body,
+      github.calls.updatePullRequest[0]?.input.body,
+    );
+    assert.equal(github.openPullRequests.length, 1);
+  });
+
+  it("updates an already open docs pull request found by lookup", async () => {
+    const { deps, github } = setupDocs({ existingPr: true });
+    const result = await openDocsPullRequest(deps, ROOT);
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    assert.equal(result.action, "updated");
+    assert.equal(result.number, 4);
+    assert.equal(result.url, `https://github.com/${REPOSITORY}/pull/4`);
+    assert.equal(github.calls.createPullRequest.length, 0);
+    assert.equal(github.calls.updatePullRequest.length, 1);
+    assert.equal(github.calls.updatePullRequest[0]?.input.number, 4);
+    assert.equal(github.calls.updatePullRequest[0]?.input.title, "Docs: update docs");
+    assert.equal(github.openPullRequests[0]?.body, github.calls.updatePullRequest[0]?.input.body);
+  });
+
+  it("warns when approval-locked planning documents are touched", async () => {
+    const { deps, github } = setupDocs({
+      changedPaths: ["docs/design/guide.md", "docs/requirements.md", "docs/backlog.md"],
+    });
+    const result = await openDocsPullRequest(deps, ROOT);
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    assert.deepEqual(result.paths, [
+      "docs/backlog.md",
+      "docs/design/guide.md",
+      "docs/requirements.md",
+    ]);
+    assert.equal(result.warnings.length, 1);
+    assert.match(result.warnings[0] ?? "", /approval-locked planning document/i);
+    assert.match(result.warnings[0] ?? "", /stale/i);
+    assert.ok((result.warnings[0] ?? "").includes("/loomcode:approve"));
+    const body = github.calls.createPullRequest[0]?.input.body ?? "";
+    assert.ok(body.includes("## Approval impact"));
+    assert.ok(body.includes("- `docs/backlog.md`"));
+    assert.ok(body.includes("- `docs/requirements.md`"));
+    assert.ok(body.includes("/loomcode:approve"));
+  });
+
+  it("rejects non-docs paths and executable Markdown before calling GitHub", async () => {
+    const cases: Array<[string[], RegExp]> = [
+      [["src/app.ts"], /outside the docs-only allowlist|docs-only/i],
+      [["commands/review.md"], /executable or prompt Markdown/i],
+      [["skills/story/SKILL.md"], /executable or prompt Markdown/i],
+      [["agents/reviewer.md"], /executable or prompt Markdown/i],
+      [["docs/notes.txt"], /outside the docs-only allowlist|docs-only/i],
+      [[], /no changed files/i],
+      [["docs/design/guide.md", "src/app.ts"], /src\/app\.ts/],
+    ];
+    for (const [changedPaths, pattern] of cases) {
+      const { deps, fs, git, github } = setupDocs({ changedPaths });
+      const result = await openDocsPullRequest(deps, ROOT);
+      assert.equal(result.ok, false, `${JSON.stringify(changedPaths)} should fail`);
+      if (result.ok) continue;
+      assert.match(result.message, pattern, result.message);
+      assert.equal(github.calls.findOpenPullRequest.length, 0);
+      assert.equal(github.calls.createPullRequest.length, 0);
+      assert.equal(fs.writeLog.length, 0);
+      assert.equal(git.calls.pushBranch.length, 0);
+    }
+
+    const queryFailure = setupDocs({ changedPathsError: "diff names boom" });
+    const queryResult = await openDocsPullRequest(queryFailure.deps, ROOT);
+    assert.equal(queryResult.ok, false);
+    if (!queryResult.ok) {
+      assert.match(queryResult.message, /changed paths/i);
+      assert.match(queryResult.message, /diff names boom/);
+    }
+    assert.equal(queryFailure.github.calls.findOpenPullRequest.length, 0);
+  });
+
+  it("requires the remote docs branch tip to match HEAD before calling GitHub", async () => {
+    const missing = setupDocs({ missingRemoteBranch: true });
+    const missingResult = await openDocsPullRequest(missing.deps, ROOT);
+    assert.equal(missingResult.ok, false);
+    if (!missingResult.ok) {
+      assert.match(missingResult.message, /does not exist/i);
+      assert.match(missingResult.message, /loomcode push/);
+    }
+    assert.equal(missing.github.calls.findOpenPullRequest.length, 0);
+
+    const stale = setupDocs({
+      refs: { [`refs/remotes/origin/${DOCS_BRANCH}`]: "4".repeat(40) },
+    });
+    const staleResult = await openDocsPullRequest(stale.deps, ROOT);
+    assert.equal(staleResult.ok, false);
+    if (!staleResult.ok) {
+      assert.match(staleResult.message, /not the current commit/i);
+      assert.match(staleResult.message, /loomcode push/);
+    }
+    assert.equal(stale.github.calls.findOpenPullRequest.length, 0);
+
+    const error = setupDocs({ remoteBranchShaError: "ls-remote boom" });
+    const errorResult = await openDocsPullRequest(error.deps, ROOT);
+    assert.equal(errorResult.ok, false);
+    if (!errorResult.ok) assert.match(errorResult.message, /ls-remote boom/);
+    assert.equal(error.github.calls.findOpenPullRequest.length, 0);
+  });
+
+  it("enforces no story, docs branch, clean tree, HEAD, config, remote, fetch, base, and state gates", async () => {
+    const noRepoFs = new InMemoryFs();
+    const noRepoGit = new InMemoryGit(null, []);
+    const noRepo = await openDocsPullRequest(
+      { fs: noRepoFs, git: noRepoGit, github: new InMemoryGitHub() },
+      ROOT,
+    );
+    assert.equal(noRepo.ok, false);
+    if (!noRepo.ok) assert.match(noRepo.message, /Not a Git repository/);
+
+    const cases: Array<[string, DocsSetupOptions, RegExp]> = [
+      ["active story", { stateText: stateJson() }, /already in progress/i],
+      [
+        "incomplete release run",
+        {
+          stateText: stateJson({
+            activeStory: null,
+            releaseRun: { status: "in-progress" },
+          }),
+        },
+        /incomplete release run/i,
+      ],
+      ["wrong branch", { branch: "main" }, /not a docs\/\* branch/i],
+      ["detached HEAD", { branch: null }, /detached HEAD/i],
+      ["dirty tree", { clean: false }, /uncommitted changes/i],
+      ["missing HEAD", { missingHead: true }, /HEAD/i],
+      ["missing config", { configText: null }, /loomcode\.config\.json/],
+      ["invalid config", { configText: "{" }, /invalid loomcode\.config\.json/i],
+      ["invalid state", { stateText: "{not json" }, /state\.json/i],
+      ["state directory is a file", { stateDirKind: "file" }, /\.loomcode|directory/i],
+      ["no remote", { remotes: [] }, /No GitHub remote found/],
+      [
+        "multiple remotes",
+        {
+          remotes: [
+            { name: "origin", fetchUrls: [GITHUB_URL], pushUrls: [GITHUB_URL] },
+            {
+              name: "upstream",
+              fetchUrls: ["https://github.com/acme/other.git"],
+              pushUrls: ["https://github.com/acme/other.git"],
+            },
+          ],
+        },
+        /Multiple GitHub remotes/,
+      ],
+      ["fetch failure", { fetchError: "fetch boom" }, /Failed to fetch origin.*fetch boom/i],
+      ["branch listing failure", { branchNamesError: "branches boom" }, /branches boom/],
+      [
+        "multiple release branches",
+        { branchNames: ["main", RELEASE, "release/v0.2.0", DOCS_BRANCH] },
+        /Multiple release branches/i,
+      ],
+      ["missing base ref", { missingBaseRef: true }, /Base branch 'main'.*does not exist/i],
+      ["resolve failure", { resolveRefError: "resolve boom" }, /resolve boom/],
+      ["branch read failure", { currentBranchError: "branch read boom" }, /branch read boom/],
+      ["clean read failure", { workingTreeCleanError: "clean read boom" }, /clean read boom/],
+      ["remotes read failure", { remotesError: "remotes read boom" }, /remotes read boom/],
+      ["state read failure", { fsReadError: "state read boom" }, /state read boom/],
+    ];
+    for (const [label, options, pattern] of cases) {
+      const { deps, github, git } = setupDocs(options);
+      const result = await openDocsPullRequest(deps, ROOT);
+      assert.equal(result.ok, false, `${label} should fail`);
+      if (result.ok) continue;
+      assert.match(result.message, pattern, `${label}: ${result.message}`);
+      assert.equal(github.calls.findOpenPullRequest.length, 0, `${label} must not call GitHub`);
+      assert.equal(git.calls.pushBranch.length, 0, `${label} must not push`);
+    }
+  });
+
+  it("fails closed on GitHub lookup, create, and update errors", async () => {
+    const lookup = setupDocs({ findError: "gh pr list failed: network down" });
+    const lookupResult = await openDocsPullRequest(lookup.deps, ROOT);
+    assert.equal(lookupResult.ok, false);
+    if (!lookupResult.ok) assert.match(lookupResult.message, /network down/);
+    assert.equal(lookup.github.calls.createPullRequest.length, 0);
+    assert.equal(lookup.github.calls.updatePullRequest.length, 0);
+
+    const create = setupDocs({ createError: "gh pr create failed: permission denied" });
+    const createResult = await openDocsPullRequest(create.deps, ROOT);
+    assert.equal(createResult.ok, false);
+    if (!createResult.ok) assert.match(createResult.message, /permission denied/);
+    assert.equal(create.github.calls.updatePullRequest.length, 0);
+
+    const update = setupDocs({ existingPr: true, updateError: "gh pr edit 4 failed: locked" });
+    const updateResult = await openDocsPullRequest(update.deps, ROOT);
     assert.equal(updateResult.ok, false);
     if (!updateResult.ok) assert.match(updateResult.message, /locked/);
     assert.equal(update.github.calls.createPullRequest.length, 0);

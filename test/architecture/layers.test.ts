@@ -62,6 +62,8 @@ describe("architecture layer rules", () => {
       "src/core/secret-scan.ts",
       "src/core/secret-rules.ts",
       "src/app/push.ts",
+      "src/core/docs-change.ts",
+      "src/app/docs-gate.ts",
       "src/core/pr-body.ts",
       "src/app/pr.ts",
       "src/hooks/claude-code/pre-tool-use.ts",
