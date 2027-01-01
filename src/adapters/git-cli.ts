@@ -285,6 +285,25 @@ export class GitCli implements GitPort {
       .filter((tag) => tag.commit.length > 0);
   }
 
+  async getRemoteBranchSha(cwd: string, remote: string, branch: string): Promise<string | null> {
+    const result = await runGit(
+      ["ls-remote", "--heads", "--", remote, `refs/heads/${branch}`],
+      cwd,
+    );
+    if (result.code !== 0) {
+      throw new Error(`git ls-remote --heads ${remote} failed: ${failureDetail(result)}`);
+    }
+    for (const rawLine of result.stdout.split(/\r?\n/)) {
+      if (rawLine.length === 0) continue;
+      const match = /^([0-9a-fA-F]+)\trefs\/heads\/(.+)$/.exec(rawLine);
+      if (match === null) continue;
+      if (match[2] === branch) {
+        return (match[1] as string).toLowerCase();
+      }
+    }
+    return null;
+  }
+
   async resolveRef(cwd: string, ref: string): Promise<string | null> {
     const result = await runGit(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], cwd);
     if (result.code === 0) {

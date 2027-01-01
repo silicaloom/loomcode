@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { ClockSystem } from "./adapters/clock-system.ts";
 import { FsNode } from "./adapters/fs-node.ts";
 import { GhCli } from "./adapters/gh-cli.ts";
@@ -5,10 +6,12 @@ import { ProcessNode } from "./adapters/process-node.ts";
 import { GitCli } from "./adapters/git-cli.ts";
 import { approveProject, checkApproval } from "./app/approve.ts";
 import { initProject } from "./app/init.ts";
+import { openStoryPullRequest } from "./app/pr.ts";
 import { pushBranch } from "./app/push.ts";
 import { startStory, type StoryOptions } from "./app/story.ts";
 import { verifyRedStory, verifyStory } from "./app/verify.ts";
 import type { CheckInput } from "./core/config.ts";
+import { formatCheckStatus } from "./core/evidence.ts";
 
 const USAGE = [
   "Usage: loomcode <command> [options]",
@@ -21,6 +24,7 @@ const USAGE = [
   "  verify           Run configured checks on a clean tree and record evidence",
   "  verify --red     Run only test checks and record failing red-test evidence",
   "  push             Run the pre-push secret scan and push the story branch",
+  "  pr               Open or update the story pull request with notes and evidence",
   "",
   "Verify options:",
   "  --red    Run only test checks and record failing red-test evidence (TDD red phase)",
@@ -31,6 +35,9 @@ const USAGE = [
   "",
   "Story options:",
   "  --version <vX.Y.Z>    Next release version when creating a new release branch",
+  "",
+  "PR options:",
+  "  --notes-file <path|->    Implementation notes and acceptance criteria mapping",
 ].join("\n");
 
 type CheckArgResult = { ok: true; check: CheckInput } | { ok: false; error: string };
@@ -248,10 +255,6 @@ async function runStory(args: string[]): Promise<number> {
   return 0;
 }
 
-function checkStatus(check: { exitCode: number | null }): string {
-  return check.exitCode === null ? "terminated by signal" : `exit ${check.exitCode}`;
-}
-
 async function runVerify(args: string[]): Promise<number> {
   let red = false;
   for (const arg of args) {
@@ -284,7 +287,7 @@ async function runVerify(args: string[]): Promise<number> {
       `Recorded red-test evidence for story ${result.storyId} at ${result.evidence.commit}`,
       `  config ${result.evidence.configHash}`,
       ...result.failedChecks.map(
-        (check) => `  check ${check.name} (${check.kind}): ${checkStatus(check)}`,
+        (check) => `  check ${check.name} (${check.kind}): ${formatCheckStatus(check)}`,
       ),
       `  evidence ${result.evidencePath}`,
     ];
@@ -296,7 +299,7 @@ async function runVerify(args: string[]): Promise<number> {
 
   if (!result.ok && result.checks !== undefined) {
     for (const check of result.checks) {
-      process.stdout.write(`  check ${check.name} (${check.kind}): ${checkStatus(check)}\n`);
+      process.stdout.write(`  check ${check.name} (${check.kind}): ${formatCheckStatus(check)}\n`);
     }
   }
   if (!result.ok) {
@@ -307,7 +310,9 @@ async function runVerify(args: string[]): Promise<number> {
   const lines = [
     `Verified story ${result.storyId} at ${result.evidence.commit}`,
     `  config ${result.evidence.configHash}`,
-    ...result.checks.map((check) => `  check ${check.name} (${check.kind}): ${checkStatus(check)}`),
+    ...result.checks.map(
+      (check) => `  check ${check.name} (${check.kind}): ${formatCheckStatus(check)}`,
+    ),
     `  evidence ${result.evidencePath}`,
   ];
   process.stdout.write(`${lines.join("\n")}\n`);
@@ -337,6 +342,80 @@ async function runPush(args: string[]): Promise<number> {
   return 0;
 }
 
+function parsePrArgs(
+  args: string[],
+): { ok: true; notesFile: string } | { ok: false; error: string } {
+  let notesFile: string | undefined;
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (arg !== "--notes-file") {
+      return { ok: false, error: `Unknown option: ${arg}` };
+    }
+    if (notesFile !== undefined) {
+      return { ok: false, error: "Duplicate option: --notes-file" };
+    }
+    const value = args[index + 1];
+    if (value === undefined) {
+      return { ok: false, error: "Missing value for --notes-file: expected <path|->" };
+    }
+    notesFile = value;
+    index += 1;
+  }
+  if (notesFile === undefined) {
+    return { ok: false, error: "Missing required option: --notes-file <path|->" };
+  }
+  return { ok: true, notesFile };
+}
+
+async function readNotes(notesFile: string): Promise<string> {
+  if (notesFile === "-") {
+    const chunks: Buffer[] = [];
+    for await (const chunk of process.stdin) {
+      chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : (chunk as Buffer));
+    }
+    return Buffer.concat(chunks).toString("utf8");
+  }
+  return readFile(notesFile, "utf8");
+}
+
+async function runPr(args: string[]): Promise<number> {
+  const parsedArgs = parsePrArgs(args);
+  if (!parsedArgs.ok) {
+    process.stderr.write(`Error: ${parsedArgs.error}\n${USAGE}\n`);
+    return 1;
+  }
+
+  let notes: string;
+  try {
+    notes = await readNotes(parsedArgs.notesFile);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    process.stderr.write(`Error: Cannot read notes from ${parsedArgs.notesFile}: ${detail}\n`);
+    return 1;
+  }
+
+  const result = await openStoryPullRequest(
+    { fs: new FsNode(), git: new GitCli(), github: new GhCli() },
+    process.cwd(),
+    notes,
+  );
+  if (!result.ok) {
+    process.stderr.write(`Error: ${result.message}\n`);
+    return 1;
+  }
+
+  const label = result.action === "created" ? "Created" : "Updated";
+  const lines = [
+    `${label} pull request #${result.number}: ${result.url}`,
+    `  repository ${result.repository} (${result.remote})`,
+    `  ${result.head} -> ${result.base}`,
+    `  commit ${result.commit}`,
+    `  config ${result.configHash}`,
+  ];
+  process.stdout.write(`${lines.join("\n")}\n`);
+  return 0;
+}
+
 async function main(argv: string[]): Promise<number> {
   const [command, ...args] = argv;
   if (command === "init") {
@@ -356,6 +435,9 @@ async function main(argv: string[]): Promise<number> {
   }
   if (command === "push") {
     return runPush(args);
+  }
+  if (command === "pr") {
+    return runPr(args);
   }
   process.stderr.write(`${USAGE}\n`);
   return 1;

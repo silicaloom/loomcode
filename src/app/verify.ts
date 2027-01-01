@@ -1,5 +1,6 @@
 import { hashConfig, parseConfig, type LoomCodeConfig } from "../core/config.ts";
 import {
+  formatCheckStatus,
   isVerificationPassed,
   parseRedTestEvidence,
   parseVerificationEvidence,
@@ -15,6 +16,13 @@ import type { ClockPort } from "../ports/clock.ts";
 import type { FsPort } from "../ports/fs.ts";
 import type { GitPort } from "../ports/git.ts";
 import type { ProcessPort } from "../ports/process.ts";
+import {
+  CONFIG_FILE,
+  evidenceDirs,
+  evidenceRelativePath,
+  redEvidenceRelativePath,
+  validateRedEvidence,
+} from "./evidence-gate.ts";
 import { readRequiredFile, readState } from "./state-file.ts";
 
 export interface VerifyDeps {
@@ -51,24 +59,12 @@ export interface VerifyFailure {
 export type VerifyResult = VerifySuccess | VerifyFailure;
 export type RedVerifyResult = RedVerifySuccess | VerifyFailure;
 
-const CONFIG_FILE = "loomcode.config.json";
-const STATE_DIR = ".loomcode";
-const EVIDENCE_DIR = ".loomcode/evidence";
-
 function errorDetail(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
 function fail(message: string): VerifyFailure {
   return { ok: false, message };
-}
-
-function evidenceRelativePath(storyId: number): string {
-  return `${EVIDENCE_DIR}/${storyId}/verification.json`;
-}
-
-function redEvidenceRelativePath(storyId: number): string {
-  return `${EVIDENCE_DIR}/${storyId}/red.json`;
 }
 
 type GateMode = "verify" | "red";
@@ -276,8 +272,7 @@ async function loadGate(
   }
   const configHash = hashConfig(configText);
 
-  const evidenceDir = `${root}/${EVIDENCE_DIR}/${storyId}`;
-  const dirs = [`${root}/${STATE_DIR}`, `${root}/${EVIDENCE_DIR}`, evidenceDir];
+  const dirs = evidenceDirs(root, storyId);
   return {
     ok: true,
     wording,
@@ -417,55 +412,6 @@ async function writeEvidence(
   return null;
 }
 
-async function validateRedEvidenceForVerification(
-  deps: VerifyDeps,
-  gate: VerifyGate,
-): Promise<VerifyFailure | null> {
-  const { fs, git } = deps;
-  const redPath = redEvidenceRelativePath(gate.storyId);
-  try {
-    const fileKind = await fs.entryKind(`${gate.root}/${redPath}`);
-    if (fileKind === "missing") {
-      return fail(
-        `Behavior story ${gate.storyId} requires red-test evidence at ${redPath}; record it with loomcode verify --red before verification.`,
-      );
-    }
-    if (fileKind !== "file") {
-      return fail(
-        `Invalid red-test evidence ${redPath}: expected a regular file but found ${fileKind}.`,
-      );
-    }
-    const parsed = parseRedTestEvidence(await fs.readFile(`${gate.root}/${redPath}`));
-    if (!parsed.ok) {
-      return fail(`Red-test evidence ${redPath} is corrupted: ${parsed.error}.`);
-    }
-    let isAncestor: boolean;
-    if (parsed.evidence.commit === gate.headSha) {
-      isAncestor = true;
-    } else {
-      try {
-        isAncestor = await git.isAncestor(gate.root, parsed.evidence.commit, gate.headSha);
-      } catch (error) {
-        return fail(
-          `Cannot check whether red-test commit ${parsed.evidence.commit} is an ancestor of ${gate.headSha}: ${errorDetail(error)}`,
-        );
-      }
-    }
-    const validated = validateRedTestEvidence(parsed.evidence, {
-      storyId: gate.storyId,
-      configHash: gate.configHash,
-      checks: gate.config.checks,
-      redCommitIsAncestor: isAncestor,
-    });
-    if (!validated.ok) {
-      return fail(`Red-test evidence ${redPath} is invalid: ${validated.message}`);
-    }
-  } catch (error) {
-    return fail(`Cannot inspect red-test evidence ${redPath}: ${errorDetail(error)}`);
-  }
-  return null;
-}
-
 export async function verifyStory(deps: VerifyDeps, cwd: string): Promise<VerifyResult> {
   const { fs, clock } = deps;
 
@@ -477,8 +423,8 @@ export async function verifyStory(deps: VerifyDeps, cwd: string): Promise<Verify
   if (inspected !== null) return inspected;
 
   if (gate.storyType === "behavior") {
-    const redError = await validateRedEvidenceForVerification(deps, gate);
-    if (redError !== null) return redError;
+    const redError = await validateRedEvidence(deps, gate);
+    if (redError !== null) return fail(redError);
   }
 
   const ran = await runChecks(deps, gate.root, gate.config.checks);
@@ -489,8 +435,8 @@ export async function verifyStory(deps: VerifyDeps, cwd: string): Promise<Verify
   if (afterError !== null) return afterError;
 
   if (gate.storyType === "behavior") {
-    const redAfter = await validateRedEvidenceForVerification(deps, gate);
-    if (redAfter !== null) return redAfter;
+    const redAfter = await validateRedEvidence(deps, gate);
+    if (redAfter !== null) return fail(redAfter);
   }
 
   const evidence: VerificationEvidence = {
@@ -534,13 +480,7 @@ export async function verifyStory(deps: VerifyDeps, cwd: string): Promise<Verify
 
   if (!isVerificationPassed(evidence)) {
     const failed = checks.filter((check) => check.exitCode !== 0);
-    const summary = failed
-      .map((check) =>
-        check.exitCode === null
-          ? `${check.name} (terminated by signal)`
-          : `${check.name} (exit ${check.exitCode})`,
-      )
-      .join(", ");
+    const summary = failed.map((check) => `${check.name} (${formatCheckStatus(check)})`).join(", ");
     return {
       ok: false,
       checks,

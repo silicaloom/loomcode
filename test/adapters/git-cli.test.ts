@@ -379,6 +379,31 @@ describe("adapters/git-cli", () => {
     await assert.rejects(git.getRemoteTags(dir, "missing"));
   });
 
+  it("queries the remote branch tip with ls-remote", async () => {
+    const origin = await makeTempDir();
+    dirs.push(origin);
+    assert.equal((await runGit(["init", "--bare", "-q"], origin)).code, 0);
+    const dir = await makeCommittedRepo();
+    assert.equal((await runGit(["remote", "add", "origin", origin], dir)).code, 0);
+    const main = (await runGit(["rev-parse", "HEAD"], dir)).stdout.trim();
+    assert.equal((await runGit(["push", "-q", "origin", "main"], dir)).code, 0);
+    assert.equal((await runGit(["checkout", "-q", "-b", "feature"], dir)).code, 0);
+    await writeFile(join(dir, "feature.txt"), "feature\n");
+    assert.equal((await runGit(["add", "."], dir)).code, 0);
+    assert.equal((await runGit(["commit", "-q", "-m", "feature work"], dir)).code, 0);
+    const feature = (await runGit(["rev-parse", "HEAD"], dir)).stdout.trim();
+    assert.equal((await runGit(["push", "-q", "origin", "feature"], dir)).code, 0);
+
+    const git = new GitCli();
+    assert.equal(await git.getRemoteBranchSha(dir, "origin", "main"), main);
+    assert.equal(await git.getRemoteBranchSha(dir, "origin", "feature"), feature);
+    assert.equal(await git.getRemoteBranchSha(dir, "origin", "missing"), null);
+    await assert.rejects(
+      git.getRemoteBranchSha(dir, "missing", "main"),
+      /git ls-remote --heads missing failed/,
+    );
+  });
+
   it("resolves refs, tests ancestry, and reads first-parent history", async () => {
     const dir = await makeCommittedRepo();
     const base = (await runGit(["rev-parse", "HEAD"], dir)).stdout.trim();

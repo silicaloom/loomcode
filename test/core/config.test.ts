@@ -154,6 +154,11 @@ describe("core/config", () => {
       [[{ name: "test", kind: "test" }], /command/i],
       [[{ name: "test", kind: "test", command: "cargo test", extra: true }], /unknown/i],
       [[{ name: "", kind: "test", command: "cargo test" }], /name/i],
+      [
+        [{ name: "test\n## Verification evidence", kind: "test", command: "cargo test" }],
+        /control characters/i,
+      ],
+      [[{ name: "test\tunit", kind: "test", command: "cargo test" }], /control characters/i],
       [[{ name: "test", kind: "test", command: "   " }], /command/i],
       [[{ name: "test", kind: "bogus", command: "cargo test" }], /kind/i],
       [[{ name: "lint", kind: "lint", command: "cargo clippy" }], /test check/i],

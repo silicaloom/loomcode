@@ -11,13 +11,12 @@ import {
   type ApprovalTarget,
 } from "../core/approval.ts";
 import { parseConfig } from "../core/config.ts";
-import { githubRepositorySlug } from "../core/github-remote.ts";
 import { normalizeLineEndings } from "../core/hash.ts";
 import { parseReleaseBranch } from "../core/version.ts";
 import type { FsPort } from "../ports/fs.ts";
 import type { GitHubPort, PullRequestRef } from "../ports/github.ts";
 import type { GitPort, GitRemote } from "../ports/git.ts";
-import { selectGitHubRemote } from "./github-remote.ts";
+import { resolveGitHubRepository } from "./github-remote.ts";
 
 export interface ApprovalCheckDeps {
   fs: FsPort;
@@ -209,25 +208,12 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
       message: `Failed to list Git remotes: ${errorDetail(error)}`,
     };
   }
-  const selected = selectGitHubRemote(remotes);
-  if (!selected.ok) {
-    return selected;
+  const resolved = resolveGitHubRepository(remotes);
+  if (!resolved.ok) {
+    return resolved;
   }
-  const remote = selected.remote;
-  const remoteUrls = [...new Set([...remote.fetchUrls, ...remote.pushUrls])];
-  const slugs = remoteUrls.map((url) => githubRepositorySlug(url));
-  const repositorySlug = slugs[0];
-  if (
-    repositorySlug === undefined ||
-    repositorySlug === null ||
-    slugs.some((slug) => slug === null || slug.toLowerCase() !== repositorySlug.toLowerCase())
-  ) {
-    return {
-      ok: false,
-      message: `Remote '${remote.name}' does not identify a single GitHub repository; cannot determine which repository to target.`,
-    };
-  }
-  const repository = repositorySlug;
+  const remote = resolved.remote;
+  const repository = resolved.repository;
 
   try {
     await git.fetchRemote(root, remote.name);

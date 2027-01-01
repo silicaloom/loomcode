@@ -89,6 +89,7 @@ const CHECK_KIND_SET = new Set<string>(CHECK_KINDS);
 const COMMIT_SHA = /^[0-9a-f]{40}$/;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 const TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+const CONTROL_CHARACTER = /[\p{Cc}\u2028\u2029]/u;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -135,6 +136,9 @@ function parseCheckResult(
 
   if (typeof name !== "string" || name.trim().length === 0) {
     errors.push(`${prefix} name must be a non-empty string`);
+    valid = false;
+  } else if (CONTROL_CHARACTER.test(name)) {
+    errors.push(`${prefix} name must not contain control characters`);
     valid = false;
   }
   if (typeof kind !== "string" || !CHECK_KIND_SET.has(kind)) {
@@ -440,6 +444,10 @@ export function serializeVerificationEvidence(evidence: VerificationEvidence): s
 
 export function isVerificationPassed(evidence: VerificationEvidence): boolean {
   return evidence.checks.every((check) => check.exitCode === 0);
+}
+
+export function formatCheckStatus(check: { exitCode: number | null }): string {
+  return check.exitCode === null ? "terminated by signal" : `exit ${check.exitCode}`;
 }
 
 export function validateVerificationEvidence(

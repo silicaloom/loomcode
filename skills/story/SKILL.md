@@ -138,4 +138,46 @@ on any finding (reporting only `ruleId path:line`, never echoing the secret).
 If the push is blocked, show the reported findings and stop; the developer must
 remove the secret or disable `secretScan` in `loomcode.config.json` through the
 normal approval workflow. If the push succeeds, continue to opening the story
-PR as a separate step.
+PR as a separate step (section 5.5).
+
+### 5.5 Open or update the story PR
+
+After the push succeeds and the working tree is clean, open or update the story
+pull request targeting the recorded `release/vX.Y.Z` branch through the CLI:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/src/cli.ts" pr --notes-file - <<'EOF'
+## Implementation notes
+
+<concise implementation notes for reviewers>
+
+## Acceptance criteria mapping
+
+- AC1: <how the acceptance criteria are met and covered by tests>
+EOF
+```
+
+Write concise implementation notes and an acceptance criteria mapping from the
+story acceptance criteria. The notes must contain both the
+`## Implementation notes` and `## Acceptance criteria mapping` sections with
+non-empty content; the CLI appends the inlined verification evidence summary
+(commit SHA, config hash, and check results) itself, so do not add a
+`## Verification evidence` section. The CLI refuses missing, corrupted, or
+mismatched verification evidence (and red-test evidence for `behavior` stories)
+and fails closed when the remote story branch tip is not the verified commit.
+Re-running the command updates the same open pull request instead of creating a
+duplicate. Write notes as plain text with paragraphs, top-level bullet or
+ordered lists (indented continuation lines stay in the same item), inline code
+spans, and top-level fenced code blocks with an optional simple language
+identifier (such as `ts` or `text`). CommonMark/HTML structural punctuation is
+escaped and the CLI generates section headings, list markers, and code fences
+itself (preserving validated language identifiers) so the generated
+`## Verification evidence` section stays intact; GitHub server-side GFM
+post-processing (autolinks, mentions, emoji, math, task lists, and
+language-specific fence renderers) is not neutralized. Do not put content before
+the first required heading, duplicate a section, or leave a fence unclosed.
+
+Show the created or updated pull request number and URL, the repository,
+branch pair, commit SHA, and config hash. If the CLI exits non-zero, show the
+exact error and stop; report the PR result and stop. Review, merge, and release
+are separate developer or later-story steps, not part of this skill.

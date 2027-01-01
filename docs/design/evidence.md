@@ -13,7 +13,8 @@ stderrDigest }] }`, serialized with two-space indentation and a trailing
   newline. It is strictly parsed: unknown or missing fields, uppercase or
   non-SHA-256 digests, malformed commit SHAs, non-UTC or impossible timestamps,
   invalid check kinds, exit codes outside `0..255` (or `null` for signal
-  termination), duplicate check names, and empty `checks` all fail closed.
+  termination), check names containing control characters, duplicate check
+  names, and empty `checks` all fail closed.
 - `configHash` is `core/config`'s `hashConfig` (SHA-256 with CRLF normalization),
   so it is directly comparable with the config hash recorded in
   `loomcode.approvals.json` without reserialization.
@@ -96,7 +97,9 @@ stderrDigest }] }`, with the same strict parsing and canonical two-space JSON
   failing run); read-back errors fail closed.
 - Shared state/file helpers were extracted from `app/story` into
   `app/state-file.ts` so story start and verification use the same regular-file
-  and state-schema rules.
+  and state-schema rules. Red-test evidence validation and verification evidence
+  loading were extracted into `app/evidence-gate.ts` so `app/pr` enforces the
+  same gates as `app/verify` without duplicating them.
 - Self-hosting bootstrap: Story 7 is the story that introduces `verify --red`,
   so its own red-test evidence was recorded at the red commit (`617da4b`, the
   commit containing the failing acceptance tests) by checking out that commit in
