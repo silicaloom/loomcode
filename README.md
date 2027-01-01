@@ -272,9 +272,10 @@ Git or filesystem error. A recorded verdict (PASS or BLOCKING) exits 0 and
 prints the round, commit, config hash, agent ID and type, evidence path, and
 every finding with severity, category, summary, and citation. `loomcode review`
 accepts only `--status`; unknown or duplicate options fail closed. PR comment
-posting and the multi-round review loop are deferred to Story 12: `loomcode
-review` and the `SubagentStop` hook record verdicts locally only and do not
-post pull request comments, and merge remains a separate step.
+posting and the multi-round review loop are deferred to Story 17 ("PR review
+comments, multi-round review loop, and story abort"); merge belongs to
+Story 18. `loomcode review` and the `SubagentStop` hook record verdicts locally only
+and do not post pull request comments, and merge remains a separate step.
 
 ## Recommended Claude Code permission rules
 

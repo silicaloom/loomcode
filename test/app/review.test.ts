@@ -62,6 +62,18 @@ const CONFIG_TEXT = `${JSON.stringify(
 
 const CONFIG_HASH = hashConfig(CONFIG_TEXT);
 
+const EMPTY_CHECKS_CONFIG = `${JSON.stringify(
+  {
+    checks: [],
+    coverageTarget: 90,
+    secretScan: true,
+    versionFiles: [],
+    initialVersion: "v0.1.0",
+  },
+  null,
+  2,
+)}\n`;
+
 function verificationEvidence(overrides: Partial<VerificationEvidence> = {}): VerificationEvidence {
   return {
     schemaVersion: 1,
@@ -148,6 +160,8 @@ interface SetupOptions {
   cleanError?: string;
   resolveRefError?: string;
   contextFiles?: Record<string, string | null>;
+  headContextFiles?: Record<string, string | null>;
+  baseConfigText?: string | null;
   verification?: string | null;
   withReviewRound?: boolean;
   existingReviewFiles?: number[];
@@ -272,6 +286,11 @@ function setup(options: SetupOptions = {}) {
     options.diff ??
       "diff --git a/src/app/review.ts b/src/app/review.ts\n+export const ok = true;\n",
   );
+  const planningFiles = new Set([
+    "docs/requirements.md",
+    "docs/architecture.md",
+    "docs/backlog.md",
+  ]);
   const contextFiles: Record<string, string | null> = {
     "docs/requirements.md": "# Requirements\n",
     "docs/architecture.md": "# Architecture\n",
@@ -280,9 +299,21 @@ function setup(options: SetupOptions = {}) {
     "docs/design/review.md": "# Design\n",
     ...(options.contextFiles ?? {}),
   };
+  const baseConfigText =
+    options.baseConfigText === undefined ? CONFIG_TEXT : options.baseConfigText;
+  if (baseConfigText !== null) {
+    git.setFileAtRef(BASE_REF, "loomcode.config.json", baseConfigText);
+  }
   for (const [path, content] of Object.entries(contextFiles)) {
     if (content !== null) {
+      git.setFileAtRef(planningFiles.has(path) ? BASE_REF : HEAD_SHA, path, content);
+    }
+  }
+  for (const [path, content] of Object.entries(options.headContextFiles ?? {})) {
+    if (content !== null) {
       git.setFileAtRef(HEAD_SHA, path, content);
+    } else {
+      git.filesAtRef.delete(`${HEAD_SHA}:${path}`);
     }
   }
   if (options.rootError !== undefined) git.rootError = options.rootError;
@@ -323,12 +354,24 @@ describe("app/review openReviewRound", () => {
     assert.deepEqual(result.packetFiles, [
       result.packetPath,
       result.diffPath,
-      "docs/requirements.md",
-      "docs/architecture.md",
-      "docs/backlog.md",
+      `${reviewPacketDirRelative(STORY_ID, 1)}/docs/requirements.md`,
+      `${reviewPacketDirRelative(STORY_ID, 1)}/docs/architecture.md`,
+      `${reviewPacketDirRelative(STORY_ID, 1)}/docs/backlog.md`,
       "loomcode.config.json",
       "docs/design/review.md",
     ]);
+    assert.equal(
+      fs.file(`${ROOT}/${reviewPacketDirRelative(STORY_ID, 1)}/docs/requirements.md`),
+      "# Requirements\n",
+    );
+    assert.equal(
+      fs.file(`${ROOT}/${reviewPacketDirRelative(STORY_ID, 1)}/docs/architecture.md`),
+      "# Architecture\n",
+    );
+    assert.equal(
+      fs.file(`${ROOT}/${reviewPacketDirRelative(STORY_ID, 1)}/docs/backlog.md`),
+      BACKLOG,
+    );
 
     const packet = fs.file(`${ROOT}/${result.packetPath}`) ?? "";
     assert.match(packet, /LoomCode review packet/);
@@ -387,9 +430,9 @@ describe("app/review openReviewRound", () => {
     assert.deepEqual(result.packetFiles, [
       result.packetPath,
       result.diffPath,
-      "docs/requirements.md",
-      "docs/architecture.md",
-      "docs/backlog.md",
+      `${reviewPacketDirRelative(STORY_ID, 1)}/docs/requirements.md`,
+      `${reviewPacketDirRelative(STORY_ID, 1)}/docs/architecture.md`,
+      `${reviewPacketDirRelative(STORY_ID, 1)}/docs/backlog.md`,
       "loomcode.config.json",
     ]);
   });
@@ -525,6 +568,137 @@ describe("app/review openReviewRound", () => {
       assert.equal(fs.file(`${roundDir}/packet.md`), undefined);
       assert.equal(fs.file(`${roundDir}/changes.diff`), undefined);
     }
+  });
+
+  it("snapshots planning context from the release base ref instead of the reviewed head", async () => {
+    const tamperedBacklog = BACKLOG.replace(
+      "Verdict is bound to the open round.",
+      "Tampered acceptance criterion.",
+    );
+    const { deps, fs, git } = setup({
+      headContextFiles: {
+        "docs/backlog.md": tamperedBacklog,
+        "docs/requirements.md": "# Head requirements\n",
+        "docs/architecture.md": "# Head architecture\n",
+      },
+    });
+    const result = await openReviewRound(deps, ROOT);
+    assert.equal(result.ok, true, result.ok ? "" : result.message);
+    if (!result.ok) return;
+    const roundDir = reviewPacketDirRelative(STORY_ID, 1);
+    assert.equal(fs.file(`${ROOT}/${roundDir}/docs/backlog.md`), BACKLOG);
+    assert.equal(fs.file(`${ROOT}/${roundDir}/docs/requirements.md`), "# Requirements\n");
+    assert.equal(fs.file(`${ROOT}/${roundDir}/docs/architecture.md`), "# Architecture\n");
+    const packet = fs.file(`${ROOT}/${result.packetPath}`) ?? "";
+    assert.match(packet, /Verdict is bound to the open round\./);
+    assert.doesNotMatch(packet, /Tampered acceptance criterion/);
+    assert.deepEqual(
+      git.calls.readFileAtRef.filter((call) => call.ref === BASE_REF).map((call) => call.path),
+      ["docs/requirements.md", "docs/architecture.md", "docs/backlog.md"],
+    );
+  });
+
+  it("fails closed when the task branch diff modifies protected paths", async () => {
+    const protectedPaths = [
+      "docs/backlog.md",
+      "docs/requirements.md",
+      "docs/architecture.md",
+      "loomcode.approvals.json",
+      ".claude/settings.json",
+      ".claude/settings.local.json",
+      ".loomcode",
+      ".loomcode/state.json",
+      ".loomcode/evidence/11/review/round-1/packet.md",
+      "Docs\\Backlog.MD",
+      ".CLAUDE\\Settings.LOCAL.json",
+      ".LOOMCODE/evidence/11/x.json",
+      "loomcode.config.json",
+      "LOOMCODE.CONFIG.JSON",
+    ];
+    for (const path of protectedPaths) {
+      const { deps, fs } = setup({
+        changedPaths: ["src/app/review.ts", path],
+        baseConfigText: path.toUpperCase().includes("CONFIG") ? CONFIG_TEXT : EMPTY_CHECKS_CONFIG,
+      });
+      const result = await openReviewRound(deps, ROOT);
+      assert.equal(result.ok, false, path);
+      if (!result.ok) {
+        assert.match(result.message, /protected path/i, path);
+        assert.ok(result.message.includes(path), `${path}: ${result.message}`);
+      }
+      assert.equal(stateOf(fs).reviewRound, undefined, path);
+      assert.equal(
+        fs.file(`${ROOT}/${reviewPacketDirRelative(STORY_ID, 1)}/packet.md`),
+        undefined,
+        path,
+      );
+      assert.equal(fs.writeLog.length, 0, path);
+    }
+  });
+
+  it("enforces the greenfield loomcode.config.json checks transition before opening a round", async () => {
+    const allowed = setup({
+      changedPaths: ["loomcode.config.json", "src/app/review.ts"],
+      baseConfigText: EMPTY_CHECKS_CONFIG,
+    });
+    const allowedResult = await openReviewRound(allowed.deps, ROOT);
+    assert.equal(allowedResult.ok, true, allowedResult.ok ? "" : allowedResult.message);
+
+    const cases: Array<[string, SetupOptions, RegExp]> = [
+      [
+        "base already has checks",
+        {
+          changedPaths: ["loomcode.config.json"],
+          baseConfigText: CONFIG_TEXT,
+        },
+        /checks/i,
+      ],
+      [
+        "missing base config",
+        {
+          changedPaths: ["loomcode.config.json"],
+          baseConfigText: null,
+        },
+        /missing at the release base/i,
+      ],
+      [
+        "missing head config",
+        {
+          changedPaths: ["loomcode.config.json"],
+          contextFiles: { "loomcode.config.json": null },
+          baseConfigText: EMPTY_CHECKS_CONFIG,
+        },
+        /missing at the story branch head/i,
+      ],
+    ];
+    for (const [label, options, pattern] of cases) {
+      const { deps, fs } = setup(options);
+      const result = await openReviewRound(deps, ROOT);
+      assert.equal(result.ok, false, label);
+      if (!result.ok) assert.match(result.message, pattern, `${label}: ${result.message}`);
+      assert.equal(stateOf(fs).reviewRound, undefined, label);
+      assert.equal(fs.writeLog.length, 0, label);
+    }
+  });
+
+  it("fails closed when an existing snapshot target or directory is not a regular entry", async () => {
+    const roundDir = `${ROOT}/${reviewPacketDirRelative(STORY_ID, 1)}`;
+    const symlinkTarget = setup();
+    symlinkTarget.fs.seedSymlink(`${roundDir}/docs/backlog.md`, "/outside/backlog.md");
+    const symlinkResult = await openReviewRound(symlinkTarget.deps, ROOT);
+    assert.equal(symlinkResult.ok, false);
+    assert.match(
+      symlinkResult.ok ? "" : symlinkResult.message,
+      /Invalid review packet file .*docs\/backlog\.md.*symlink/i,
+    );
+    assert.equal(stateOf(symlinkTarget.fs).reviewRound, undefined);
+
+    const dirTarget = setup();
+    dirTarget.fs.seedSymlink(`${roundDir}/docs`, "/outside/docs");
+    const dirResult = await openReviewRound(dirTarget.deps, ROOT);
+    assert.equal(dirResult.ok, false);
+    assert.match(dirResult.ok ? "" : dirResult.message, /expected a directory/i);
+    assert.equal(stateOf(dirTarget.fs).reviewRound, undefined);
   });
 });
 

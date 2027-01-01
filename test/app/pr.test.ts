@@ -15,6 +15,8 @@ const ROOT = "/repo";
 const STORY_ID = 9;
 const BRANCH = "task/9-story-pr";
 const RELEASE = "release/v0.1.0";
+const BASE_REF = `refs/remotes/origin/${RELEASE}`;
+const BASE_SHA = "0".repeat(40);
 const HEAD_SHA = "1".repeat(40);
 const RED_SHA = "2".repeat(40);
 const GITHUB_URL = "https://github.com/acme/loomcode.git";
@@ -34,6 +36,36 @@ const CONFIG_TEXT = `${JSON.stringify(
   null,
   2,
 )}\n`;
+
+const EMPTY_CHECKS_CONFIG = `${JSON.stringify(
+  {
+    checks: [],
+    coverageTarget: 90,
+    secretScan: true,
+    versionFiles: [],
+    initialVersion: "v0.1.0",
+  },
+  null,
+  2,
+)}\n`;
+
+function configWith(overrides: Record<string, unknown> = {}): string {
+  return `${JSON.stringify(
+    {
+      checks: [
+        { name: "test", kind: "test", command: "npm test" },
+        { name: "lint", kind: "lint", command: "npm run lint" },
+      ],
+      coverageTarget: 90,
+      secretScan: true,
+      versionFiles: [],
+      initialVersion: "v0.1.0",
+      ...overrides,
+    },
+    null,
+    2,
+  )}\n`;
+}
 
 const NOTES = [
   "## Implementation notes",
@@ -120,8 +152,14 @@ interface SetupOptions {
   branch?: string | null;
   clean?: boolean;
   remotes?: GitRemote[];
-  refs?: Record<string, string>;
+  refs?: Record<string, string | undefined>;
   reachableShas?: string[];
+  changedPaths?: string[];
+  baseConfigText?: string | null;
+  headConfigText?: string | null;
+  fetchError?: string;
+  changedPathsError?: string;
+  readFileAtRefError?: string;
   remoteBranchShaError?: string;
   verification?: string | null;
   verificationKind?: "directory" | "symlink";
@@ -183,11 +221,16 @@ function setup(options: SetupOptions = {}) {
   const remotes = options.remotes ?? [
     { name: "origin", fetchUrls: [GITHUB_URL], pushUrls: [GITHUB_URL] },
   ];
-  const refs: Record<string, string> = {
+  const rawRefs: Record<string, string | undefined> = {
     HEAD: HEAD_SHA,
     "refs/remotes/origin/task/9-story-pr": HEAD_SHA,
+    [BASE_REF]: BASE_SHA,
     ...(options.refs ?? {}),
   };
+  const refs: Record<string, string> = {};
+  for (const [key, value] of Object.entries(rawRefs)) {
+    if (value !== undefined) refs[key] = value;
+  }
   const git = new InMemoryGit(
     ROOT,
     remotes.map((remote) => remote.fetchUrls[0] ?? ""),
@@ -197,10 +240,27 @@ function setup(options: SetupOptions = {}) {
       remotes,
       refs,
       reachableShas: options.reachableShas ?? [RED_SHA],
+      changedPaths: {
+        [`${BASE_REF}...${HEAD_SHA}`]: options.changedPaths ?? ["src/app/pr.ts"],
+      },
     },
   );
+  const baseConfigText =
+    options.baseConfigText === undefined ? CONFIG_TEXT : options.baseConfigText;
+  if (baseConfigText !== null) {
+    git.setFileAtRef(BASE_REF, "loomcode.config.json", baseConfigText);
+  }
+  const headConfigText = options.headConfigText === undefined ? configText : options.headConfigText;
+  if (headConfigText !== null) {
+    git.setFileAtRef(HEAD_SHA, "loomcode.config.json", headConfigText);
+  }
   if (options.remoteBranchShaError !== undefined) {
     git.remoteBranchShaError = options.remoteBranchShaError;
+  }
+  if (options.fetchError !== undefined) git.fetchError = options.fetchError;
+  if (options.changedPathsError !== undefined) git.changedPathsError = options.changedPathsError;
+  if (options.readFileAtRefError !== undefined) {
+    git.readFileAtRefError = options.readFileAtRefError;
   }
 
   const github = new InMemoryGitHub();
@@ -246,6 +306,10 @@ describe("app/pr", () => {
     });
     assert.deepEqual(git.calls.getRemoteBranchSha, [
       { cwd: ROOT, remote: "origin", branch: BRANCH },
+    ]);
+    assert.deepEqual(git.calls.fetchRemote, [{ cwd: ROOT, remote: "origin" }]);
+    assert.deepEqual(git.calls.getChangedPaths, [
+      { cwd: ROOT, fromRef: BASE_REF, toRef: HEAD_SHA },
     ]);
     assert.equal(github.calls.findOpenPullRequest.length, 1);
     assert.deepEqual(github.calls.findOpenPullRequest[0]?.input, {
@@ -669,6 +733,121 @@ describe("app/pr", () => {
     if (!updateResult.ok) assert.match(updateResult.message, /locked/);
     assert.equal(update.github.calls.createPullRequest.length, 0);
     assert.equal(update.github.openPullRequests.length, 1);
+  });
+
+  it("fails closed when the task branch diff modifies protected paths", async () => {
+    const protectedPaths = [
+      "docs/backlog.md",
+      "docs/requirements.md",
+      "docs/architecture.md",
+      "loomcode.approvals.json",
+      ".claude/settings.json",
+      ".claude/settings.local.json",
+      ".loomcode",
+      ".loomcode/state.json",
+      ".loomcode/evidence/9/review/round-1/packet.md",
+      "Docs\\Backlog.MD",
+      ".CLAUDE\\Settings.LOCAL.json",
+      ".LOOMCODE/evidence/9/x.json",
+      "LOOMCODE.CONFIG.JSON",
+    ];
+    for (const path of protectedPaths) {
+      const { deps, fs, github } = setup({
+        changedPaths: ["src/app/pr.ts", path],
+        baseConfigText: EMPTY_CHECKS_CONFIG,
+        headConfigText: CONFIG_TEXT,
+      });
+      const result = await openStoryPullRequest(deps, ROOT, NOTES);
+      assert.equal(result.ok, false, path);
+      if (!result.ok) {
+        assert.match(result.message, /protected path/i, path);
+        assert.ok(result.message.includes(path), `${path}: ${result.message}`);
+      }
+      assert.equal(github.calls.findOpenPullRequest.length, 0, path);
+      assert.equal(fs.writeLog.length, 0, path);
+    }
+  });
+
+  it("permits only the greenfield checks transition for loomcode.config.json", async () => {
+    const allowed = setup({
+      changedPaths: ["loomcode.config.json", "src/app/pr.ts"],
+      baseConfigText: EMPTY_CHECKS_CONFIG,
+      headConfigText: CONFIG_TEXT,
+    });
+    const allowedResult = await openStoryPullRequest(allowed.deps, ROOT, NOTES);
+    assert.equal(allowedResult.ok, true, allowedResult.ok ? "" : allowedResult.message);
+
+    const cases: Array<[string, SetupOptions, RegExp]> = [
+      [
+        "non-greenfield base with checks",
+        {
+          configText: configWith({ coverageTarget: 80 }),
+          baseConfigText: CONFIG_TEXT,
+          headConfigText: configWith({ coverageTarget: 80 }),
+          verification: serializeVerificationEvidence(
+            verificationEvidence({ configHash: hashConfig(configWith({ coverageTarget: 80 })) }),
+          ),
+          red: serializeRedTestEvidence(
+            redEvidence({ configHash: hashConfig(configWith({ coverageTarget: 80 })) }),
+          ),
+        },
+        /checks/i,
+      ],
+      [
+        "other field changed",
+        {
+          configText: configWith({ coverageTarget: 80 }),
+          baseConfigText: EMPTY_CHECKS_CONFIG,
+          headConfigText: configWith({ coverageTarget: 80 }),
+          verification: serializeVerificationEvidence(
+            verificationEvidence({ configHash: hashConfig(configWith({ coverageTarget: 80 })) }),
+          ),
+          red: serializeRedTestEvidence(
+            redEvidence({ configHash: hashConfig(configWith({ coverageTarget: 80 })) }),
+          ),
+        },
+        /coverageTarget/,
+      ],
+      [
+        "checks stay empty",
+        {
+          configText: EMPTY_CHECKS_CONFIG,
+          baseConfigText: EMPTY_CHECKS_CONFIG,
+          headConfigText: EMPTY_CHECKS_CONFIG,
+        },
+        /checks/i,
+      ],
+      ["missing base config", { baseConfigText: null }, /missing at the release base/i],
+      ["missing head config", { headConfigText: null }, /missing at the story branch head/i],
+      ["unreadable config", { readFileAtRefError: "cat-file failed" }, /cat-file failed/],
+    ];
+    for (const [label, options, pattern] of cases) {
+      const { deps, github } = setup({
+        changedPaths: ["loomcode.config.json"],
+        ...options,
+      });
+      const result = await openStoryPullRequest(deps, ROOT, NOTES);
+      assert.equal(result.ok, false, label);
+      if (!result.ok) {
+        assert.match(result.message, pattern, `${label}: ${result.message}`);
+      }
+      assert.equal(github.calls.findOpenPullRequest.length, 0, label);
+    }
+  });
+
+  it("fails closed when the release base ref or changed paths cannot be resolved", async () => {
+    const cases: Array<[string, SetupOptions, RegExp]> = [
+      ["fetch failure", { fetchError: "network down" }, /Failed to fetch origin/i],
+      ["missing base ref", { refs: { [BASE_REF]: undefined } }, /Base branch .* does not exist/i],
+      ["changed paths failure", { changedPathsError: "diff boom" }, /Cannot read changed paths/i],
+    ];
+    for (const [label, options, pattern] of cases) {
+      const { deps, github } = setup(options);
+      const result = await openStoryPullRequest(deps, ROOT, NOTES);
+      assert.equal(result.ok, false, label);
+      if (!result.ok) assert.match(result.message, pattern, label);
+      assert.equal(github.calls.findOpenPullRequest.length, 0, label);
+    }
   });
 });
 

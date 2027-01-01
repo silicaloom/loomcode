@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, afterEach, before, describe, it } from "node:test";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { installFakeGh } from "../helpers/fake-gh-install.ts";
 import {
   makeTempDir,
@@ -131,6 +131,17 @@ async function commitFile(dir: string, path: string, content: string): Promise<v
   await writeFile(join(dir, path), content);
   assert.equal((await runGit(["add", path], dir)).code, 0);
   assert.equal((await runGit(["commit", "-q", "-m", `add ${path}`], dir)).code, 0);
+}
+
+async function commitProtectedFile(dir: string, path: string, content: string): Promise<void> {
+  const full = join(dir, path);
+  await mkdir(dirname(full), { recursive: true });
+  await writeFile(full, content);
+  const addArgs = path.startsWith(".loomcode/") ? ["add", "-f", "--", path] : ["add", "--", path];
+  const added = await runGit(addArgs, dir);
+  assert.equal(added.code, 0, added.stderr);
+  const committed = await runGit(["commit", "-q", "-m", `add ${path}`], dir);
+  assert.equal(committed.code, 0, committed.stderr);
 }
 
 function runCli(cwd: string, ...args: string[]) {
@@ -376,6 +387,88 @@ describe("cli pr e2e", () => {
     assert.equal(await readFile(join(dir, ".loomcode/state.json"), "utf8"), stateBefore);
     const status = await runGit(["status", "--porcelain"], dir);
     assert.equal(status.stdout, "");
+  });
+
+  it("fails closed without calling GitHub when the task branch modifies protected paths", async () => {
+    const protectedPaths = [
+      "docs/backlog.md",
+      "docs/requirements.md",
+      "docs/architecture.md",
+      "loomcode.approvals.json",
+      ".claude/settings.json",
+      ".claude/settings.local.json",
+      ".loomcode/leak.txt",
+      "Docs/Backlog.MD",
+    ];
+    for (const path of protectedPaths) {
+      const { dir } = await setupRepo({ storyType: "refactor" });
+      await commitFile(dir, "fixed.txt", "implemented\n");
+      await commitProtectedFile(dir, path, "protected change\n");
+      const verified = await runCli(dir, "verify");
+      assert.equal(verified.code, 0, `${path}: ${verified.stderr}`);
+      const pushed = await runCli(dir, "push");
+      assert.equal(pushed.code, 0, `${path}: ${pushed.stderr}`);
+      const result = await runCliWithNotes(dir, NOTES);
+      assert.equal(result.code, 1, path);
+      assert.match(result.stderr, /protected path/i, path);
+      assert.ok(result.stderr.includes(path), `${path}: ${result.stderr}`);
+      await assert.rejects(readFile(join(dir, ".git/loomcode-fake-gh.json"), "utf8"));
+    }
+  });
+
+  it("permits only the greenfield loomcode.config.json checks transition", async () => {
+    const allowed = await setupRepo({ storyType: "refactor", checks: [] });
+    await commitFile(allowed.dir, "fixed.txt", "implemented\n");
+    await commitFile(allowed.dir, "loomcode.config.json", configJson());
+    const allowedVerify = await runCli(allowed.dir, "verify");
+    assert.equal(allowedVerify.code, 0, allowedVerify.stderr);
+    const allowedPush = await runCli(allowed.dir, "push");
+    assert.equal(allowedPush.code, 0, allowedPush.stderr);
+    const created = await runCliWithNotes(allowed.dir, NOTES);
+    assert.equal(created.code, 0, created.stderr);
+    assert.match(created.stdout, /Created pull request #1/);
+
+    const changedField = await setupRepo({ storyType: "refactor", checks: [] });
+    await commitFile(changedField.dir, "fixed.txt", "implemented\n");
+    const changedConfig = `${JSON.stringify(
+      {
+        checks: defaultChecks(),
+        coverageTarget: 80,
+        secretScan: true,
+        versionFiles: [],
+        initialVersion: "v0.1.0",
+      },
+      null,
+      2,
+    )}\n`;
+    await commitFile(changedField.dir, "loomcode.config.json", changedConfig);
+    assert.equal((await runCli(changedField.dir, "verify")).code, 0);
+    assert.equal((await runCli(changedField.dir, "push")).code, 0);
+    const rejectedField = await runCliWithNotes(changedField.dir, NOTES);
+    assert.equal(rejectedField.code, 1);
+    assert.match(rejectedField.stderr, /coverageTarget/);
+    await assert.rejects(readFile(join(changedField.dir, ".git/loomcode-fake-gh.json"), "utf8"));
+
+    const nonGreenfield = await setupRepo({ storyType: "refactor" });
+    await commitFile(nonGreenfield.dir, "fixed.txt", "implemented\n");
+    const editedConfig = `${JSON.stringify(
+      {
+        checks: defaultChecks(),
+        coverageTarget: 80,
+        secretScan: true,
+        versionFiles: [],
+        initialVersion: "v0.1.0",
+      },
+      null,
+      2,
+    )}\n`;
+    await commitFile(nonGreenfield.dir, "loomcode.config.json", editedConfig);
+    assert.equal((await runCli(nonGreenfield.dir, "verify")).code, 0);
+    assert.equal((await runCli(nonGreenfield.dir, "push")).code, 0);
+    const rejectedNonGreenfield = await runCliWithNotes(nonGreenfield.dir, NOTES);
+    assert.equal(rejectedNonGreenfield.code, 1);
+    assert.match(rejectedNonGreenfield.stderr, /checks/i);
+    await assert.rejects(readFile(join(nonGreenfield.dir, ".git/loomcode-fake-gh.json"), "utf8"));
   });
 });
 

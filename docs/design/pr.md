@@ -152,6 +152,29 @@ head, base, title, commit, configHash }` and the CLI prints `Created pull
 request #N: URL` or `Updated pull request #N: URL` plus repository, branch,
   commit, and config hash. Failures print `Error: ...` and exit 1.
 
+## Protected `task/*` diff guard (Story 12)
+
+- Before any GitHub query, create, or update, `openStoryPullRequest` fetches the
+  selected remote and resolves `refs/remotes/<remote>/<releaseBranch>` (failing
+  closed when the remote cannot be fetched or the base ref is missing). It lists
+  the story branch changed paths with the merge-base diff
+  `git.getChangedPaths(root, baseRef, headSha)` and calls the shared
+  `app/task-diff-guard`, which evaluates `core/protected-paths` (see
+  `docs/design/protected-paths.md`).
+- The guard fails closed when the task branch diff touches `docs/backlog.md`,
+  `docs/requirements.md`, `docs/architecture.md`, `loomcode.approvals.json`,
+  `.claude/settings.json`, `.claude/settings.local.json`, `.loomcode/`, or
+  `loomcode.config.json`, except the greenfield Walking Skeleton transition of
+  `checks` from `[]` on the release base ref to a valid non-empty list with
+  `coverageTarget`, `secretScan`, `versionFiles`, and `initialVersion`
+  unchanged.
+- The guard reads `loomcode.config.json` at the base ref and head only when a
+  changed path matches the config path, and any Git read failure fails closed.
+  The failure happens before the parser and GitHub port are touched, so no PR
+  is created or updated.
+- `docs/*` PRs (`openDocsPullRequest`) are not subject to the `task/*` guard;
+  they keep the Story 10 docs-only validation and approval-invalidation warning.
+
 ## `pr --docs` (Story 10)
 
 - `openDocsPullRequest(deps, cwd)` shares `app/docs-gate` with docs pushes:
