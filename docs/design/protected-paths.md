@@ -30,7 +30,7 @@ by `app/pr` and `app/review`. Later `app/merge` (Story 18) reuses the same guard
 - Matching normalizes separators and case: backslashes become `/`, repeated
   slashes collapse, leading `./` and `/` segments are dropped, and the result is
   lowercased. Paths containing `..` segments fail closed. Matching is
-  case-insensitive so `Docs/Backlog.md`, `.CLAUDE\\Settings.Local.json`, and
+  case-insensitive so `Docs/Backlog.md`, `.CLAUDE\Settings.Local.json`, and
   `.LOOMCODE/state.json` are all treated as protected.
 - Changed paths come from the merge-base diff
   (`git.getChangedPaths(root, baseRef, headSha)`), with renames disabled by the
@@ -53,8 +53,10 @@ by `app/pr` and `app/review`. Later `app/merge` (Story 18) reuses the same guard
     checks must still transition from `[]` to non-empty).
 - Any other modification of `loomcode.config.json` fails closed: base already
   has checks, missing/invalid config on either ref, empty head checks, changed
-  non-check fields, or invalid check entries. Case or separator variants of the
-  path are protected matches and cannot use the exception because the exact
-  `loomcode.config.json` content would be missing at the refs.
+  non-check fields, or invalid check entries. Case variants of the path are
+  protected matches and cannot use the exception because they do not name the
+  exact `loomcode.config.json` file; canonical separator and leading `./` or
+  `/` variants still resolve to `loomcode.config.json` and remain eligible when
+  the content satisfies the transition.
 - If any other protected path is changed alongside the config, the guard fails
   on that protected path before evaluating the exception.
