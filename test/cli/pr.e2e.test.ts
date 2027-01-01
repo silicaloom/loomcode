@@ -137,11 +137,10 @@ async function commitProtectedFile(dir: string, path: string, content: string): 
   const full = join(dir, path);
   await mkdir(dirname(full), { recursive: true });
   await writeFile(full, content);
-  const addArgs = path.startsWith(".loomcode/") ? ["add", "-f", "--", path] : ["add", "--", path];
-  const added = await runGit(addArgs, dir);
-  assert.equal(added.code, 0, added.stderr);
+  const added = await runGit(["add", "-f", "--", path], dir);
+  assert.equal(added.code, 0, `${path}: ${added.stderr}`);
   const committed = await runGit(["commit", "-q", "-m", `add ${path}`], dir);
-  assert.equal(committed.code, 0, committed.stderr);
+  assert.equal(committed.code, 0, `${path}: ${committed.stderr}`);
 }
 
 function runCli(cwd: string, ...args: string[]) {

@@ -211,17 +211,17 @@ describe("cli review e2e", () => {
       const { dir } = await repo({ verify: false });
       await mkdir(join(dir, path, ".."), { recursive: true });
       await writeFile(join(dir, path), "protected change\n");
-      const addArgs = path.startsWith(".loomcode/")
-        ? ["add", "-f", "--", path]
-        : ["add", "--", path];
-      assert.equal((await runGit(addArgs, dir)).code, 0);
+      const added = await runGit(["add", "-f", "--", path], dir);
+      assert.equal(added.code, 0, `${path}: ${added.stderr}`);
       assert.equal((await runGit(["commit", "-q", "-m", `touch ${path}`], dir)).code, 0);
+      const verified = await runReviewCli(dir, "verify");
+      assert.equal(verified.code, 0, `${path}: ${verified.stderr}`);
       assert.equal((await runGit(["push", "-q", "origin", "HEAD"], dir)).code, 0);
       const result = await runReviewCli(dir, "review");
       assert.equal(result.code, 1, path);
       assert.match(result.stderr, /protected path/i, path);
       assert.ok(result.stderr.includes(path), `${path}: ${result.stderr}`);
-      assert.equal((await readStateFile(dir)).reviewRound, null);
+      assert.equal((await readStateFile(dir)).reviewRound ?? null, null);
       await assert.rejects(
         readFile(join(dir, ".loomcode/evidence/11/review/round-1/packet.md"), "utf8"),
       );

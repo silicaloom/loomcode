@@ -27,6 +27,7 @@ import {
 import { resolveGitHubRepository } from "./github-remote.ts";
 import { readState, writeState } from "./state-file.ts";
 import { loadActiveStoryGate, loadProjectConfig } from "./story-gate.ts";
+import { enforceTaskProtectedDiff } from "./task-diff-guard.ts";
 
 export interface ReviewDeps {
   fs: FsPort;
@@ -103,12 +104,13 @@ export type ReviewStatusResult =
   | { ok: false; message: string };
 
 const MAX_REVIEW_ROUND = 999;
-const REQUIRED_CONTEXT_FILES = [
+const PLANNING_CONTEXT_FILES = [
   "docs/requirements.md",
   "docs/architecture.md",
   "docs/backlog.md",
-  CONFIG_FILE,
 ] as const;
+const REQUIRED_CONTEXT_FILES = [...PLANNING_CONTEXT_FILES, CONFIG_FILE] as const;
+const PLANNING_CONTEXT_SET = new Set<string>(PLANNING_CONTEXT_FILES);
 const DESIGN_DOCUMENT = /^docs\/design\/.+\.md$/;
 const CONTROL_CHARACTER = /[\p{Cc}\u2028\u2029]/u;
 
@@ -317,6 +319,11 @@ export async function openReviewRound(
     );
   }
 
+  const guarded = await enforceTaskProtectedDiff(git, root, baseRef, headSha, changedPaths);
+  if (!guarded.ok) {
+    return fail(`Cannot open a review round: ${guarded.message}`);
+  }
+
   let diff: string;
   try {
     diff = await git.getDiff(root, baseRef, headSha);
@@ -326,15 +333,16 @@ export async function openReviewRound(
 
   const contextFiles: Array<{ path: string; content: string }> = [];
   for (const path of REQUIRED_CONTEXT_FILES) {
+    const contextRef = PLANNING_CONTEXT_SET.has(path) ? baseRef : headSha;
     let content: string | null;
     try {
-      content = await git.readFileAtRef(root, headSha, path);
+      content = await git.readFileAtRef(root, contextRef, path);
     } catch (error) {
-      return fail(`Cannot read ${path} at ${headSha}: ${errorDetail(error)}`);
+      return fail(`Cannot read ${path} at ${contextRef}: ${errorDetail(error)}`);
     }
     if (content === null) {
       return fail(
-        `Cannot open a review round: missing required context file ${path} at ${headSha}.`,
+        `Cannot open a review round: missing required context file ${path} at ${contextRef}.`,
       );
     }
     contextFiles.push({ path, content });
@@ -387,16 +395,30 @@ export async function openReviewRound(
   }
 
   const packetDir = reviewPacketDirRelative(story.id, round);
-  const roundInspection = await inspectDirectories(fs, root, [packetDir], "review");
+  const snapshotDir = `${packetDir}/docs`;
+  const roundInspection = await inspectDirectories(fs, root, [packetDir, snapshotDir], "review");
   if (!roundInspection.ok) return roundInspection;
 
   const packetPath = `${packetDir}/packet.md`;
   const diffPath = `${packetDir}/changes.diff`;
-  for (const relativePath of [packetPath, diffPath]) {
+  const snapshots = contextFiles
+    .filter((file) => PLANNING_CONTEXT_SET.has(file.path))
+    .map((file) => ({ path: `${packetDir}/${file.path}`, content: file.content }));
+  for (const relativePath of [
+    packetPath,
+    diffPath,
+    ...snapshots.map((snapshot) => snapshot.path),
+  ]) {
     const target = await ensureRegularOrMissingFile(fs, root, relativePath);
     if (!target.ok) return target;
   }
-  const packetFiles = [packetPath, diffPath, ...contextFiles.map((file) => file.path)];
+  const packetFiles = [
+    packetPath,
+    diffPath,
+    ...contextFiles.map((file) =>
+      PLANNING_CONTEXT_SET.has(file.path) ? `${packetDir}/${file.path}` : file.path,
+    ),
+  ];
   let packet: string;
   try {
     packet = renderReviewPacket({
@@ -421,6 +443,9 @@ export async function openReviewRound(
   try {
     await fs.writeFile(`${root}/${packetPath}`, packet);
     await fs.writeFile(`${root}/${diffPath}`, diff);
+    for (const snapshot of snapshots) {
+      await fs.writeFile(`${root}/${snapshot.path}`, snapshot.content);
+    }
   } catch (error) {
     return fail(`Cannot write review packet ${packetPath}: ${errorDetail(error)}`);
   }
