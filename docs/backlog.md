@@ -19,7 +19,7 @@ LoomCode itself, target = any project LoomCode is used on).
 | 9 | Idempotent story PR open/update with implementation notes and evidence | behavior | `[target]` | R5.8, R8.2, R8.3 |
 | 10 | Docs-only PR flow (`loomcode pr --docs`) | behavior | `[target]` | R5.9 |
 | 11 | Independent read-only reviewer, review packet, and `SubagentStop` verdict binding | behavior | `[target]` | R6.1–R6.3, R8.3 |
-| 12 | PR review comments, non-blocking triage, multi-round review loop, and escalation recovery | behavior | `[target]` | R6.3–R6.5, R8.2 |
+| 12 | PR review comments, multi-round review loop, and story abort/recovery | behavior | `[target]` | R5.1, R6.3–R6.5, R8.2 |
 | 13 | Exact-SHA story merge, cleanup, release-branch sync, and per-story stop | behavior | `[target]` | R6.4–R6.6, R8.2, R8.3 |
 | 14 | `/loomcode:release`: readiness gate, changelog, `versionFiles`, and release PR | behavior | `[target]` | R7.1–R7.3, R8.2, R8.4 |
 | 15 | `/loomcode:release`: merge to `main`, tag verification, `main` sync, branch cleanup, and idempotent retry | behavior | `[target]` | R7.2–R7.5, R8.2 |
@@ -158,9 +158,9 @@ starting a new story until re-approval.
   turn.
 - Records content hashes (e.g. SHA-256) of `docs/requirements.md`,
   `docs/architecture.md`, `docs/backlog.md`, and `loomcode.config.json` in the
-  tracked `loomcode.approvals.json`, and commits and pushes it to the active
-  base branch (`release/vX.Y.Z` when present, otherwise `main`), so approval
-  survives a clone.
+  tracked `loomcode.approvals.json`, submitted and merged into the active base
+  branch (`release/vX.Y.Z` when present, otherwise `main`) via a pull request
+  on `loomcode/approval`, so approval survives a clone.
 - Approval state is derived by comparing the recorded hashes with current file
   contents (no record = draft, all match = approved, any mismatch =
   stale/needs re-approval); planning documents carry no embedded status field,
@@ -277,8 +277,8 @@ inlined verification evidence.
 
 **Acceptance criteria:**
 
-- Introduces `GitHubPort` and `adapters/gh-cli`, plus `app/pr` (`src/cli.ts
-  pr`).
+- Extends `GitHubPort` and `adapters/gh-cli` (adding PR update) and introduces
+  `app/pr` (`src/cli.ts pr`).
 - Creates the PR once targeting `release/vX.Y.Z`; re-running updates the same
   PR instead of creating a duplicate.
 - Refuses if verification evidence is missing, corrupted, or mismatched with the
@@ -295,6 +295,10 @@ branch, TDD loop, evidence, or review round.
 
 **Acceptance criteria:**
 
+- Extends `app/push` / `src/cli.ts push` to support `docs/*` branches when no
+  story is in progress and the working tree is clean, scanning added lines
+  relative to `main` or the active `release/vX.Y.Z` under the same `secretScan`
+  config and approval gate.
 - Docs-only PRs go through `src/cli.ts pr --docs` (`app/pr`), creating or
   updating the PR idempotently and failing closed on GitHub errors.
 - Allows only Markdown files under `docs/` at any depth (e.g.
@@ -335,12 +339,13 @@ bound to the open review round and reviewed commit SHA.
   open round's SHA only when an open round exists; a verdict for a mismatched
   SHA, invalid schema, or without an open round does not count.
 
-## Story 12 — PR review comments, non-blocking triage, multi-round review loop, and escalation recovery
+## Story 12 — PR review comments, multi-round review loop, and story abort/recovery
 
 **Scenario:** Each recorded review round is posted to the story PR; a PASS
-verdict is followed by the authoring agent's triage of every non-blocking
-finding; review runs for at most three rounds before escalating to the developer
-with clean recovery paths.
+verdict ends the review loop immediately (non-blocking findings are advisory);
+review runs for at most three rounds before escalating to the developer; and a
+general `loomcode story --abort` command cleanly aborts an active story without
+deadlocking `.loomcode/state.json`.
 
 **Acceptance criteria:**
 
@@ -348,29 +353,23 @@ with clean recovery paths.
   reviewed commit SHA, verdict, and all `blocking` and `non-blocking` findings)
   is posted as a comment on the story PR via `GitHubPort`, failing closed on
   GitHub errors.
-- After a zero-blocking verdict, the authoring agent triages every non-blocking
-  finding and the plugin records one disposition per finding in
-  `.loomcode/evidence/<story-id>/` and on the story PR: `accepted` with
-  rationale, `deferred` with a follow-up reference, or `reclassified-blocking`.
-  A complete disposition record for the current round is required before merge;
-  `reclassified-blocking` must not merge under that PASS verdict (fix,
-  re-verify, and review in a new round if one remains; otherwise escalate to the
-  developer).
 - At most three review rounds are allowed per story, counting every recorded
-  round. A PASS ends the review loop unless triage reclassifies a finding as
-  blocking; any later commit invalidates the verdict and requires new
-  verification and a new review round. If three rounds are
-  used without a valid zero-blocking verdict for the current PR head SHA, the
-  developer decides, with a clean recovery path (fix and continue/reset review
-  state, or abort/clean up the story without deadlocking `.loomcode/state.json`).
-- Later review rounds include previous findings and dispositions in the
-  reviewer prompt/packet, do not re-raise accepted or deferred non-blocking
-  findings as blocking absent new commit-related evidence, and escalate label
-  disagreements between reviewer and authoring agent to the developer instead of
-  looping on commits and reviews.
+  round. A zero-blocking (PASS) verdict ends the review loop immediately;
+  non-blocking findings are advisory and require no disposition gate to merge.
+  Any later commit invalidates the verdict and requires new verification and a
+  new review round. If three rounds are used without a valid zero-blocking
+  verdict for the current PR head SHA, the developer decides.
+- Later review rounds include previous findings in the reviewer prompt/packet
+  so resolved blocking items can be verified and prior non-blocking
+  observations are not silently escalated to blocking absent new commit-related
+  evidence.
 - Fixing a non-blocking finding is optional and, because it changes the reviewed
-  commit, requires new verification and a new review round; accepted or deferred
-  findings do not require re-review.
+  commit, requires new verification and a new review round.
+- Adds `loomcode story --abort` as a first-class recovery command usable
+  mid-story or after three failed review rounds: requires a clean working tree,
+  switches back to the active `release/vX.Y.Z` branch, deletes the `task/*`
+  branch (local and, when present, remote), and clears `activeStory` in
+  `.loomcode/state.json` without deadlocking state.
 
 ## Story 13 — Exact-SHA story merge, cleanup, release-branch sync, and per-story stop
 
@@ -380,10 +379,8 @@ developer can inspect the result.
 
 **Acceptance criteria:**
 
-- `app/merge` (`src/cli.ts merge`) verifies zero blocking findings, a complete
-  non-blocking disposition record for the current round with no
-  `reclassified-blocking` disposition (R6.5), and verdict SHA == verification
-  SHA == PR head SHA, and merges into `release/vX.Y.Z` via
+- `app/merge` (`src/cli.ts merge`) verifies zero blocking findings and verdict
+  SHA == verification SHA == PR head SHA, and merges into `release/vX.Y.Z` via
   `gh pr merge --merge --match-head-commit <sha>` carrying a
   `LoomCode-Story: <id>` trailer (reporting repository settings instead of
   squashing if merge commits are disallowed).
@@ -412,10 +409,13 @@ updates the release PR targeting `main`.
 - Release is developer-only (`disable-model-invocation: true`) so the model
   cannot trigger it during an autonomous turn; its CLI subcommand follows R8.4.
 - `app/release` deterministically updates `CHANGELOG.md` / release notes and
-  any project-configured `versionFiles` (no further agent edits after
-  developer confirmation), commits and pushes `release/vX.Y.Z`, idempotently
-  opens or updates the release PR targeting `main`, and persists release run
-  metadata in `.loomcode/state.json`.
+  any project-configured `versionFiles` under the supported format contract in
+  R2.3 (JSON top-level `"version"`, TOML `[package]`/`[project]`
+  `version = "..."`, or plain single-line version text files; missing,
+  unsupported, or ambiguous files fail closed without partial edits) without
+  further agent edits after developer confirmation, commits and pushes
+  `release/vX.Y.Z`, idempotently opens or updates the release PR targeting
+  `main`, and persists release run metadata in `.loomcode/state.json`.
 
 ## Story 15 — `/loomcode:release`: merge to `main`, tag verification, `main` sync, branch cleanup, and idempotent retry
 

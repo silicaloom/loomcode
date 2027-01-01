@@ -75,11 +75,18 @@ whatever its configured check commands are (R2.2).
 - **R2.3** [target] Initialization records the default coverage target (90% on
   business logic, adjustable in the config), a default-on secret-scan setting,
   and an optional `versionFiles` list for release version bumping (default
-  empty). The coverage target is applied via scaffolded or configured coverage
-  check commands (during init for repositories that already have a toolchain,
-  or by the Walking Skeleton story for greenfield repositories) and surfaced
-  to skills and reviewers; LoomCode never parses framework-specific coverage
-  output (R2.2).
+  empty). Each `versionFiles` entry is a repository-relative path to a
+  supported version manifest updated deterministically during
+  `/loomcode:release` (R7.3): JSON manifests with a top-level string `"version"`
+  field (for example `.claude-plugin/plugin.json` or `package.json`), TOML
+  manifests with a `version = "..."` field under `[package]` or `[project]` (for
+  example `Cargo.toml` or `pyproject.toml`), or plain single-line version text
+  files (for example `VERSION`). Missing, unsupported, or ambiguous files fail
+  closed without partial edits. The coverage target is applied via scaffolded or
+  configured coverage check commands (during init for repositories that already
+  have a toolchain, or by the Walking Skeleton story for greenfield
+  repositories) and surfaced to skills and reviewers; LoomCode never parses
+  framework-specific coverage output (R2.2).
 - **R2.4** [target] Running init on an already initialized project is safe and
   does not overwrite existing configuration or evidence. It may populate
   missing `checks` after developer confirmation while preserving existing
@@ -144,15 +151,16 @@ whatever its configured check commands are (R2.2).
   documents (`docs/requirements.md`, `docs/architecture.md`,
   `docs/backlog.md`) and `loomcode.config.json` together.
 - **R4.2** [target] Approval records the content hash of each approved file in
-  a tracked `loomcode.approvals.json` committed to the active base branch
-  (`release/vX.Y.Z` while one exists, otherwise `main`), so approval survives
-  a clone and is visible in Git history. Any later edit to an approved file
-  invalidates approval and blocks starting new stories until re-approval. On a
-  fresh clone, existing approval is still checked against the recorded hashes.
-  Approval status is derived from this comparison rather than embedded in the
-  planning documents—no record means draft, all recorded hashes matching means
-  approved, and any mismatch means stale/needs re-approval—so recording
-  approval never edits a planning document.
+  a tracked `loomcode.approvals.json` committed and merged into the active base
+  branch (`release/vX.Y.Z` while one exists, otherwise `main`) through an
+  approval pull request on `loomcode/approval`, so approval survives a clone and
+  is visible in Git history. Any later edit to an approved file invalidates
+  approval and blocks starting new stories until re-approval. On a fresh clone,
+  existing approval is still checked against the recorded hashes. Approval
+  status is derived from this comparison rather than embedded in the planning
+  documents—no record means draft, all recorded hashes matching means approved,
+  and any mismatch means stale/needs re-approval—so recording approval never
+  edits a planning document.
   For a greenfield project whose config was approved with `checks: []`, the
   Walking Skeleton story may record confirmed checks into
   `loomcode.config.json` as part of its deliverable; this makes the prior
@@ -176,7 +184,11 @@ whatever its configured check commands are (R2.2).
   collide with prior release history on `main`, never from local `.loomcode/`
   alone — runs serially directly in the repository's main working copy on its
   own `task/*` branch targeting `release/vX.Y.Z`. Starting a story requires a
-  clean working tree, and only one story is in progress at a time.
+  clean working tree, and only one story is in progress at a time. An active
+  story can be cleanly aborted via `loomcode story --abort` on a clean working
+  tree, switching back to the active `release/vX.Y.Z` branch, deleting the
+  `task/*` branch (local and, when present, remote), and clearing
+  `activeStory` in `.loomcode/state.json` without deadlocking the workflow.
 - **R5.2** [target] Story design is just-in-time: only what this story needs.
   Non-obvious module-level decisions are recorded in
   `docs/design/<module>.md`.
@@ -210,9 +222,12 @@ whatever its configured check commands are (R2.2).
   - while a `release/vX.Y.Z` branch is active, the PR targets that release
     branch and reaches `main` with the release merge, keeping the release one
     coherent history;
-  - the agent may prepare the branch, push through the secret-scanned push
-    command, and open the PR, and stops for the developer to merge (the plugin
-    CLI does not merge `docs/*` PRs);
+  - the agent may prepare the branch, push through `loomcode push` (which
+    supports `docs/*` branches when no story is in progress and the working tree
+    is clean, scanning added lines relative to `main` or the active
+    `release/vX.Y.Z` under the same `secretScan` config and approval rules),
+    and open the PR, and stops for the developer to merge (the plugin CLI does
+    not merge `docs/*` PRs);
   - if the diff touches an approval-locked planning doc (R4.1), approval is
     invalidated (R4.2) and new stories stay blocked until re-approval;
   - executable or prompt Markdown (for example `commands/`, `skills/`,
@@ -253,9 +268,9 @@ whatever its configured check commands are (R2.2).
     change that could be a correctness defect, security issue, unmet
     acceptance criterion, missing or weak test, required-evidence mismatch, or
     requirement/architecture violation is blocking, not non-blocking.
-    Non-blocking findings are advisory and never require a code change to
-    merge; both blocking and non-blocking findings are recorded with the
-    verdict locally and on the story PR (R6.3).
+    Non-blocking findings are advisory and never require a code change or
+    disposition gate to merge; both blocking and non-blocking findings are
+    recorded with the verdict locally and on the story PR (R6.3).
 - **R6.3** [target] The plugin records the verdict via `SubagentStop` bound to
   the reviewed commit SHA in `.loomcode/evidence/<story-id>/` and posts each
   review round's structured verdict and findings (round number, reviewed commit
@@ -266,8 +281,8 @@ whatever its configured check commands are (R2.2).
   open round or for a different SHA does not count.
 - **R6.4** [target] At most three review rounds are allowed per story, counting
   every recorded review round. A review round with zero blocking findings ends
-  the review loop and, after the authoring agent's non-blocking triage (R6.5),
-  the plugin merges with exact-SHA matching, using an explicit merge commit
+  the review loop and proceeds directly to `app/merge`, where the plugin merges
+  with exact-SHA matching, using an explicit merge commit
   (`--merge --match-head-commit <sha>`) whose message carries a
   `LoomCode-Story: <id>` trailer, switches back to and syncs `release/vX.Y.Z`,
   and deletes the `task/*` branch. If the repository's merge settings disallow
@@ -276,26 +291,15 @@ whatever its configured check commands are (R2.2).
   SHA) and requires new verification and a new review round that counts toward
   the three-round limit. If three rounds are used without a valid zero-blocking
   verdict bound to the current PR head SHA, the developer is asked to decide.
-- **R6.5** [target] After a review round with zero blocking findings and before
-  merge, the authoring agent analyzes every non-blocking finding and records one
-  disposition per finding in `.loomcode/evidence/<story-id>/` and on the story
-  PR: `accepted` with the rationale why no fix is needed, `deferred` with an
-  issue reference or a follow-up item to be recorded through a later
-  planning/docs change (never by editing approval-locked `docs/backlog.md`
-  during the story), or `reclassified-blocking`. A
-  finding reclassified as blocking must not merge under that PASS verdict: if a
-  review round remains, it is fixed, re-verified, and reviewed in a new round;
-  otherwise the developer decides. A disposition record covering every
-  non-blocking finding of the current round is required before `app/merge`.
-  Accepted or deferred non-blocking findings do not require re-review; fixing a
-  non-blocking finding is optional but, because it changes the reviewed commit,
-  requires new verification and a new review round under R6.4. Later review
-  rounds must not re-raise accepted or deferred non-blocking findings as
-  blocking unless the new commit or new evidence makes the blocking category
-  apply; the reviewer prompt/packet for later rounds includes the prior round's
-  findings and dispositions, and label disagreements between reviewer and
-  authoring agent are escalated to the developer rather than resolved by
-  repeated commits and review rounds.
+- **R6.5** [target] Non-blocking findings recorded with a zero-blocking (PASS)
+  verdict are advisory and never block `app/merge`; both `blocking` and
+  `non-blocking` findings remain inspectable in `.loomcode/evidence/<story-id>/`
+  and the PR review comment (R6.3). Fixing a non-blocking finding is optional
+  and, because it changes the reviewed commit, requires new verification and a
+  new review round under R6.4. Later review rounds include the prior round's
+  findings in the review packet so resolved blocking items can be verified and
+  prior non-blocking observations are not silently escalated to blocking without
+  new commit-related evidence.
 - **R6.6** [target] After each merged story the workflow stops so the developer
   can see and verify the result before starting the next story.
 
@@ -318,8 +322,11 @@ whatever its configured check commands are (R2.2).
   HEAD SHA, PR number, applied steps) so an idempotent retry resumes that
   recorded run cleanly rather than relying on a loose "looks done" check.
 - **R7.3** [target] `app/release` deterministically updates `CHANGELOG.md` /
-  release notes and any project-configured `versionFiles` (without further
-  agent edits after developer confirmation), commits and pushes
+  release notes and any project-configured `versionFiles` under the supported
+  format contract in R2.3 (JSON top-level `"version"`, TOML `[package]` or
+  `[project]` `version = "..."`, or plain single-line version text files;
+  missing, unsupported, or ambiguous files fail closed without partial edits)
+  without further agent edits after developer confirmation, commits and pushes
   `release/vX.Y.Z`, merges `release/vX.Y.Z` into `main` via a GitHub PR
   (`gh pr merge --merge --match-head-commit <sha>`), and creates tag `vX.Y.Z`
   on the `main` merge commit once GitHub confirms the merge. If the

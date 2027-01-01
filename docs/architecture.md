@@ -130,13 +130,13 @@ listed are chosen by the story that first needs them.
 | `adapters/process-node` | Adapters | `ProcessPort` via `node:child_process`. |
 | `adapters/clock-system` | Adapters | `ClockPort`. |
 | `app/init` | App | Initialize layout, validate and record confirmed checks and defaults. |
-| `app/approve` | App | Compute content hashes, write `loomcode.approvals.json`, and commit/push to the active base branch. |
-| `app/story` | App | Start a story: gates, clean-tree check, branch, state. |
+| `app/approve` | App | Compute content hashes, write `loomcode.approvals.json` on `loomcode/approval`, and open/merge an approval pull request into the active base branch. |
+| `app/story` | App | Start a story: gates, clean-tree check, branch, state; cleanly abort an active story (`loomcode story --abort`). |
 | `app/verify` | App | Run checks on a clean working tree and record SHA-bound verification and red-test (TDD) evidence. |
-| `app/push` | App | Run pre-push secret scan and push via `GitPort`. |
+| `app/push` | App | Run pre-push secret scan and push active `task/*` story branches and `docs/*` branches via `GitPort`. |
 | `app/pr` | App | Idempotent story PR open/update with inlined evidence summaries, and `docs/*` PR open/update via `loomcode pr --docs`. |
-| `app/review` | App | Build the fixed review packet, open a review round bound to the reviewed commit SHA; record, validate, and post a reviewer verdict to the story PR; record and post the authoring agent's per-finding non-blocking triage dispositions. |
-| `app/merge` | App | Exact-SHA merge (explicit merge commit with `LoomCode-Story` trailer), verify the verdict, zero blocking findings, and a complete non-blocking disposition record with no `reclassified-blocking` disposition, cleanup, release-branch sync, per-story stop. |
+| `app/review` | App | Build the fixed review packet, open a review round bound to the reviewed commit SHA; record, validate, and post a reviewer verdict to the story PR. |
+| `app/merge` | App | Exact-SHA merge (explicit merge commit with `LoomCode-Story` trailer), verify the verdict and zero blocking findings, cleanup, release-branch sync, per-story stop. |
 | `app/release` | App | Changelog, merge to `main`, tag, delete release branch, idempotent retry. |
 | `hooks/claude-code` | Entrypoint | Claude Code hook stdin/stdout mapping, simple path-based `PreToolUse` guard against AI tool writes to approval/state/evidence paths (no shell parsing), and verdict capture at `SubagentStop`. |
 | `cli` | Entrypoint | `loomcode <command>` dispatch. |
@@ -219,18 +219,20 @@ loomcode.approvals.json     tracked approval record: content hashes of the
     `docs/design/<module>.md`.
   - *Gitignored (local, added by `/loomcode:init`):* `.loomcode/`.
 - **Approval survives a clone:** `/loomcode:approve` writes
-  `loomcode.approvals.json` and commits and pushes it to the active base branch
-  (`release/vX.Y.Z` while one exists, otherwise `main`). A fresh clone
-  therefore still carries the approval hashes; a docs PR that edits a planning
-  file leaves them stale, which blocks new stories until the developer
-  re-approves.
+  `loomcode.approvals.json` on `loomcode/approval` and submits and merges an
+  approval pull request into the active base branch (`release/vX.Y.Z` while one
+  exists, otherwise `main`). A fresh clone therefore still carries the approval
+  hashes; a docs PR that edits a planning file leaves them stale, which blocks
+  new stories until the developer re-approves.
 - **Planning documents carry no approval status field:** draft/approved/stale
   state is derived by comparing `loomcode.approvals.json` hashes with current
   planning-document contents, so recording approval never edits a planning
   document.
 - `loomcode.config.json` includes optional `versionFiles` (default `[]`; set
   to `[".claude-plugin/plugin.json"]` in LoomCode's own config) for
-  deterministic release version bumping.
+  deterministic release version bumping of supported formats (JSON top-level
+  `"version"`, TOML `[package]`/`[project]` `version = "..."`, or plain
+  single-line version text files; unsupported or ambiguous files fail closed).
 - **Story completion is derived from Git history** on the release branch after
   syncing/fetching remote tags, scoped to commits since the highest-semver
   `vX.Y.Z` tag reachable from the release branch (scanning all history on the
@@ -302,9 +304,7 @@ loomcode.approvals.json     tracked approval record: content hashes of the
   required Git/GitHub queries, and missing, corrupt, or mismatched evidence
   stop workflow progression instead of silently passing. Because `SubagentStop`
   cannot block a stop event, enforcement lives in `app/merge` (requiring a
-  valid verdict bound to the reviewed commit SHA with zero blocking findings,
-  no finding reclassified as blocking, and a complete disposition record for
-  every non-blocking finding of the current round).
+  valid verdict bound to the reviewed commit SHA with zero blocking findings).
 - **Hook reach:** `hooks/hooks.json` registers only a simple path-based
   `PreToolUse` guard (blocking AI file-tool writes to `loomcode.approvals.json`
   and `.loomcode/`; no shell command inspection or parsing) and `SubagentStop`
@@ -334,13 +334,9 @@ loomcode.approvals.json     tracked approval record: content hashes of the
   valid verdict in `.loomcode/evidence/<story-id>/`, `app/review` posts the
   round's structured verdict and findings (`blocking` and `non-blocking`) as a
   comment on the story PR via `GitHubPort` (failing closed on GitHub errors).
-  Later rounds include prior findings and dispositions in the review packet.
-  After a zero-blocking verdict, the authoring agent triages every non-blocking
-  finding; `app/review` records one disposition per finding (`accepted`,
-  `deferred`, or `reclassified-blocking`) in evidence and on the story PR.
-  `app/merge` verifies verdict SHA == verification SHA == PR head SHA, zero
-  blocking findings, and a disposition record covering every non-blocking
-  finding of the current round with no `reclassified-blocking` disposition.
+  Later rounds include prior findings in the review packet.
+  `app/merge` verifies verdict SHA == verification SHA == PR head SHA and zero
+  blocking findings; non-blocking findings are advisory and do not block merge.
 - **Secret scan:** default on inside `loomcode push` (configurable); scans
   added diff lines with pattern matching; findings report file/line and never
   echo full secret values.
@@ -352,14 +348,14 @@ loomcode.approvals.json     tracked approval record: content hashes of the
 - Story flow: `release/vX.Y.Z` base branch → clean working tree check →
   `task/<story-id>-<slug>` in the main working copy → `src/cli.ts push`
   (secret scan) → `src/cli.ts pr` (PR with inlined evidence summary) →
-  independent review (verdict recorded locally and posted as a PR comment;
-  zero-blocking rounds triaged per R6.5) → exact-SHA merge
-  (`--merge --match-head-commit <sha>`, merge commit carries
+  independent review (verdict recorded locally and posted as a PR comment) →
+  exact-SHA merge (`--merge --match-head-commit <sha>`, merge commit carries
   `LoomCode-Story: <id>`) → switch to and sync `release/vX.Y.Z` → delete
   `task/*` branch → stop for developer.
 - Documentation-only changes do not use the story loop (R5.9): a `docs/*` branch
-  PR opened via `src/cli.ts pr --docs` targets `main` when no release branch
-  is active, otherwise the active `release/vX.Y.Z`, and the developer merges it.
+  is pushed through `src/cli.ts push` and its PR is opened via
+  `src/cli.ts pr --docs`, targeting `main` when no release branch is active,
+  otherwise the active `release/vX.Y.Z`, and the developer merges it.
   The plugin CLI opens the docs PR and stops for the developer to merge. No
   `task/*` story loop, evidence or review round; a diff touching an approved
   planning doc still invalidates approval. Because all branches share the main

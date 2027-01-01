@@ -24,8 +24,9 @@ backlog parsing, completion derived from Git trailers, and local state.
   `GitCli`.
 - Remote selection was extracted from `app/approve` into the shared
   `app/github-remote` module so both use the same unique GitHub remote rule.
-  Story 5 uses `git fetch`/`git push` only and introduces neither `gh` nor
-  `GitHubPort`; GitHub API operations belong to a later story.
+  Story 5 uses `git fetch`/`git push` only and does not call `gh` or
+  `GitHubPort` (GitHub pull request operations live in `app/approve` and
+  `app/pr`).
 - `commands/story.md` is a thin wrapper and `skills/story/SKILL.md` holds the
   agent procedure. The skill asks the developer for `--version` only when the
   CLI is in a later release cycle without an active release branch, invokes
