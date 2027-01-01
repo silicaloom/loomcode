@@ -27,8 +27,10 @@ plugin source is plain TypeScript under `src/`, run directly by Node.js >= 24
   `process`, but not another entrypoint.
 - `test/` — unit, integration, end-to-end and architecture tests run with
   `node:test` and `node:assert/strict`.
-- `docs/` — approved planning docs (`requirements.md`, `architecture.md`,
-  `backlog.md`) and just-in-time per-module notes in `docs/design/<module>.md`.
+- `docs/` — planning docs (`requirements.md` and `architecture.md` are
+  approval-locked; `backlog.md` is refined via `docs/*` PRs and guarded on
+  `task/*` branches) and just-in-time per-module notes in
+  `docs/design/<module>.md`.
 
 ## Conventions
 
@@ -45,9 +47,9 @@ plugin source is plain TypeScript under `src/`, run directly by Node.js >= 24
   them. Record non-obvious decisions in `docs/design/<module>.md`.
 - Write code, comments and documentation in English. Update affected docs in
   the same change as the behavior they describe.
-- Do not edit the approval-locked planning documents
-  (`docs/requirements.md`, `docs/architecture.md`, `docs/backlog.md`) as part of
-  a normal story.
+- Do not edit the approval-locked planning documents (`docs/requirements.md`,
+  `docs/architecture.md`) or `docs/backlog.md` as part of a normal `task/*`
+  story; refine `docs/backlog.md` through a `docs/*` PR.
 
 ## Verification
 
