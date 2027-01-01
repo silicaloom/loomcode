@@ -76,6 +76,14 @@ function option(args: string[], name: string): string | null {
   return args[index + 1] ?? null;
 }
 
+function readBody(args: string[]): string | null {
+  const bodyFile = option(args, "--body-file");
+  if (bodyFile !== null) {
+    return bodyFile === "-" ? readFileSync(0, "utf8") : readFileSync(bodyFile, "utf8");
+  }
+  return option(args, "--body");
+}
+
 function repositorySlug(cwd: string, remote: string): string | null {
   let rawUrls: string[];
   try {
@@ -259,7 +267,7 @@ function createPullRequest(args: string[]): void {
   state.nextNumber += 1;
   const url = `https://github.com/acme/loomcode/pull/${number}`;
   const title = option(args, "--title") ?? "";
-  const body = option(args, "--body") ?? "";
+  const body = readBody(args) ?? "";
   state.pullRequests.push({
     number,
     url,
@@ -282,9 +290,9 @@ function editPullRequest(args: string[]): void {
     fail("fake gh pr edit: missing pull request number");
   }
   const title = option(args, "--title");
-  const body = option(args, "--body");
+  const body = readBody(args);
   if (title === null || body === null) {
-    fail("fake gh pr edit: --title and --body are required");
+    fail("fake gh pr edit: --title and --body (or --body-file) are required");
   }
   const state = loadState(cwd);
   const pr = state.pullRequests.find((candidate) => candidate.number === number);

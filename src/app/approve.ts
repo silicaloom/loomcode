@@ -12,11 +12,13 @@ import {
 } from "../core/approval.ts";
 import { parseConfig } from "../core/config.ts";
 import { normalizeLineEndings } from "../core/hash.ts";
-import { parseReleaseBranch } from "../core/version.ts";
+import { findActiveReleaseBranch } from "../core/version.ts";
 import type { FsPort } from "../ports/fs.ts";
 import type { GitHubPort, PullRequestRef } from "../ports/github.ts";
 import type { GitPort, GitRemote } from "../ports/git.ts";
+import { errorDetail } from "./errors.ts";
 import { resolveGitHubRepository } from "./github-remote.ts";
+import { readOptionalFile, readRequiredFile } from "./state-file.ts";
 
 export interface ApprovalCheckDeps {
   fs: FsPort;
@@ -66,10 +68,6 @@ const APPROVAL_PR_TITLE = "chore: record LoomCode approval";
 const APPROVAL_PR_BODY =
   "Records content-hash approval of the planning documents and `loomcode.config.json` in `loomcode.approvals.json`.\n";
 
-function errorDetail(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 async function readApprovalRecord(
   fs: FsPort,
   root: string,
@@ -90,41 +88,6 @@ async function readApprovalRecord(
     return { ok: false, message: `Invalid ${APPROVAL_FILE}: ${parsed.error}` };
   }
   return { ok: true, record: parsed.record };
-}
-
-async function readTargetFile(
-  fs: FsPort,
-  root: string,
-  target: string,
-  context: string,
-): Promise<{ ok: true; content: string | null } | { ok: false; message: string }> {
-  const segments = target.split("/");
-  let prefix = root;
-  for (const segment of segments.slice(0, -1)) {
-    prefix = `${prefix}/${segment}`;
-    const kind = await fs.entryKind(prefix);
-    if (kind === "missing") {
-      return { ok: true, content: null };
-    }
-    if (kind !== "directory") {
-      return {
-        ok: false,
-        message: `${context}: ${target} must be a regular file (found ${kind} in directory component).`,
-      };
-    }
-  }
-  const path = `${root}/${target}`;
-  const kind = await fs.entryKind(path);
-  if (kind === "missing") {
-    return { ok: true, content: null };
-  }
-  if (kind !== "file") {
-    return {
-      ok: false,
-      message: `${context}: ${target} must be a regular file (found ${kind}).`,
-    };
-  }
-  return { ok: true, content: await fs.readFile(path) };
 }
 
 export async function checkApproval(
@@ -181,9 +144,9 @@ export async function checkApproval(
 
   const contents = {} as Record<ApprovalTarget, string | null>;
   for (const target of APPROVAL_TARGETS) {
-    let loadedTarget: Awaited<ReturnType<typeof readTargetFile>>;
+    let loadedTarget: Awaited<ReturnType<typeof readOptionalFile>>;
     try {
-      loadedTarget = await readTargetFile(fs, root, target, "Cannot check approval");
+      loadedTarget = await readOptionalFile(fs, root, target, "Cannot check approval");
     } catch (error) {
       return {
         ok: false,
@@ -224,8 +187,18 @@ export async function checkApproval(
   };
 }
 
-export async function approveProject(deps: ApproveDeps, cwd: string): Promise<ApproveResult> {
-  const { fs, git, github } = deps;
+interface ApprovalBase {
+  ok: true;
+  root: string;
+  remote: GitRemote;
+  repository: string;
+  baseBranch: string;
+}
+
+async function resolveApprovalBase(
+  git: GitPort,
+  cwd: string,
+): Promise<ApprovalBase | ApprovalFailure> {
   let root: string | null;
   try {
     root = await git.getRepositoryRoot(cwd);
@@ -292,16 +265,11 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
       message: `Failed to list branches from ${remote.name}: ${errorDetail(error)}`,
     };
   }
-  const releaseBranches = [
-    ...new Set(branchNames.filter((name) => parseReleaseBranch(name) !== null)),
-  ].sort();
-  if (releaseBranches.length > 1) {
-    return {
-      ok: false,
-      message: `Multiple release branches exist (${releaseBranches.join(", ")}); cannot determine the active base branch.`,
-    };
+  const activeRelease = findActiveReleaseBranch(branchNames, "active base branch");
+  if (!activeRelease.ok) {
+    return { ok: false, message: activeRelease.error };
   }
-  const baseBranch = releaseBranches[0] ?? "main";
+  const baseBranch = activeRelease.branch ?? "main";
   if (currentBranch !== baseBranch) {
     return {
       ok: false,
@@ -335,11 +303,27 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
     };
   }
 
+  return { ok: true, root, remote, repository, baseBranch };
+}
+
+interface PreparedApprovalRecord {
+  ok: true;
+  record: ApprovalRecord;
+  serialized: string;
+  recordPath: string;
+  recordMatches: boolean;
+}
+
+async function prepareApprovalRecord(
+  fs: FsPort,
+  git: GitPort,
+  root: string,
+): Promise<PreparedApprovalRecord | ApprovalFailure> {
   const contents = {} as Record<ApprovalTarget, string>;
   for (const target of APPROVAL_TARGETS) {
-    let loadedTarget: Awaited<ReturnType<typeof readTargetFile>>;
+    let loadedTarget: Awaited<ReturnType<typeof readRequiredFile>>;
     try {
-      loadedTarget = await readTargetFile(fs, root, target, "Cannot approve");
+      loadedTarget = await readRequiredFile(fs, root, target, "Cannot approve");
     } catch (error) {
       return {
         ok: false,
@@ -348,12 +332,6 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
     }
     if (!loadedTarget.ok) {
       return loadedTarget;
-    }
-    if (loadedTarget.content === null) {
-      return {
-        ok: false,
-        message: `Cannot approve: missing required file ${target}.`,
-      };
     }
     let tracked: boolean;
     try {
@@ -433,7 +411,20 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
     }
   }
   const recordMatches = existing !== null && normalizeLineEndings(existing) === serialized;
+  return { ok: true, record, serialized, recordPath, recordMatches };
+}
 
+type ReconciledApprovalBranch =
+  | { ok: true; status: "already-approved"; warnings: string[] }
+  | { ok: true; status: "ready"; createdLocalApprovalBranch: boolean; warnings: string[] };
+
+async function reconcileApprovalBranch(
+  git: GitPort,
+  root: string,
+  remoteName: string,
+  baseBranch: string,
+  recordMatches: boolean,
+): Promise<ReconciledApprovalBranch | ApprovalFailure> {
   let baseHead: string | null;
   try {
     baseHead = await git.resolveRef(root, `refs/heads/${baseBranch}`);
@@ -455,7 +446,7 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
   let remoteBranchHead: string | null;
   try {
     localBranchHead = await git.resolveRef(root, `refs/heads/${APPROVAL_BRANCH}`);
-    remoteBranchHead = await git.resolveRef(root, `refs/remotes/${remote.name}/${APPROVAL_BRANCH}`);
+    remoteBranchHead = await git.resolveRef(root, `refs/remotes/${remoteName}/${APPROVAL_BRANCH}`);
   } catch (error) {
     return {
       ok: false,
@@ -494,17 +485,17 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
       return {
         ok: false,
         message:
-          `Failed to inspect remote branch '${remote.name}/${APPROVAL_BRANCH}': ` +
+          `Failed to inspect remote branch '${remoteName}/${APPROVAL_BRANCH}': ` +
           `${errorDetail(error)}`,
       };
     }
     if (remoteMerged) {
       pendingRemoteBranch = null;
       try {
-        await git.deleteRemoteBranch(root, remote.name, APPROVAL_BRANCH);
+        await git.deleteRemoteBranch(root, remoteName, APPROVAL_BRANCH);
       } catch (error) {
         warnings.push(
-          `Failed to delete merged remote ${remote.name}/${APPROVAL_BRANCH}: ${errorDetail(error)}`,
+          `Failed to delete merged remote ${remoteName}/${APPROVAL_BRANCH}: ${errorDetail(error)}`,
         );
       }
     }
@@ -521,19 +512,7 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
       };
     }
     if (recordCommittedClean) {
-      return {
-        ok: true,
-        root,
-        baseBranch,
-        remote: remote.name,
-        recordPath: APPROVAL_FILE,
-        branch: APPROVAL_BRANCH,
-        committed: false,
-        prUrl: null,
-        merged: false,
-        warnings,
-        files: record.files,
-      };
+      return { ok: true, status: "already-approved", warnings };
     }
   }
 
@@ -546,6 +525,35 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
     };
   }
 
+  const prepared = await preparePendingApprovalBranch(
+    git,
+    root,
+    remoteName,
+    baseBranch,
+    baseHead,
+    pendingLocalBranch,
+    pendingRemoteBranch,
+  );
+  if (!prepared.ok) {
+    return prepared;
+  }
+  return {
+    ok: true,
+    status: "ready",
+    createdLocalApprovalBranch: prepared.createdLocalApprovalBranch,
+    warnings,
+  };
+}
+
+async function preparePendingApprovalBranch(
+  git: GitPort,
+  root: string,
+  remoteName: string,
+  baseBranch: string,
+  baseHead: string,
+  pendingLocalBranch: string | null,
+  pendingRemoteBranch: string | null,
+): Promise<{ ok: true; createdLocalApprovalBranch: boolean } | ApprovalFailure> {
   let createdLocalApprovalBranch = false;
   try {
     if (pendingLocalBranch !== null && pendingRemoteBranch !== null) {
@@ -565,7 +573,7 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
           root,
           baseHead,
           pendingRemoteBranch,
-          `remote branch '${remote.name}/${APPROVAL_BRANCH}'`,
+          `remote branch '${remoteName}/${APPROVAL_BRANCH}'`,
         );
         if (invalid !== null) return { ok: false, message: invalid };
         try {
@@ -574,7 +582,7 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
           return {
             ok: false,
             message:
-              `Cannot replace stale local branch '${APPROVAL_BRANCH}' with '${remote.name}/${APPROVAL_BRANCH}': ` +
+              `Cannot replace stale local branch '${APPROVAL_BRANCH}' with '${remoteName}/${APPROVAL_BRANCH}': ` +
               `${errorDetail(error)}. Delete it and re-run /loomcode:approve.`,
           };
         }
@@ -582,7 +590,7 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
           await git.createAndSwitchBranch(
             root,
             APPROVAL_BRANCH,
-            `refs/remotes/${remote.name}/${APPROVAL_BRANCH}`,
+            `refs/remotes/${remoteName}/${APPROVAL_BRANCH}`,
           );
         } catch (error) {
           const restoreError = await restoreLocalBranch(
@@ -594,7 +602,7 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
           return {
             ok: false,
             message:
-              `Failed to update local branch '${APPROVAL_BRANCH}' to '${remote.name}/${APPROVAL_BRANCH}': ` +
+              `Failed to update local branch '${APPROVAL_BRANCH}' to '${remoteName}/${APPROVAL_BRANCH}': ` +
               `${errorDetail(error)}` +
               (restoreError === null
                 ? ""
@@ -617,7 +625,7 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
         return {
           ok: false,
           message:
-            `Local branch '${APPROVAL_BRANCH}' and remote branch '${remote.name}/${APPROVAL_BRANCH}' have diverged; ` +
+            `Local branch '${APPROVAL_BRANCH}' and remote branch '${remoteName}/${APPROVAL_BRANCH}' have diverged; ` +
             "delete one of them and re-run /loomcode:approve.",
         };
       }
@@ -637,13 +645,13 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
         root,
         baseHead,
         pendingRemoteBranch,
-        `remote branch '${remote.name}/${APPROVAL_BRANCH}'`,
+        `remote branch '${remoteName}/${APPROVAL_BRANCH}'`,
       );
       if (invalid !== null) return { ok: false, message: invalid };
       await git.createAndSwitchBranch(
         root,
         APPROVAL_BRANCH,
-        `refs/remotes/${remote.name}/${APPROVAL_BRANCH}`,
+        `refs/remotes/${remoteName}/${APPROVAL_BRANCH}`,
       );
       createdLocalApprovalBranch = true;
     } else {
@@ -656,7 +664,23 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
       message: `Failed to prepare approval branch '${APPROVAL_BRANCH}': ${errorDetail(error)}`,
     };
   }
+  return { ok: true, createdLocalApprovalBranch };
+}
 
+interface CommitApprovalInput {
+  root: string;
+  baseBranch: string;
+  recordPath: string;
+  serialized: string;
+  createdLocalApprovalBranch: boolean;
+}
+
+async function commitApprovalOnBranch(
+  fs: FsPort,
+  git: GitPort,
+  input: CommitApprovalInput,
+): Promise<{ ok: true; committed: boolean; headSha: string } | ApprovalFailure> {
+  const { root, baseBranch, recordPath, serialized, createdLocalApprovalBranch } = input;
   let branchExisting: string | null = null;
   let wroteBranchRecord = false;
   let committed = false;
@@ -745,12 +769,34 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
     };
   }
 
+  return { ok: true, committed, headSha };
+}
+
+interface SubmitApprovalPrInput {
+  root: string;
+  remoteName: string;
+  repository: string;
+  baseBranch: string;
+  recordPath: string;
+  serialized: string;
+  committed: boolean;
+  headSha: string;
+}
+
+async function submitAndMergeApprovalPr(
+  fs: FsPort,
+  git: GitPort,
+  github: GitHubPort,
+  input: SubmitApprovalPrInput,
+): Promise<{ ok: true; prUrl: string } | ApprovalFailure> {
+  const { root, remoteName, repository, baseBranch, recordPath, serialized, committed, headSha } =
+    input;
   try {
-    await git.pushBranch(root, remote.name, APPROVAL_BRANCH);
+    await git.pushBranch(root, remoteName, APPROVAL_BRANCH);
   } catch (error) {
     const prefix = committed
-      ? `Approval was committed locally on ${APPROVAL_BRANCH} but pushing it to ${remote.name} failed`
-      : `Failed to push approval branch ${APPROVAL_BRANCH} to ${remote.name}`;
+      ? `Approval was committed locally on ${APPROVAL_BRANCH} but pushing it to ${remoteName} failed`
+      : `Failed to push approval branch ${APPROVAL_BRANCH} to ${remoteName}`;
     return {
       ok: false,
       message: `${prefix}: ${errorDetail(error)}. Re-run /loomcode:approve to retry the push.`,
@@ -801,15 +847,15 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
   }
 
   try {
-    await git.fetchRemote(root, remote.name);
+    await git.fetchRemote(root, remoteName);
   } catch (error) {
     return {
       ok: false,
-      message: `Approval pull request ${pullRequest.url} was merged, but fetching ${remote.name} failed: ${errorDetail(error)}. Re-run /loomcode:approve to sync ${baseBranch}.`,
+      message: `Approval pull request ${pullRequest.url} was merged, but fetching ${remoteName} failed: ${errorDetail(error)}. Re-run /loomcode:approve to sync ${baseBranch}.`,
     };
   }
   try {
-    await git.syncBranchFromRemote(root, remote.name, baseBranch);
+    await git.syncBranchFromRemote(root, remoteName, baseBranch);
   } catch (error) {
     return {
       ok: false,
@@ -832,6 +878,15 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
     };
   }
 
+  return { ok: true, prUrl: pullRequest.url };
+}
+
+async function cleanupMergedApprovalBranches(
+  git: GitPort,
+  root: string,
+  remoteName: string,
+  warnings: string[],
+): Promise<void> {
   let localAfterMerge: string | null = null;
   try {
     localAfterMerge = await git.resolveRef(root, `refs/heads/${APPROVAL_BRANCH}`);
@@ -847,21 +902,81 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
   }
   let remoteAfterMerge: string | null = null;
   try {
-    remoteAfterMerge = await git.resolveRef(root, `refs/remotes/${remote.name}/${APPROVAL_BRANCH}`);
+    remoteAfterMerge = await git.resolveRef(root, `refs/remotes/${remoteName}/${APPROVAL_BRANCH}`);
   } catch (error) {
     warnings.push(
-      `Failed to inspect remote ${remote.name}/${APPROVAL_BRANCH}: ${errorDetail(error)}`,
+      `Failed to inspect remote ${remoteName}/${APPROVAL_BRANCH}: ${errorDetail(error)}`,
     );
   }
   if (remoteAfterMerge !== null) {
     try {
-      await git.deleteRemoteBranch(root, remote.name, APPROVAL_BRANCH);
+      await git.deleteRemoteBranch(root, remoteName, APPROVAL_BRANCH);
     } catch (error) {
       warnings.push(
-        `Failed to delete remote ${remote.name}/${APPROVAL_BRANCH}: ${errorDetail(error)}`,
+        `Failed to delete remote ${remoteName}/${APPROVAL_BRANCH}: ${errorDetail(error)}`,
       );
     }
   }
+}
+
+export async function approveProject(deps: ApproveDeps, cwd: string): Promise<ApproveResult> {
+  const { fs, git, github } = deps;
+
+  const base = await resolveApprovalBase(git, cwd);
+  if (!base.ok) return base;
+  const { root, remote, repository, baseBranch } = base;
+
+  const preparedRecord = await prepareApprovalRecord(fs, git, root);
+  if (!preparedRecord.ok) return preparedRecord;
+  const { record, serialized, recordPath, recordMatches } = preparedRecord;
+
+  const branchState = await reconcileApprovalBranch(
+    git,
+    root,
+    remote.name,
+    baseBranch,
+    recordMatches,
+  );
+  if (!branchState.ok) return branchState;
+  const { warnings } = branchState;
+  if (branchState.status === "already-approved") {
+    return {
+      ok: true,
+      root,
+      baseBranch,
+      remote: remote.name,
+      recordPath: APPROVAL_FILE,
+      branch: APPROVAL_BRANCH,
+      committed: false,
+      prUrl: null,
+      merged: false,
+      warnings,
+      files: record.files,
+    };
+  }
+
+  const branchCommit = await commitApprovalOnBranch(fs, git, {
+    root,
+    baseBranch,
+    recordPath,
+    serialized,
+    createdLocalApprovalBranch: branchState.createdLocalApprovalBranch,
+  });
+  if (!branchCommit.ok) return branchCommit;
+
+  const submitted = await submitAndMergeApprovalPr(fs, git, github, {
+    root,
+    remoteName: remote.name,
+    repository,
+    baseBranch,
+    recordPath,
+    serialized,
+    committed: branchCommit.committed,
+    headSha: branchCommit.headSha,
+  });
+  if (!submitted.ok) return submitted;
+
+  await cleanupMergedApprovalBranches(git, root, remote.name, warnings);
 
   return {
     ok: true,
@@ -870,8 +985,8 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
     remote: remote.name,
     recordPath: APPROVAL_FILE,
     branch: APPROVAL_BRANCH,
-    committed,
-    prUrl: pullRequest.url,
+    committed: branchCommit.committed,
+    prUrl: submitted.prUrl,
     merged: true,
     warnings,
     files: record.files,
@@ -899,7 +1014,12 @@ async function inspectLandedApproval(
     }
     const contents = {} as Record<ApprovalTarget, string>;
     for (const target of APPROVAL_TARGETS) {
-      const loadedTarget = await readTargetFile(fs, root, target, "Cannot verify landed approval");
+      const loadedTarget = await readOptionalFile(
+        fs,
+        root,
+        target,
+        "Cannot verify landed approval",
+      );
       if (!loadedTarget.ok) {
         return loadedTarget.message;
       }

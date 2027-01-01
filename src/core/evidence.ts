@@ -11,21 +11,19 @@ export interface VerificationCheckResult {
   stderrDigest: string;
 }
 
-export interface VerificationEvidence {
+export interface EvidenceEnvelope {
   schemaVersion: 1;
   storyId: number;
   commit: string;
   configHash: string;
   recordedAt: string;
+}
+
+export interface VerificationEvidence extends EvidenceEnvelope {
   checks: VerificationCheckResult[];
 }
 
-export interface RedTestEvidence {
-  schemaVersion: 1;
-  storyId: number;
-  commit: string;
-  configHash: string;
-  recordedAt: string;
+export interface RedTestEvidence extends EvidenceEnvelope {
   failedChecks: VerificationCheckResult[];
 }
 
@@ -61,22 +59,7 @@ export type ValidationFailureReason =
 export type ValidateVerificationResult =
   { ok: true } | { ok: false; reason: ValidationFailureReason; message: string };
 
-const EVIDENCE_FIELDS = new Set([
-  "schemaVersion",
-  "storyId",
-  "commit",
-  "configHash",
-  "recordedAt",
-  "checks",
-]);
-const RED_EVIDENCE_FIELDS = new Set([
-  "schemaVersion",
-  "storyId",
-  "commit",
-  "configHash",
-  "recordedAt",
-  "failedChecks",
-]);
+const ENVELOPE_FIELDS = ["schemaVersion", "storyId", "commit", "configHash", "recordedAt"] as const;
 const CHECK_RESULT_FIELDS = new Set([
   "name",
   "kind",
@@ -184,7 +167,12 @@ function parseCheckResult(
   };
 }
 
-export function parseVerificationEvidence(text: string): ParseVerificationEvidenceResult {
+function parseEvidenceObject<TPayload>(
+  text: string,
+  label: string,
+  extraFields: readonly string[],
+  parsePayload: (value: Record<string, unknown>, errors: string[]) => TPayload,
+): { ok: true; envelope: EvidenceEnvelope; payload: TPayload } | { ok: false; error: string } {
   let value: unknown;
   try {
     value = JSON.parse(text);
@@ -193,15 +181,16 @@ export function parseVerificationEvidence(text: string): ParseVerificationEviden
     return { ok: false, error: `Invalid JSON: ${detail}` };
   }
   if (!isRecord(value)) {
-    return { ok: false, error: "Verification evidence must be a JSON object" };
+    return { ok: false, error: `${label} must be a JSON object` };
   }
 
+  const allowedFields = new Set<string>([...ENVELOPE_FIELDS, ...extraFields]);
   const errors: string[] = [];
-  const unknownFields = Object.keys(value).filter((key) => !EVIDENCE_FIELDS.has(key));
+  const unknownFields = Object.keys(value).filter((key) => !allowedFields.has(key));
   if (unknownFields.length > 0) {
     errors.push(`Unknown field(s): ${unknownFields.join(", ")}`);
   }
-  const missingFields = [...EVIDENCE_FIELDS].filter((key) => !(key in value));
+  const missingFields = [...allowedFields].filter((key) => !(key in value));
   if (missingFields.length > 0) {
     errors.push(`missing field: ${missingFields.join(", ")}`);
   }
@@ -232,143 +221,125 @@ export function parseVerificationEvidence(text: string): ParseVerificationEviden
     errors.push("recordedAt must be an ISO-8601 UTC timestamp with millisecond precision");
   }
 
-  const checks: VerificationCheckResult[] = [];
-  if ("checks" in value) {
-    if (!Array.isArray(value.checks)) {
-      errors.push("checks must be an array");
-    } else if (value.checks.length === 0) {
-      errors.push("checks must contain at least one recorded check");
-    } else {
-      const seenNames = new Set<string>();
-      for (const [index, entry] of value.checks.entries()) {
-        const parsed = parseCheckResult(entry, index, seenNames, errors);
-        if (parsed !== null) {
-          checks.push(parsed);
-        }
-      }
-    }
-  }
-
+  const payload = parsePayload(value, errors);
   if (errors.length > 0) {
     return { ok: false, error: errors.join("; ") };
   }
   return {
     ok: true,
-    evidence: {
+    envelope: {
       schemaVersion: 1,
       storyId: value.storyId as number,
       commit: value.commit as string,
       configHash: value.configHash as string,
       recordedAt: value.recordedAt as string,
-      checks,
+    },
+    payload,
+  };
+}
+
+function parseCheckResultList(
+  value: Record<string, unknown>,
+  field: string,
+  errors: string[],
+  validateEntry?: (parsed: VerificationCheckResult, index: number, errors: string[]) => boolean,
+): VerificationCheckResult[] {
+  const results: VerificationCheckResult[] = [];
+  if (!(field in value)) {
+    return results;
+  }
+  const rawList = value[field];
+  if (!Array.isArray(rawList)) {
+    errors.push(`${field} must be an array`);
+  } else if (rawList.length === 0) {
+    errors.push(`${field} must contain at least one recorded check`);
+  } else {
+    const seenNames = new Set<string>();
+    for (const [index, entry] of rawList.entries()) {
+      const parsed = parseCheckResult(entry, index, seenNames, errors, field);
+      if (
+        parsed !== null &&
+        (validateEntry === undefined || validateEntry(parsed, index, errors))
+      ) {
+        results.push(parsed);
+      }
+    }
+  }
+  return results;
+}
+
+function serializeCheckResult(check: VerificationCheckResult): VerificationCheckResult {
+  return {
+    name: check.name,
+    kind: check.kind,
+    command: check.command,
+    exitCode: check.exitCode,
+    stdoutDigest: check.stdoutDigest,
+    stderrDigest: check.stderrDigest,
+  };
+}
+
+function serializeEvidenceObject<TPayload extends Record<string, unknown>>(
+  envelope: EvidenceEnvelope,
+  payload: TPayload,
+): string {
+  const canonical = {
+    schemaVersion: envelope.schemaVersion,
+    storyId: envelope.storyId,
+    commit: envelope.commit,
+    configHash: envelope.configHash,
+    recordedAt: envelope.recordedAt,
+    ...payload,
+  };
+  return `${JSON.stringify(canonical, null, 2)}\n`;
+}
+
+export function parseVerificationEvidence(text: string): ParseVerificationEvidenceResult {
+  const parsed = parseEvidenceObject(text, "Verification evidence", ["checks"], (value, errors) =>
+    parseCheckResultList(value, "checks", errors),
+  );
+  if (!parsed.ok) {
+    return parsed;
+  }
+  return {
+    ok: true,
+    evidence: {
+      ...parsed.envelope,
+      checks: parsed.payload,
     },
   };
 }
 
 export function parseRedTestEvidence(text: string): ParseRedTestEvidenceResult {
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    return { ok: false, error: `Invalid JSON: ${detail}` };
-  }
-  if (!isRecord(value)) {
-    return { ok: false, error: "Red-test evidence must be a JSON object" };
-  }
-
-  const errors: string[] = [];
-  const unknownFields = Object.keys(value).filter((key) => !RED_EVIDENCE_FIELDS.has(key));
-  if (unknownFields.length > 0) {
-    errors.push(`Unknown field(s): ${unknownFields.join(", ")}`);
-  }
-  const missingFields = [...RED_EVIDENCE_FIELDS].filter((key) => !(key in value));
-  if (missingFields.length > 0) {
-    errors.push(`missing field: ${missingFields.join(", ")}`);
-  }
-  if ("schemaVersion" in value && value.schemaVersion !== VERIFICATION_EVIDENCE_VERSION) {
-    errors.push(`schemaVersion must be ${VERIFICATION_EVIDENCE_VERSION}`);
-  }
-  if (
-    "storyId" in value &&
-    (typeof value.storyId !== "number" ||
-      !Number.isSafeInteger(value.storyId) ||
-      value.storyId <= 0)
-  ) {
-    errors.push("storyId must be a positive integer");
-  }
-  if ("commit" in value && (typeof value.commit !== "string" || !COMMIT_SHA.test(value.commit))) {
-    errors.push("commit must be a lowercase 40-character commit SHA");
-  }
-  if (
-    "configHash" in value &&
-    (typeof value.configHash !== "string" || !SHA256_HEX.test(value.configHash))
-  ) {
-    errors.push("configHash must be a lowercase SHA-256 hash");
-  }
-  if (
-    "recordedAt" in value &&
-    (typeof value.recordedAt !== "string" || !isTimestamp(value.recordedAt))
-  ) {
-    errors.push("recordedAt must be an ISO-8601 UTC timestamp with millisecond precision");
-  }
-
-  const failedChecks: VerificationCheckResult[] = [];
-  if ("failedChecks" in value) {
-    if (!Array.isArray(value.failedChecks)) {
-      errors.push("failedChecks must be an array");
-    } else if (value.failedChecks.length === 0) {
-      errors.push("failedChecks must contain at least one recorded check");
-    } else {
-      const seenNames = new Set<string>();
-      for (const [index, entry] of value.failedChecks.entries()) {
-        const parsed = parseCheckResult(entry, index, seenNames, errors, "failedChecks");
-        if (parsed !== null) {
-          if (parsed.kind !== "test") {
-            errors.push(`failedChecks[${index}] kind must be test`);
-          } else if (parsed.exitCode === 0) {
-            errors.push(`failedChecks[${index}] exitCode must be non-zero for a failed check`);
-          } else {
-            failedChecks.push(parsed);
-          }
-        }
+  const parsed = parseEvidenceObject(text, "Red-test evidence", ["failedChecks"], (value, errors) =>
+    parseCheckResultList(value, "failedChecks", errors, (entry, index, listErrors) => {
+      if (entry.kind !== "test") {
+        listErrors.push(`failedChecks[${index}] kind must be test`);
+        return false;
       }
-    }
-  }
-
-  if (errors.length > 0) {
-    return { ok: false, error: errors.join("; ") };
+      if (entry.exitCode === 0) {
+        listErrors.push(`failedChecks[${index}] exitCode must be non-zero for a failed check`);
+        return false;
+      }
+      return true;
+    }),
+  );
+  if (!parsed.ok) {
+    return parsed;
   }
   return {
     ok: true,
     evidence: {
-      schemaVersion: 1,
-      storyId: value.storyId as number,
-      commit: value.commit as string,
-      configHash: value.configHash as string,
-      recordedAt: value.recordedAt as string,
-      failedChecks,
+      ...parsed.envelope,
+      failedChecks: parsed.payload,
     },
   };
 }
 
 export function serializeRedTestEvidence(evidence: RedTestEvidence): string {
-  const canonical = {
-    schemaVersion: evidence.schemaVersion,
-    storyId: evidence.storyId,
-    commit: evidence.commit,
-    configHash: evidence.configHash,
-    recordedAt: evidence.recordedAt,
-    failedChecks: evidence.failedChecks.map((check) => ({
-      name: check.name,
-      kind: check.kind,
-      command: check.command,
-      exitCode: check.exitCode,
-      stdoutDigest: check.stdoutDigest,
-      stderrDigest: check.stderrDigest,
-    })),
-  };
-  return `${JSON.stringify(canonical, null, 2)}\n`;
+  return serializeEvidenceObject(evidence, {
+    failedChecks: evidence.failedChecks.map(serializeCheckResult),
+  });
 }
 
 export function validateRedTestEvidence(
@@ -424,22 +395,9 @@ export function validateRedTestEvidence(
 }
 
 export function serializeVerificationEvidence(evidence: VerificationEvidence): string {
-  const canonical = {
-    schemaVersion: evidence.schemaVersion,
-    storyId: evidence.storyId,
-    commit: evidence.commit,
-    configHash: evidence.configHash,
-    recordedAt: evidence.recordedAt,
-    checks: evidence.checks.map((check) => ({
-      name: check.name,
-      kind: check.kind,
-      command: check.command,
-      exitCode: check.exitCode,
-      stdoutDigest: check.stdoutDigest,
-      stderrDigest: check.stderrDigest,
-    })),
-  };
-  return `${JSON.stringify(canonical, null, 2)}\n`;
+  return serializeEvidenceObject(evidence, {
+    checks: evidence.checks.map(serializeCheckResult),
+  });
 }
 
 export function isVerificationPassed(evidence: VerificationEvidence): boolean {

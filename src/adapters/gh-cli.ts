@@ -17,9 +17,9 @@ interface GhRunResult {
 const GH_MAX_BUFFER = 64 * 1024 * 1024;
 const GITHUB_HOSTS = new Set(["github.com", "www.github.com"]);
 
-function runGh(args: string[], cwd: string): Promise<GhRunResult> {
+function runGh(args: string[], cwd: string, stdin?: string): Promise<GhRunResult> {
   return new Promise((resolve, reject) => {
-    execFile(
+    const child = execFile(
       "gh",
       args,
       { cwd, encoding: "utf8", maxBuffer: GH_MAX_BUFFER },
@@ -36,6 +36,10 @@ function runGh(args: string[], cwd: string): Promise<GhRunResult> {
         reject(error);
       },
     );
+    if (stdin !== undefined) {
+      child.stdin?.on("error", () => {});
+      child.stdin?.end(stdin, "utf8");
+    }
   });
 }
 
@@ -186,10 +190,11 @@ export class GhCli implements GitHubPort {
         input.head,
         "--title",
         input.title,
-        "--body",
-        input.body,
+        "--body-file",
+        "-",
       ],
       cwd,
+      input.body,
     );
     if (result.code !== 0) {
       throw new Error(`gh pr create failed: ${failureDetail(result)}`);
@@ -220,10 +225,11 @@ export class GhCli implements GitHubPort {
         input.repository,
         "--title",
         input.title,
-        "--body",
-        input.body,
+        "--body-file",
+        "-",
       ],
       cwd,
+      input.body,
     );
     if (result.code !== 0) {
       throw new Error(`gh pr edit ${input.number} failed: ${failureDetail(result)}`);

@@ -112,7 +112,7 @@ function setup(options: SetupOptions = {}) {
         : { trackedFiles: [...APPROVAL_TARGETS, APPROVAL_FILE] }),
     },
   );
-  git.setDiff(RELEASE, BRANCH, options.diff ?? "");
+  git.setDiff(`refs/heads/${RELEASE}`, `refs/heads/${BRANCH}`, options.diff ?? "");
   if (options.diffError !== undefined) {
     git.diffError = options.diffError;
   }
@@ -152,7 +152,9 @@ describe("app/push", () => {
       branch: BRANCH,
       scan: "enabled",
     });
-    assert.deepEqual(git.calls.getDiff, [{ cwd: ROOT, fromRef: RELEASE, toRef: BRANCH }]);
+    assert.deepEqual(git.calls.getDiff, [
+      { cwd: ROOT, fromRef: `refs/heads/${RELEASE}`, toRef: `refs/heads/${BRANCH}` },
+    ]);
     assert.deepEqual(git.calls.pushBranch, [{ cwd: ROOT, remote: "origin", branch: BRANCH }]);
     assert.equal(git.calls.commitFile.length, 0);
   });
@@ -342,7 +344,7 @@ describe("app/push", () => {
     const populatedConfig = configJson(false);
     const { deps, fs, git } = setup({ configText: populatedConfig, approval: true });
     fs.seedFile(`${ROOT}/${APPROVAL_FILE}`, approvalFor(baseConfig));
-    git.setFileAtRef(RELEASE, "loomcode.config.json", baseConfig);
+    git.setFileAtRef(`refs/heads/${RELEASE}`, "loomcode.config.json", baseConfig);
 
     const result = await pushBranch(deps, ROOT);
     assert.deepEqual(result, {
@@ -403,21 +405,25 @@ describe("app/push", () => {
 
     const trueBaseline = setup({ configText: configJson(false), approval: true });
     trueBaseline.fs.seedFile(`${ROOT}/${APPROVAL_FILE}`, approvalFor(emptyTrue));
-    trueBaseline.git.setFileAtRef(RELEASE, "loomcode.config.json", emptyTrue);
+    trueBaseline.git.setFileAtRef(`refs/heads/${RELEASE}`, "loomcode.config.json", emptyTrue);
     const trueResult = await pushBranch(trueBaseline.deps, ROOT);
     assert.equal(trueResult.ok, false);
     assert.match(trueResult.ok ? "" : trueResult.message, /approval is stale/i);
 
     const nonEmptyBaseline = setup({ configText: configJson(false), approval: true });
     nonEmptyBaseline.fs.seedFile(`${ROOT}/${APPROVAL_FILE}`, approvalFor(nonEmptyFalse));
-    nonEmptyBaseline.git.setFileAtRef(RELEASE, "loomcode.config.json", nonEmptyFalse);
+    nonEmptyBaseline.git.setFileAtRef(
+      `refs/heads/${RELEASE}`,
+      "loomcode.config.json",
+      nonEmptyFalse,
+    );
     const nonEmptyResult = await pushBranch(nonEmptyBaseline.deps, ROOT);
     assert.equal(nonEmptyResult.ok, false);
     assert.match(nonEmptyResult.ok ? "" : nonEmptyResult.message, /approval is stale/i);
 
     const coverageChanged = setup({ configText: populatedChangedCoverage, approval: true });
     coverageChanged.fs.seedFile(`${ROOT}/${APPROVAL_FILE}`, approvalFor(emptyFalse));
-    coverageChanged.git.setFileAtRef(RELEASE, "loomcode.config.json", emptyFalse);
+    coverageChanged.git.setFileAtRef(`refs/heads/${RELEASE}`, "loomcode.config.json", emptyFalse);
     const coverageResult = await pushBranch(coverageChanged.deps, ROOT);
     assert.equal(coverageResult.ok, false);
     assert.match(coverageResult.ok ? "" : coverageResult.message, /approval is stale/i);
@@ -425,14 +431,14 @@ describe("app/push", () => {
     const docDrifted = setup({ configText: configJson(false), approval: true });
     docDrifted.fs.seedFile(`${ROOT}/${APPROVAL_FILE}`, approvalFor(emptyFalse));
     docDrifted.fs.seedFile(`${ROOT}/docs/requirements.md`, "# Changed\n");
-    docDrifted.git.setFileAtRef(RELEASE, "loomcode.config.json", emptyFalse);
+    docDrifted.git.setFileAtRef(`refs/heads/${RELEASE}`, "loomcode.config.json", emptyFalse);
     const docResult = await pushBranch(docDrifted.deps, ROOT);
     assert.equal(docResult.ok, false);
     assert.match(docResult.ok ? "" : docResult.message, /approval is stale/i);
 
     const dirtyTarget = setup({ configText: configJson(false), approval: true });
     dirtyTarget.fs.seedFile(`${ROOT}/${APPROVAL_FILE}`, approvalFor(emptyFalse));
-    dirtyTarget.git.setFileAtRef(RELEASE, "loomcode.config.json", emptyFalse);
+    dirtyTarget.git.setFileAtRef(`refs/heads/${RELEASE}`, "loomcode.config.json", emptyFalse);
     dirtyTarget.git.dirtyFiles.add("loomcode.config.json");
     const dirtyResult = await pushBranch(dirtyTarget.deps, ROOT);
     assert.equal(dirtyResult.ok, false);

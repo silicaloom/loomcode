@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   compareVersionTags,
+  findActiveReleaseBranch,
   highestVersionTag,
   isVersionTag,
   parseReleaseBranch,
@@ -78,5 +79,32 @@ describe("core/version", () => {
 
     const lower = validateNextVersion("v0.1.5", ["v0.2.0"]);
     assert.equal(lower.ok, false);
+  });
+
+  it("finds a unique active release branch and reports conflicts deterministically", () => {
+    assert.deepEqual(findActiveReleaseBranch([]), { ok: true, branch: null });
+    assert.deepEqual(findActiveReleaseBranch(["main", "task/1-init", "release/v0.1"]), {
+      ok: true,
+      branch: null,
+    });
+    assert.deepEqual(
+      findActiveReleaseBranch(["main", "release/v0.1.0", "release/v0.1.0", "task/2-next"]),
+      { ok: true, branch: "release/v0.1.0" },
+    );
+    assert.deepEqual(findActiveReleaseBranch(["release/v0.2.0", "main", "release/v0.1.0"]), {
+      ok: false,
+      branches: ["release/v0.1.0", "release/v0.2.0"],
+      error:
+        "Multiple release branches exist (release/v0.1.0, release/v0.2.0); cannot determine the active release branch.",
+    });
+    assert.deepEqual(
+      findActiveReleaseBranch(["release/v0.2.0", "release/v0.1.0"], "active base branch"),
+      {
+        ok: false,
+        branches: ["release/v0.1.0", "release/v0.2.0"],
+        error:
+          "Multiple release branches exist (release/v0.1.0, release/v0.2.0); cannot determine the active base branch.",
+      },
+    );
   });
 });

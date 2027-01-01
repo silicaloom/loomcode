@@ -109,7 +109,7 @@ export function validateChecks(entries: unknown): ValidateChecksResult {
   return { ok: true, checks };
 }
 
-export type ValidateVersionFilesResult =
+type ValidateVersionFilesResult =
   { ok: true; versionFiles: string[] } | { ok: false; error: string };
 
 function validateVersionFiles(entries: unknown): ValidateVersionFilesResult {

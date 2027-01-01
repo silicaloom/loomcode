@@ -306,7 +306,7 @@ export class GitCli implements GitPort {
     }
     let blobOid: string | null = null;
     for (const entry of entries) {
-      const match = /^(100644|100755) blob ([0-9a-fA-F]+)\t(.+)$/.exec(entry);
+      const match = /^(100644|100755) blob ([0-9a-fA-F]+)\t(.+)$/s.exec(entry);
       if (match !== null && match[3] === relativePath) {
         blobOid = match[2] as string;
         break;

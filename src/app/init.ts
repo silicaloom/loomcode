@@ -9,6 +9,7 @@ import {
 } from "../core/config.ts";
 import type { FsEntryKind, FsPort } from "../ports/fs.ts";
 import type { GitPort, GitRemote } from "../ports/git.ts";
+import { errorDetail } from "./errors.ts";
 import { selectGitHubRemote } from "./github-remote.ts";
 
 export interface InitDeps {
@@ -43,10 +44,6 @@ const EVIDENCE_DIR = ".loomcode/evidence";
 const GITIGNORE_FILE = ".gitignore";
 const IGNORE_ENTRY = ".loomcode/";
 const IGNORE_VARIANTS = new Set([".loomcode/", ".loomcode", "/.loomcode/", "/.loomcode"]);
-
-function errorDetail(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 function fail(message: string): InitFailure {
   return { ok: false, message };

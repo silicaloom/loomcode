@@ -1,5 +1,6 @@
 import { createEmptyState, parseState, serializeState, type LoomCodeState } from "../core/state.ts";
 import type { FsPort } from "../ports/fs.ts";
+import { errorDetail } from "./errors.ts";
 
 export interface FileFailure {
   ok: false;
@@ -9,23 +10,19 @@ export interface FileFailure {
 const STATE_DIR = ".loomcode";
 const STATE_FILE = ".loomcode/state.json";
 
-function errorDetail(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-export async function readRequiredFile(
+export async function readOptionalFile(
   fs: FsPort,
   root: string,
   relativePath: string,
   context: string,
-): Promise<{ ok: true; content: string } | FileFailure> {
+): Promise<{ ok: true; content: string | null } | FileFailure> {
   const segments = relativePath.split("/");
   let prefix = root;
   for (const segment of segments.slice(0, -1)) {
     prefix = `${prefix}/${segment}`;
     const kind = await fs.entryKind(prefix);
     if (kind === "missing") {
-      return { ok: false, message: `${context}: missing required file ${relativePath}.` };
+      return { ok: true, content: null };
     }
     if (kind !== "directory") {
       return {
@@ -37,7 +34,7 @@ export async function readRequiredFile(
   const path = `${root}/${relativePath}`;
   const kind = await fs.entryKind(path);
   if (kind === "missing") {
-    return { ok: false, message: `${context}: missing required file ${relativePath}.` };
+    return { ok: true, content: null };
   }
   if (kind !== "file") {
     return {
@@ -46,6 +43,22 @@ export async function readRequiredFile(
     };
   }
   return { ok: true, content: await fs.readFile(path) };
+}
+
+export async function readRequiredFile(
+  fs: FsPort,
+  root: string,
+  relativePath: string,
+  context: string,
+): Promise<{ ok: true; content: string } | FileFailure> {
+  const loaded = await readOptionalFile(fs, root, relativePath, context);
+  if (!loaded.ok) {
+    return loaded;
+  }
+  if (loaded.content === null) {
+    return { ok: false, message: `${context}: missing required file ${relativePath}.` };
+  }
+  return { ok: true, content: loaded.content };
 }
 
 export async function readState(
