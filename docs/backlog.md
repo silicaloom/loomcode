@@ -19,13 +19,15 @@ LoomCode itself, target = any project LoomCode is used on).
 | 9 | Idempotent story PR open/update with implementation notes and evidence | behavior | `[target]` | R5.8, R8.2, R8.3 |
 | 10 | Docs-only PR flow (`loomcode pr --docs`) | behavior | `[target]` | R5.9 |
 | 11 | Independent read-only reviewer, review packet, and `SubagentStop` verdict binding | behavior | `[target]` | R6.1–R6.3, R8.3 |
-| 12 | Unlock `docs/backlog.md` from approval, guard `task/*` diffs, and add autonomous story planning | behavior | `[target]` | R3.4, R4.1–R4.2, R5.1–R5.2, R5.8–R5.9, R6.1, R8.1 |
-| 13 | Default `.claude/settings.json` `permissions.ask` in `/loomcode:init` and `PreToolUse` guard | behavior | `[target]` | R2.1, R2.4, R8.4 |
-| 14 | One-step `/loomcode:approve` bundling allowlisted planning/config changes into a single PR | behavior | `[target]` | R3.4, R4.1–R4.3, R8.1 |
-| 15 | PR review comments, multi-round review loop, and story abort/recovery | behavior | `[target]` | R5.1, R6.3–R6.5, R8.2 |
-| 16 | Exact-SHA story merge, cleanup, release-branch sync, and per-story stop | behavior | `[target]` | R6.4–R6.6, R8.2, R8.3 |
-| 17 | `/loomcode:release`: readiness gate, changelog, `versionFiles`, and release PR | behavior | `[target]` | R7.1–R7.3, R8.2, R8.4 |
-| 18 | `/loomcode:release`: merge to `main`, tag verification, `main` sync, branch cleanup, and idempotent retry | behavior | `[target]` | R7.2–R7.5, R8.2 |
+| 12 | Guard `task/*` diffs on protected paths and read release-base planning context in review | behavior | `[target]` | R5.8, R6.1, R8.2 |
+| 13 | Unlock `docs/backlog.md` from approval (`APPROVAL_TARGETS` and `docs-change`) | behavior | `[target]` | R3.4, R4.1–R4.2, R5.9, R8.1 |
+| 14 | Autonomous read-only story planning (`Plan` subagent), escalation triggers, and US-splitting guidance | behavior | `[target]` | R5.1–R5.2, R5.9 |
+| 15 | Default `.claude/settings.json` `permissions.ask` in `/loomcode:init` and `PreToolUse` guard | behavior | `[target]` | R2.1, R2.4, R8.4 |
+| 16 | One-step `/loomcode:approve` bundling allowlisted planning/config changes into a single PR | behavior | `[target]` | R3.4, R4.1–R4.3, R8.1 |
+| 17 | PR review comments, multi-round review loop, and story abort/recovery | behavior | `[target]` | R5.1, R6.3–R6.5, R8.2 |
+| 18 | Exact-SHA story merge, cleanup, release-branch sync, and per-story stop | behavior | `[target]` | R6.4–R6.6, R8.2, R8.3 |
+| 19 | `/loomcode:release`: readiness gate, changelog, `versionFiles`, and release PR | behavior | `[target]` | R7.1–R7.3, R8.2, R8.4 |
+| 20 | `/loomcode:release`: merge to `main`, tag verification, `main` sync, branch cleanup, and idempotent retry | behavior | `[target]` | R7.2–R7.5, R8.2 |
 
 *Note:* R9.1 (`[plugin]`) applies as self-hosting across all stories and all
 subsequent repository changes starting from Story 1; changes to LoomCode itself
@@ -342,17 +344,38 @@ bound to the open review round and reviewed commit SHA.
   open round's SHA only when an open round exists; a verdict for a mismatched
   SHA, invalid schema, or without an open round does not count.
 
-## Story 12 — Unlock `docs/backlog.md` from approval, guard `task/*` diffs, and add autonomous story planning
+## Story 12 — Guard `task/*` diffs on protected paths and read release-base planning context in review
 
-**Scenario:** A developer or agent splits an oversized user story in
-`docs/backlog.md` via a `docs/*` PR without triggering a separate
-re-approval cycle, while `task/*` story branches remain deterministically
-blocked from editing `docs/backlog.md` or other locked/guardrail files and
-review packets always read planning context from the release base branch.
-Before writing code on `task/*`, `/loomcode:story` runs an autonomous
-read-only planning pass (`Plan` subagent) that executes autonomously by
-default and pauses only when one of the four concrete escalation triggers
-fires (including proposing a `docs/*` split PR for oversized stories).
+**Scenario:** A `task/*` story branch is deterministically blocked by `app/pr`
+and `app/review` from modifying protected planning, backlog, approval,
+settings, or non-greenfield config paths, and `app/review` reads planning
+context files from the remote release base ref so a story branch cannot alter
+its own acceptance criteria or story `Type`.
+
+**Acceptance criteria:**
+
+- A shared `task/*` protected-path diff guard is implemented in `src/core/` and
+  enforced by `app/pr` and `app/review`: both fail closed if the story branch
+  diff relative to the release base modifies `docs/backlog.md`,
+  `docs/requirements.md`, `docs/architecture.md`, `loomcode.approvals.json`,
+  `.claude/settings.json`, or (outside the greenfield Walking Skeleton
+  check-provisioning case in R4.2) `loomcode.config.json`.
+- `app/review` reads fixed planning context files (`docs/backlog.md`,
+  `docs/requirements.md`, `docs/architecture.md`) from the remote release base
+  ref (`refs/remotes/<remote>/<releaseBranch>`) rather than the `task/*`
+  branch head when building the review packet, failing closed when required
+  planning files cannot be read from that ref.
+- Unit, app, and CLI e2e tests cover every protected path, the greenfield
+  Walking Skeleton `loomcode.config.json` exception, and reading planning
+  context from `refs/remotes/<remote>/<releaseBranch>`; `docs/design/pr.md` and
+  `docs/design/review.md` record the decisions.
+
+## Story 13 — Unlock `docs/backlog.md` from approval (`APPROVAL_TARGETS` and `docs-change`)
+
+**Scenario:** A developer or agent updates or splits stories in
+`docs/backlog.md` via a developer-merged `docs/*` PR without invalidating
+approval or triggering a re-approval cycle, while `docs/requirements.md`,
+`docs/architecture.md`, and `loomcode.config.json` remain content-hash locked.
 
 **Acceptance criteria:**
 
@@ -363,16 +386,22 @@ fires (including proposing a `docs/*` split PR for oversized stories).
 - `core/docs-change` warns about approval invalidation only when a `docs/*` PR
   touches `docs/requirements.md` or `docs/architecture.md`; editing
   `docs/backlog.md` does not warn or invalidate approval.
-- A shared `task/*` protected-path diff guard is enforced by `app/pr` and
-  `app/review`: both fail closed if the story branch diff relative to the
-  release base modifies `docs/backlog.md`, `docs/requirements.md`,
-  `docs/architecture.md`, `loomcode.approvals.json`, `.claude/settings.json`,
-  or (outside the greenfield Walking Skeleton check-provisioning case in R4.2)
-  `loomcode.config.json`.
-- `app/review` reads fixed planning context files (`docs/backlog.md`,
-  `docs/requirements.md`, `docs/architecture.md`) from the remote release base
-  ref (`refs/remotes/<remote>/<releaseBranch>`) rather than the `task/*`
-  branch head when building the review packet.
+- Legacy 4-key `loomcode.approvals.json` records fail closed as invalid until
+  running `/loomcode:approve` replaces them cleanly with the new 3-key format.
+- Existing unit, app, e2e, and plugin tests plus `docs/design/approval.md`,
+  `docs/design/docs-change.md`, and `README.md` are updated for the 3-key
+  approval schema.
+
+## Story 14 — Autonomous read-only story planning (`Plan` subagent), escalation triggers, and US-splitting guidance
+
+**Scenario:** Before writing code on a `task/*` branch, `/loomcode:story` runs
+an autonomous read-only planning pass (`Plan` subagent) that executes
+autonomously by default and pauses only when one of the four concrete
+escalation triggers fires (including proposing a `docs/*` split PR for
+oversized stories).
+
+**Acceptance criteria:**
+
 - `skills/story/SKILL.md` adds an autonomous read-only planning pass before
   coding (invoking Claude Code's built-in `Plan` subagent via
   `subagent_type: "Plan"`, with an in-context read-only fallback) that
@@ -387,13 +416,12 @@ fires (including proposing a `docs/*` split PR for oversized stories).
   with a recommendation by default / entering Claude Code Plan Mode with a
   self-contained LoomCode execution checklist when full plan review is
   warranted).
-- `test/plugin/story.test.ts` covers the autonomous `Plan` subagent pass, the
-  four escalation triggers, the US-splitting guidance, and the self-contained
-  execution checklist requirement when Plan Mode is used.
-- Legacy 4-key `loomcode.approvals.json` records fail closed as invalid until
-  running `/loomcode:approve` replaces them cleanly with the new 3-key format.
+- `docs/design/story.md` and `test/plugin/story.test.ts` cover the autonomous
+  `Plan` subagent pass, the four escalation triggers, the US-splitting
+  guidance, and the self-contained execution checklist requirement when Plan
+  Mode is used.
 
-## Story 13 — Default `.claude/settings.json` `permissions.ask` in `/loomcode:init` and `PreToolUse` guard
+## Story 15 — Default `.claude/settings.json` `permissions.ask` in `/loomcode:init` and `PreToolUse` guard
 
 **Scenario:** Running `/loomcode:init` (or `/loomcode:plan` on an
 uninitialized repository) idempotently creates or updates tracked
@@ -426,7 +454,7 @@ GitHub Free private repositories without server-side branch protection—and the
   notes) and unit/e2e/architecture tests are updated, and
   `claude plugin validate --strict --profile directory .` passes.
 
-## Story 14 — One-step `/loomcode:approve` bundling allowlisted planning/config changes into a single PR
+## Story 16 — One-step `/loomcode:approve` bundling allowlisted planning/config changes into a single PR
 
 **Scenario:** After drafting or updating planning docs, config, or init files
 locally on the active base branch, the developer runs `/loomcode:approve` once;
@@ -458,7 +486,7 @@ in one step.
   allowlisted local edits for explicit developer confirmation before running
   the CLI.
 
-## Story 15 — PR review comments, multi-round review loop, and story abort/recovery
+## Story 17 — PR review comments, multi-round review loop, and story abort/recovery
 
 **Scenario:** Each recorded review round is posted to the story PR; a PASS
 verdict ends the review loop immediately (non-blocking findings are advisory);
@@ -490,7 +518,7 @@ deadlocking `.loomcode/state.json`.
   branch (local and, when present, remote), and clears `activeStory` in
   `.loomcode/state.json` without deadlocking state.
 
-## Story 16 — Exact-SHA story merge, cleanup, release-branch sync, and per-story stop
+## Story 18 — Exact-SHA story merge, cleanup, release-branch sync, and per-story stop
 
 **Scenario:** With a verified, cleanly reviewed story, the plugin merges with
 exact-SHA matching, cleans up, syncs the release branch, and stops so the
@@ -512,7 +540,7 @@ developer can inspect the result.
   (remote and local), and clears active story state.
 - After each merged story the workflow stops and reports where to inspect.
 
-## Story 17 — `/loomcode:release`: readiness gate, changelog, `versionFiles`, and release PR
+## Story 19 — `/loomcode:release`: readiness gate, changelog, `versionFiles`, and release PR
 
 **Scenario:** When every backlog story has merged, the developer runs
 `/loomcode:release`; the plugin verifies readiness, updates `CHANGELOG.md` and
@@ -541,7 +569,7 @@ updates the release PR targeting `main`.
   `release/vX.Y.Z`, idempotently opens or updates the release PR targeting
   `main`, and persists release run metadata in `.loomcode/state.json`.
 
-## Story 18 — `/loomcode:release`: merge to `main`, tag verification, `main` sync, branch cleanup, and idempotent retry
+## Story 20 — `/loomcode:release`: merge to `main`, tag verification, `main` sync, branch cleanup, and idempotent retry
 
 **Scenario:** With the release PR ready, the plugin merges `release/vX.Y.Z`
 into `main`, tags and verifies the confirmed merge commit on the remote, syncs
