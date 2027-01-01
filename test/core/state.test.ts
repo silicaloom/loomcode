@@ -60,6 +60,33 @@ describe("core/state parseBacklog", () => {
     });
   });
 
+  it("ignores example story tables inside fenced code blocks", () => {
+    const text = [
+      "# Backlog",
+      "",
+      "```markdown",
+      "| # | Story | Type |",
+      "| --- | --- | --- |",
+      "| 1 | Example backtick | behavior |",
+      "```",
+      "",
+      "~~~md",
+      "| # | Story | Type |",
+      "| --- | --- | --- |",
+      "| 1 | Example tilde | docs |",
+      "~~~",
+      "",
+      "| # | Story | Type |",
+      "| --- | --- | --- |",
+      "| 1 | Real story | behavior |",
+      "",
+    ].join("\n");
+    assert.deepEqual(parseBacklog(text), {
+      ok: true,
+      stories: [{ id: 1, title: "Real story", type: "behavior" }],
+    });
+  });
+
   it("fails closed on missing, duplicated, or malformed tables", () => {
     const cases: Array<[string, RegExp]> = [
       ["# Backlog\n\nNo table here.\n", /no story table/i],

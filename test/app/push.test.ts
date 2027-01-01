@@ -326,4 +326,123 @@ describe("app/push", () => {
     assert.equal(result.ok, false);
     assert.match(result.ok ? "" : result.message, /Not a Git repository/);
   });
+
+  it("allows greenfield Walking Skeleton check provisioning when approved baseline had secretScan disabled", async () => {
+    const baseConfig = `${JSON.stringify(
+      {
+        checks: [],
+        coverageTarget: 90,
+        secretScan: false,
+        versionFiles: [],
+        initialVersion: "v0.1.0",
+      },
+      null,
+      2,
+    )}\n`;
+    const populatedConfig = configJson(false);
+    const { deps, fs, git } = setup({ configText: populatedConfig, approval: true });
+    fs.seedFile(`${ROOT}/${APPROVAL_FILE}`, approvalFor(baseConfig));
+    git.setFileAtRef(RELEASE, "loomcode.config.json", baseConfig);
+
+    const result = await pushBranch(deps, ROOT);
+    assert.deepEqual(result, {
+      ok: true,
+      root: ROOT,
+      remote: "origin",
+      branch: BRANCH,
+      scan: "disabled",
+    });
+    assert.equal(git.calls.pushBranch.length, 1);
+  });
+
+  it("rejects greenfield exception when baseline had secretScan enabled, non-empty checks, extra drift, dirty targets, or read errors", async () => {
+    const emptyTrue = `${JSON.stringify(
+      {
+        checks: [],
+        coverageTarget: 90,
+        secretScan: true,
+        versionFiles: [],
+        initialVersion: "v0.1.0",
+      },
+      null,
+      2,
+    )}\n`;
+    const emptyFalse = `${JSON.stringify(
+      {
+        checks: [],
+        coverageTarget: 90,
+        secretScan: false,
+        versionFiles: [],
+        initialVersion: "v0.1.0",
+      },
+      null,
+      2,
+    )}\n`;
+    const nonEmptyFalse = `${JSON.stringify(
+      {
+        checks: [{ name: "old", kind: "test", command: "old test" }],
+        coverageTarget: 90,
+        secretScan: false,
+        versionFiles: [],
+        initialVersion: "v0.1.0",
+      },
+      null,
+      2,
+    )}\n`;
+    const populatedChangedCoverage = `${JSON.stringify(
+      {
+        checks: [{ name: "test", kind: "test", command: "npm test" }],
+        coverageTarget: 50,
+        secretScan: false,
+        versionFiles: [],
+        initialVersion: "v0.1.0",
+      },
+      null,
+      2,
+    )}\n`;
+
+    const trueBaseline = setup({ configText: configJson(false), approval: true });
+    trueBaseline.fs.seedFile(`${ROOT}/${APPROVAL_FILE}`, approvalFor(emptyTrue));
+    trueBaseline.git.setFileAtRef(RELEASE, "loomcode.config.json", emptyTrue);
+    const trueResult = await pushBranch(trueBaseline.deps, ROOT);
+    assert.equal(trueResult.ok, false);
+    assert.match(trueResult.ok ? "" : trueResult.message, /approval is stale/i);
+
+    const nonEmptyBaseline = setup({ configText: configJson(false), approval: true });
+    nonEmptyBaseline.fs.seedFile(`${ROOT}/${APPROVAL_FILE}`, approvalFor(nonEmptyFalse));
+    nonEmptyBaseline.git.setFileAtRef(RELEASE, "loomcode.config.json", nonEmptyFalse);
+    const nonEmptyResult = await pushBranch(nonEmptyBaseline.deps, ROOT);
+    assert.equal(nonEmptyResult.ok, false);
+    assert.match(nonEmptyResult.ok ? "" : nonEmptyResult.message, /approval is stale/i);
+
+    const coverageChanged = setup({ configText: populatedChangedCoverage, approval: true });
+    coverageChanged.fs.seedFile(`${ROOT}/${APPROVAL_FILE}`, approvalFor(emptyFalse));
+    coverageChanged.git.setFileAtRef(RELEASE, "loomcode.config.json", emptyFalse);
+    const coverageResult = await pushBranch(coverageChanged.deps, ROOT);
+    assert.equal(coverageResult.ok, false);
+    assert.match(coverageResult.ok ? "" : coverageResult.message, /approval is stale/i);
+
+    const docDrifted = setup({ configText: configJson(false), approval: true });
+    docDrifted.fs.seedFile(`${ROOT}/${APPROVAL_FILE}`, approvalFor(emptyFalse));
+    docDrifted.fs.seedFile(`${ROOT}/docs/requirements.md`, "# Changed\n");
+    docDrifted.git.setFileAtRef(RELEASE, "loomcode.config.json", emptyFalse);
+    const docResult = await pushBranch(docDrifted.deps, ROOT);
+    assert.equal(docResult.ok, false);
+    assert.match(docResult.ok ? "" : docResult.message, /approval is stale/i);
+
+    const dirtyTarget = setup({ configText: configJson(false), approval: true });
+    dirtyTarget.fs.seedFile(`${ROOT}/${APPROVAL_FILE}`, approvalFor(emptyFalse));
+    dirtyTarget.git.setFileAtRef(RELEASE, "loomcode.config.json", emptyFalse);
+    dirtyTarget.git.dirtyFiles.add("loomcode.config.json");
+    const dirtyResult = await pushBranch(dirtyTarget.deps, ROOT);
+    assert.equal(dirtyResult.ok, false);
+    assert.match(dirtyResult.ok ? "" : dirtyResult.message, /not committed/i);
+
+    const readFail = setup({ configText: configJson(false), approval: true });
+    readFail.fs.seedFile(`${ROOT}/${APPROVAL_FILE}`, approvalFor(emptyFalse));
+    readFail.git.readFileAtRefError = "cat-file failed";
+    const readFailResult = await pushBranch(readFail.deps, ROOT);
+    assert.equal(readFailResult.ok, false);
+    assert.match(readFailResult.ok ? "" : readFailResult.message, /cat-file failed/);
+  });
 });

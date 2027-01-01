@@ -1289,4 +1289,61 @@ describe("app/approve", () => {
     assert.equal(git.calls.fetchRemote.length, 0);
     assert.equal(git.calls.commitFile.length, 0);
   });
+
+  it("fails closed without rejecting when git or fs throws in checkApproval or approveProject", async () => {
+    const checkRootFail = setup();
+    checkRootFail.git.rootError = "root boom";
+    const checkRootResult = await checkApproval(checkRootFail.deps, ROOT);
+    assert.equal(checkRootResult.ok, false);
+    assert.match(checkRootResult.ok ? "" : checkRootResult.message, /root boom/);
+
+    const checkReadFail = setup();
+    checkReadFail.fs.seedFile(`${ROOT}/${APPROVAL_FILE}`, expectedRecordText());
+    checkReadFail.fs.readError = "read boom";
+    const checkReadResult = await checkApproval(checkReadFail.deps, ROOT);
+    assert.equal(checkReadResult.ok, false);
+    assert.match(checkReadResult.ok ? "" : checkReadResult.message, /read boom/);
+
+    const checkCleanFail = setup();
+    checkCleanFail.fs.seedFile(`${ROOT}/${APPROVAL_FILE}`, expectedRecordText());
+    checkCleanFail.git.committedCleanError = "hash boom";
+    const checkCleanResult = await checkApproval(checkCleanFail.deps, ROOT);
+    assert.equal(checkCleanResult.ok, false);
+    assert.match(checkCleanResult.ok ? "" : checkCleanResult.message, /hash boom/);
+
+    const approveRootFail = setup();
+    approveRootFail.git.rootError = "root boom";
+    const approveRootResult = await approveProject(approveRootFail.deps, ROOT);
+    assert.equal(approveRootResult.ok, false);
+    assert.match(approveRootResult.ok ? "" : approveRootResult.message, /root boom/);
+
+    const approveBranchFail = setup();
+    approveBranchFail.git.currentBranchError = "branch boom";
+    const approveBranchResult = await approveProject(approveBranchFail.deps, ROOT);
+    assert.equal(approveBranchResult.ok, false);
+    assert.match(approveBranchResult.ok ? "" : approveBranchResult.message, /branch boom/);
+
+    const approveStatusFail = setup();
+    approveStatusFail.git.workingTreeCleanError = "status boom";
+    const approveStatusResult = await approveProject(approveStatusFail.deps, ROOT);
+    assert.equal(approveStatusResult.ok, false);
+    assert.match(approveStatusResult.ok ? "" : approveStatusResult.message, /status boom/);
+
+    const approveTrackedFail = setup();
+    approveTrackedFail.git.trackedError = "ls-files boom";
+    const approveTrackedResult = await approveProject(approveTrackedFail.deps, ROOT);
+    assert.equal(approveTrackedResult.ok, false);
+    assert.match(approveTrackedResult.ok ? "" : approveTrackedResult.message, /ls-files boom/);
+
+    const approveRecordFail = setup();
+    approveRecordFail.fs.seedFile(`${ROOT}/${APPROVAL_FILE}`, expectedRecordText());
+    const originalEntryKind = approveRecordFail.fs.entryKind.bind(approveRecordFail.fs);
+    approveRecordFail.fs.entryKind = async (path) => {
+      if (path === `${ROOT}/${APPROVAL_FILE}`) throw new Error("lstat boom");
+      return originalEntryKind(path);
+    };
+    const approveRecordResult = await approveProject(approveRecordFail.deps, ROOT);
+    assert.equal(approveRecordResult.ok, false);
+    assert.match(approveRecordResult.ok ? "" : approveRecordResult.message, /lstat boom/);
+  });
 });

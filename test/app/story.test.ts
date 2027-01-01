@@ -572,7 +572,7 @@ describe("app/story", () => {
       ok: true,
       status: "all-complete",
       root: ROOT,
-      releaseBranch: RELEASE,
+      releaseBranch: null,
       completedStoryIds: [1, 2, 3],
     });
     assert.equal(git.calls.createLocalBranch.length, 0);

@@ -18,14 +18,14 @@ describe("adapters/fs-node", () => {
 
     const file = join(dir, "file.txt");
     const nested = join(dir, "a", "b");
-    assert.equal(await fs.exists(file), false);
-    assert.equal(await fs.exists(nested), false);
+    assert.equal(await fs.entryKind(file), "missing");
+    assert.equal(await fs.entryKind(nested), "missing");
 
     await fs.mkdir(nested);
-    assert.equal(await fs.exists(nested), true);
+    assert.equal(await fs.entryKind(nested), "directory");
 
     await fs.writeFile(file, "hello\n");
-    assert.equal(await fs.exists(file), true);
+    assert.equal(await fs.entryKind(file), "file");
     assert.equal(await fs.readFile(file), "hello\n");
 
     await fs.writeFile(file, "replaced");
@@ -46,7 +46,7 @@ describe("adapters/fs-node", () => {
     const file = join(dir, "temporary.txt");
     await fs.writeFile(file, "bye\n");
     await fs.remove(file);
-    assert.equal(await fs.exists(file), false);
+    assert.equal(await fs.entryKind(file), "missing");
     await fs.remove(file);
   });
 

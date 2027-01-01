@@ -233,4 +233,60 @@ describe("cli push e2e", () => {
     const status = await runGit(["status", "--porcelain"], dir);
     assert.equal(status.stdout, "");
   });
+
+  it("allows pushing a greenfield Walking Skeleton branch after recording checks with secretScan disabled", async () => {
+    const origin = await makeTempDir("loomcode-origin-");
+    dirs.push(origin);
+    assert.equal((await runGit(["init", "--bare", "-q"], origin)).code, 0);
+    assert.equal((await runGit(["symbolic-ref", "HEAD", `refs/heads/${RELEASE}`], origin)).code, 0);
+
+    const dir = await makeTempDir();
+    dirs.push(dir);
+    assert.equal((await runGit(["init", "-q", "-b", "main"], dir)).code, 0);
+    await configureIdentity(dir);
+    assert.equal((await runGit(["remote", "add", "origin", GITHUB_REMOTE], dir)).code, 0);
+    assert.equal((await runGit(["config", `url.${origin}.insteadOf`, GITHUB_REMOTE], dir)).code, 0);
+    const emptyConfig = `${JSON.stringify(
+      {
+        checks: [],
+        coverageTarget: 90,
+        secretScan: false,
+        versionFiles: [],
+        initialVersion: "v0.1.0",
+      },
+      null,
+      2,
+    )}\n`;
+    await mkdir(join(dir, "docs"), { recursive: true });
+    const contents: Record<ApprovalTarget, string> = {
+      "docs/requirements.md": "# Requirements\n",
+      "docs/architecture.md": "# Architecture\n",
+      "docs/backlog.md": "# Backlog\n",
+      "loomcode.config.json": emptyConfig,
+    };
+    for (const target of Object.keys(contents) as ApprovalTarget[]) {
+      await writeFile(join(dir, target), contents[target]);
+    }
+    await writeFile(
+      join(dir, APPROVAL_FILE),
+      serializeApprovalRecord(createApprovalRecord(contents)),
+    );
+    await writeFile(join(dir, ".gitignore"), ".loomcode/\n");
+    assert.equal((await runGit(["add", "."], dir)).code, 0);
+    assert.equal((await runGit(["commit", "-q", "-m", "initial"], dir)).code, 0);
+    assert.equal((await runGit(["branch", RELEASE], dir)).code, 0);
+    assert.equal((await runGit(["push", "-q", "origin", "main", RELEASE], dir)).code, 0);
+    assert.equal((await runGit(["checkout", "-q", "-b", BRANCH, RELEASE], dir)).code, 0);
+    await writeState(dir);
+
+    const initResult = await runCli(dir, "init", "--check", "test:test=printf 'ok\\n'");
+    assert.equal(initResult.code, 0, initResult.stderr);
+    assert.equal((await runGit(["add", "loomcode.config.json"], dir)).code, 0);
+    assert.equal((await runGit(["commit", "-q", "-m", "record checks"], dir)).code, 0);
+
+    const pushResult = await runCli(dir, "push");
+    assert.equal(pushResult.code, 0, pushResult.stderr);
+    assert.match(pushResult.stdout, /secret scan: disabled/);
+    assert.equal(await remoteBranchExists(origin, BRANCH), true);
+  });
 });

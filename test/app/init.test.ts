@@ -50,13 +50,37 @@ describe("app/init", () => {
     const { fs, git } = setup();
     await initProject({ fs, git }, "/repo/subdir");
     assert.deepEqual(git.calls.getRepositoryRoot, ["/repo/subdir"]);
-    assert.deepEqual(git.calls.getRemoteUrls, [ROOT]);
+    assert.deepEqual(git.calls.getRemotes, [ROOT]);
   });
 
-  it("accepts any remote pointing at GitHub", async () => {
+  it("accepts a unique GitHub remote alongside a non-GitHub remote", async () => {
     const { fs, git } = setup(["https://gitlab.com/acme/demo.git", "git@github.com:acme/demo.git"]);
     const result = await initProject({ fs, git }, ROOT);
     assert.equal(result.ok, true);
+  });
+
+  it("rejects multiple GitHub remotes and non-GitHub push URLs", async () => {
+    const multiFs = new InMemoryFs();
+    multiFs.seedDir(ROOT);
+    const multiGit = new InMemoryGit(ROOT, [GITHUB_URL, "git@github.com:acme/other.git"]);
+    const multiResult = await initProject({ fs: multiFs, git: multiGit }, ROOT);
+    assert.equal(multiResult.ok, false);
+    assert.match(multiResult.ok ? "" : multiResult.message, /multiple github remotes/i);
+
+    const mixedFs = new InMemoryFs();
+    mixedFs.seedDir(ROOT);
+    const mixedGit = new InMemoryGit(ROOT, [], {
+      remotes: [
+        {
+          name: "origin",
+          fetchUrls: [GITHUB_URL],
+          pushUrls: ["https://gitlab.com/acme/demo.git"],
+        },
+      ],
+    });
+    const mixedResult = await initProject({ fs: mixedFs, git: mixedGit }, ROOT);
+    assert.equal(mixedResult.ok, false);
+    assert.match(mixedResult.ok ? "" : mixedResult.message, /github remote/i);
   });
 
   it("appends to an existing .gitignore without losing content", async () => {
@@ -278,5 +302,83 @@ describe("app/init", () => {
     assert.deepEqual(result.updated, []);
     assert.equal(fs.file(`${ROOT}/loomcode.config.json`), configText);
     assert.deepEqual(fs.writeLog.slice(writesBefore), [`${ROOT}/.gitignore`]);
+  });
+
+  it("rejects symlinks and wrong entry kinds without writing anything", async () => {
+    const symlinkConfig = setup();
+    symlinkConfig.fs.seedSymlink(`${ROOT}/loomcode.config.json`, "/outside/config.json");
+    const symlinkConfigResult = await initProject(symlinkConfig, ROOT);
+    assert.equal(symlinkConfigResult.ok, false);
+    assert.match(
+      symlinkConfigResult.ok ? "" : symlinkConfigResult.message,
+      /regular file.*symlink/i,
+    );
+    assert.equal(symlinkConfig.fs.writeLog.length, 0);
+
+    const symlinkGitignore = setup();
+    symlinkGitignore.fs.seedSymlink(`${ROOT}/.gitignore`, "/outside/.gitignore");
+    const symlinkGitignoreResult = await initProject(symlinkGitignore, ROOT);
+    assert.equal(symlinkGitignoreResult.ok, false);
+    assert.match(
+      symlinkGitignoreResult.ok ? "" : symlinkGitignoreResult.message,
+      /regular file.*symlink/i,
+    );
+    assert.equal(symlinkGitignore.fs.writeLog.length, 0);
+
+    const fileStateDir = setup();
+    fileStateDir.fs.seedFile(`${ROOT}/.loomcode`, "not a dir\n");
+    const fileStateDirResult = await initProject(fileStateDir, ROOT);
+    assert.equal(fileStateDirResult.ok, false);
+    assert.match(fileStateDirResult.ok ? "" : fileStateDirResult.message, /directory.*file/i);
+    assert.equal(fileStateDir.fs.writeLog.length, 0);
+
+    const symlinkEvidenceDir = setup();
+    symlinkEvidenceDir.fs.seedDir(`${ROOT}/.loomcode`);
+    symlinkEvidenceDir.fs.seedSymlink(`${ROOT}/.loomcode/evidence`, "/outside/evidence");
+    const symlinkEvidenceResult = await initProject(symlinkEvidenceDir, ROOT);
+    assert.equal(symlinkEvidenceResult.ok, false);
+    assert.match(
+      symlinkEvidenceResult.ok ? "" : symlinkEvidenceResult.message,
+      /directory.*symlink/i,
+    );
+    assert.equal(symlinkEvidenceDir.fs.writeLog.length, 0);
+  });
+
+  it("fails closed when git or fs calls throw", async () => {
+    const rootFail = setup();
+    rootFail.git.rootError = "git broken";
+    const rootResult = await initProject(rootFail, ROOT);
+    assert.equal(rootResult.ok, false);
+    assert.match(
+      rootResult.ok ? "" : rootResult.message,
+      /Cannot resolve repository root: git broken/,
+    );
+
+    const remoteFail = setup();
+    remoteFail.git.remotesError = "config failed";
+    const remoteResult = await initProject(remoteFail, ROOT);
+    assert.equal(remoteResult.ok, false);
+    assert.match(
+      remoteResult.ok ? "" : remoteResult.message,
+      /Cannot read Git remotes: config failed/,
+    );
+
+    const fsInspectFail = setup();
+    fsInspectFail.fs.entryKindError = "EACCES";
+    const fsInspectResult = await initProject(fsInspectFail, ROOT);
+    assert.equal(fsInspectResult.ok, false);
+    assert.match(
+      fsInspectResult.ok ? "" : fsInspectResult.message,
+      /Cannot inspect loomcode\.config\.json: EACCES/,
+    );
+
+    const fsWriteFail = setup();
+    fsWriteFail.fs.writeError = "ENOSPC";
+    const fsWriteResult = await initProject(fsWriteFail, ROOT);
+    assert.equal(fsWriteResult.ok, false);
+    assert.match(
+      fsWriteResult.ok ? "" : fsWriteResult.message,
+      /Failed to initialize LoomCode layout: ENOSPC/,
+    );
   });
 });

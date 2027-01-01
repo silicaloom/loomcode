@@ -17,7 +17,6 @@ export interface GitCommit {
 
 export interface GitPort {
   getRepositoryRoot(cwd: string): Promise<string | null>;
-  getRemoteUrls(cwd: string): Promise<string[]>;
   getRemotes(cwd: string): Promise<GitRemote[]>;
   getCurrentBranch(cwd: string): Promise<string | null>;
   getBranchNames(cwd: string, remote?: string): Promise<string[]>;
@@ -30,6 +29,7 @@ export interface GitPort {
   deleteRemoteBranch(cwd: string, remote: string, branch: string): Promise<void>;
   getRemoteTags(cwd: string, remote: string): Promise<GitTag[]>;
   getRemoteBranchSha(cwd: string, remote: string, branch: string): Promise<string | null>;
+  readFileAtRef(cwd: string, ref: string, relativePath: string): Promise<string | null>;
   resolveRef(cwd: string, ref: string): Promise<string | null>;
   isAncestor(cwd: string, ancestor: string, descendant: string): Promise<boolean>;
   getFirstParentCommits(cwd: string, toRef: string, excludeRef?: string): Promise<GitCommit[]>;

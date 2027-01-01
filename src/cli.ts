@@ -236,9 +236,11 @@ async function runStory(args: string[]): Promise<number> {
     return 1;
   }
   if (result.status === "all-complete") {
-    process.stdout.write(
-      `All backlog stories are complete on ${result.releaseBranch}. Run /loomcode:release.\n`,
-    );
+    const line =
+      result.releaseBranch === null
+        ? "All backlog stories are already complete on main; no release branch was created."
+        : `All backlog stories are complete on ${result.releaseBranch}. Run /loomcode:release.`;
+    process.stdout.write(`${line}\n`);
     return 0;
   }
 

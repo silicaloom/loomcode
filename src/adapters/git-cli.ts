@@ -75,21 +75,6 @@ export class GitCli implements GitPort {
     return root.length > 0 ? root : null;
   }
 
-  async getRemoteUrls(cwd: string): Promise<string[]> {
-    const result = await runGit(["remote", "-v"], cwd);
-    if (result.code !== 0) {
-      throw new Error(`git remote -v failed: ${result.stderr.trim()}`);
-    }
-    const urls = new Set<string>();
-    for (const line of result.stdout.split(/\r?\n/)) {
-      const match = /^\S+\s+(\S+)\s+\(fetch\)$/.exec(line.trim());
-      if (match?.[1] !== undefined) {
-        urls.add(match[1]);
-      }
-    }
-    return [...urls];
-  }
-
   async getRemotes(cwd: string): Promise<GitRemote[]> {
     const repo = await runGit(["rev-parse", "--git-dir"], cwd);
     if (repo.code !== 0) {
@@ -133,11 +118,14 @@ export class GitCli implements GitPort {
 
   async getCurrentBranch(cwd: string): Promise<string | null> {
     const result = await runGit(["symbolic-ref", "--quiet", "--short", "HEAD"], cwd);
-    if (result.code !== 0) {
+    if (result.code === 0) {
+      const branch = result.stdout.trim();
+      return branch.length > 0 ? branch : null;
+    }
+    if (result.code === 1) {
       return null;
     }
-    const branch = result.stdout.trim();
-    return branch.length > 0 ? branch : null;
+    throw new Error(`git symbolic-ref HEAD failed: ${failureDetail(result)}`);
   }
 
   async getBranchNames(cwd: string, remote?: string): Promise<string[]> {
@@ -304,6 +292,36 @@ export class GitCli implements GitPort {
     return null;
   }
 
+  async readFileAtRef(cwd: string, ref: string, relativePath: string): Promise<string | null> {
+    const listed = await runGit(["ls-tree", "-z", ref, "--", relativePath], cwd);
+    if (listed.code !== 0) {
+      throw new Error(`git ls-tree ${ref} ${relativePath} failed: ${failureDetail(listed)}`);
+    }
+    if (listed.stdout.length === 0) {
+      return null;
+    }
+    const entries = listed.stdout.split("\0");
+    if (entries[entries.length - 1] === "") {
+      entries.pop();
+    }
+    let blobOid: string | null = null;
+    for (const entry of entries) {
+      const match = /^(100644|100755) blob ([0-9a-fA-F]+)\t(.+)$/.exec(entry);
+      if (match !== null && match[3] === relativePath) {
+        blobOid = match[2] as string;
+        break;
+      }
+    }
+    if (blobOid === null) {
+      return null;
+    }
+    const blob = await runGit(["cat-file", "blob", blobOid], cwd);
+    if (blob.code !== 0) {
+      throw new Error(`git cat-file blob ${blobOid} failed: ${failureDetail(blob)}`);
+    }
+    return blob.stdout;
+  }
+
   async resolveRef(cwd: string, ref: string): Promise<string | null> {
     const result = await runGit(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], cwd);
     if (result.code === 0) {
@@ -336,7 +354,7 @@ export class GitCli implements GitPort {
   ): Promise<GitCommit[]> {
     const revision = excludeRef === undefined ? toRef : `${excludeRef}..${toRef}`;
     const result = await runGit(
-      ["log", "-z", "--first-parent", "--format=%H%x00%P%x00%B", revision],
+      ["log", "-z", "--first-parent", "--format=%H%x00%P%x00%B", revision, "--"],
       cwd,
     );
     if (result.code !== 0) {
@@ -373,6 +391,7 @@ export class GitCli implements GitPort {
         "--ignore-submodules=none",
         "-z",
         `${fromRef}...${toRef}`,
+        "--",
       ],
       cwd,
     );
@@ -404,6 +423,7 @@ export class GitCli implements GitPort {
         "--src-prefix=a/",
         "--dst-prefix=b/",
         `${fromRef}...${toRef}`,
+        "--",
       ],
       cwd,
     );

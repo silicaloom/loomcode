@@ -1,4 +1,5 @@
-import { parseConfig, type LoomCodeConfig } from "../core/config.ts";
+import { APPROVAL_TARGETS } from "../core/approval.ts";
+import { hashConfig, parseConfig, type LoomCodeConfig } from "../core/config.ts";
 import { scanDiff, type Finding } from "../core/secret-scan.ts";
 import type { FsPort } from "../ports/fs.ts";
 import type { GitPort } from "../ports/git.ts";
@@ -81,6 +82,82 @@ function formatFindings(findings: readonly Finding[]): string {
     .join(", ");
 }
 
+function isGreenfieldCheckProvisioning(
+  baseConfig: LoomCodeConfig,
+  currentConfig: LoomCodeConfig,
+): boolean {
+  return (
+    baseConfig.checks.length === 0 &&
+    currentConfig.checks.length > 0 &&
+    baseConfig.secretScan === false &&
+    currentConfig.secretScan === false &&
+    baseConfig.coverageTarget === currentConfig.coverageTarget &&
+    baseConfig.initialVersion === currentConfig.initialVersion &&
+    baseConfig.versionFiles.length === currentConfig.versionFiles.length &&
+    baseConfig.versionFiles.every((entry, index) => entry === currentConfig.versionFiles[index])
+  );
+}
+
+async function verifyDisabledScanApproval(
+  deps: PushDeps,
+  root: string,
+  releaseBranch: string | null,
+  currentConfig: LoomCodeConfig,
+): Promise<{ ok: true } | PushFailure> {
+  let approval;
+  try {
+    approval = await checkApproval(deps, root);
+  } catch (error) {
+    return fail(`Cannot check approval: ${errorDetail(error)}`);
+  }
+  if (!approval.ok) {
+    return fail(approval.message);
+  }
+  if (approval.status === "approved") {
+    return { ok: true };
+  }
+  if (
+    approval.status === "stale" &&
+    approval.drifted.length === 1 &&
+    approval.drifted[0] === CONFIG_FILE &&
+    releaseBranch !== null
+  ) {
+    for (const target of APPROVAL_TARGETS) {
+      let clean: boolean;
+      try {
+        clean = await deps.git.isFileCommittedClean(root, target);
+      } catch (error) {
+        return fail(`Cannot verify committed state of ${target}: ${errorDetail(error)}`);
+      }
+      if (!clean) {
+        return fail(
+          `${target} is not committed to the current branch; commit it before pushing with secretScan disabled.`,
+        );
+      }
+    }
+    const recordedHash =
+      approval.files.find((file) => file.path === CONFIG_FILE)?.recordedHash ?? null;
+    if (recordedHash !== null) {
+      let baseConfigText: string | null;
+      try {
+        baseConfigText = await deps.git.readFileAtRef(root, releaseBranch, CONFIG_FILE);
+      } catch (error) {
+        return fail(`Cannot read ${CONFIG_FILE} from ${releaseBranch}: ${errorDetail(error)}`);
+      }
+      if (baseConfigText !== null && hashConfig(baseConfigText) === recordedHash) {
+        const baseConfig = parseConfig(baseConfigText);
+        if (baseConfig.ok && isGreenfieldCheckProvisioning(baseConfig.config, currentConfig)) {
+          return { ok: true };
+        }
+      }
+    }
+  }
+  const drifted = approval.drifted.length > 0 ? ` (drifted: ${approval.drifted.join(", ")})` : "";
+  return fail(
+    `Cannot push with secretScan disabled: approval is ${approval.status}${drifted}; run /loomcode:approve before pushing with secretScan disabled.`,
+  );
+}
+
 export async function pushBranch(deps: PushDeps, cwd: string): Promise<PushResult> {
   const { fs, git } = deps;
 
@@ -147,21 +224,14 @@ export async function pushBranch(deps: PushDeps, cwd: string): Promise<PushResul
   if (!loaded.ok) return loaded;
 
   if (!loaded.config.secretScan) {
-    let approval;
-    try {
-      approval = await checkApproval(deps, root);
-    } catch (error) {
-      return fail(`Cannot check approval: ${errorDetail(error)}`);
-    }
-    if (!approval.ok) {
-      return fail(approval.message);
-    }
-    if (approval.status !== "approved") {
-      const drifted =
-        approval.drifted.length > 0 ? ` (drifted: ${approval.drifted.join(", ")})` : "";
-      return fail(
-        `Cannot push with secretScan disabled: approval is ${approval.status}${drifted}; run /loomcode:approve before pushing with secretScan disabled.`,
-      );
+    const approvalGate = await verifyDisabledScanApproval(
+      deps,
+      root,
+      state.releaseBranch,
+      loaded.config,
+    );
+    if (!approvalGate.ok) {
+      return approvalGate;
     }
   }
 

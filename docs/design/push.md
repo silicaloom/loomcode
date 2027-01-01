@@ -86,8 +86,13 @@ guard: scanning lines added by a story branch before pushing it.
   the zero-context diff of `fromRef...toRef` (merge-base diff). `adapters/git-cli`
   runs `git -c core.quotePath=false diff --no-color --no-ext-diff
 --no-textconv --no-renames --ignore-submodules=all --unified=0
---src-prefix=a/ --dst-prefix=b/ <fromRef>...<toRef>` and fails closed on a
+--src-prefix=a/ --dst-prefix=b/ <fromRef>...<toRef> --` and fails closed on a
   non-zero exit.
+- `ports/git` also gains `readFileAtRef(cwd, ref, relativePath): Promise<string
+| null>` (implemented via `git ls-tree -z` and `git cat-file blob`, returning
+  `null` for missing entries, directories, symlinks, or submodules) so
+  `app/push` can inspect the approved baseline config on `releaseBranch` when
+  evaluating the greenfield Walking Skeleton exception.
 
 ## `app/push`
 
@@ -104,7 +109,14 @@ guard: scanning lines added by a story branch before pushing it.
   enabled. Before scanning, when `secretScan` is false, `checkApproval` must
   report `approved` for the current `loomcode.config.json` and planning docs;
   an unapproved or stale config (for example a config edit disabling the scan)
-  fails closed and nothing is pushed. When `secretScan` is enabled the diff is
+  fails closed and nothing is pushed. Exception (greenfield Walking Skeleton,
+  R4.2/R8.1): when approval is `stale` with only `loomcode.config.json` drifted
+  and a `releaseBranch` is recorded, the push is allowed if all four approval
+  targets are committed clean, the committed `loomcode.config.json` on
+  `releaseBranch` matches the recorded approved hash and parses with
+  `secretScan: false` and `checks: []`, and the current config only populates
+  `checks` with `secretScan: false`, `coverageTarget`, `versionFiles`, and
+  `initialVersion` unchanged. When `secretScan` is enabled the diff is
   scanned before `git.pushBranch(root, remote, branch)`; any finding blocks
   the push with a non-zero exit and a message listing `ruleId path:line`
   without echoing the secret. When the diff or push fails, the error

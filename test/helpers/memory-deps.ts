@@ -21,6 +21,9 @@ export class InMemoryFs implements FsPort {
   readonly symlinks = new Map<string, string>();
   readonly writeLog: string[] = [];
   writeError: string | null = null;
+  entryKindError: string | null = null;
+  readError: string | null = null;
+  mkdirError: string | null = null;
 
   seedFile(path: string, content: string): void {
     const normalized = stripTrailingSlash(path);
@@ -51,12 +54,10 @@ export class InMemoryFs implements FsPort {
     }
   }
 
-  async exists(path: string): Promise<boolean> {
-    const normalized = stripTrailingSlash(path);
-    return this.files.has(normalized) || this.dirs.has(normalized) || this.symlinks.has(normalized);
-  }
-
   async entryKind(path: string): Promise<FsEntryKind> {
+    if (this.entryKindError !== null) {
+      throw new Error(this.entryKindError);
+    }
     const normalized = stripTrailingSlash(path);
     if (this.symlinks.has(normalized)) return "symlink";
     if (this.files.has(normalized)) return "file";
@@ -65,6 +66,9 @@ export class InMemoryFs implements FsPort {
   }
 
   async readFile(path: string): Promise<string> {
+    if (this.readError !== null) {
+      throw new Error(this.readError);
+    }
     const normalized = stripTrailingSlash(path);
     const content = this.files.get(normalized);
     if (content === undefined) {
@@ -85,6 +89,9 @@ export class InMemoryFs implements FsPort {
   }
 
   async mkdir(path: string): Promise<void> {
+    if (this.mkdirError !== null) {
+      throw new Error(this.mkdirError);
+    }
     this.seedDir(path);
   }
 
@@ -112,7 +119,6 @@ export interface InMemoryGitOptions {
 
 export interface InMemoryGitCalls {
   getRepositoryRoot: string[];
-  getRemoteUrls: string[];
   getRemotes: string[];
   getCurrentBranch: string[];
   getBranchNames: Array<{ cwd: string; remote: string | null }>;
@@ -125,6 +131,7 @@ export interface InMemoryGitCalls {
   deleteRemoteBranch: Array<{ cwd: string; remote: string; branch: string }>;
   getRemoteTags: Array<{ cwd: string; remote: string }>;
   getRemoteBranchSha: Array<{ cwd: string; remote: string; branch: string }>;
+  readFileAtRef: Array<{ cwd: string; ref: string; path: string }>;
   resolveRef: Array<{ cwd: string; ref: string }>;
   isAncestor: Array<{ cwd: string; ancestor: string; descendant: string }>;
   getFirstParentCommits: Array<{ cwd: string; toRef: string; excludeRef: string | null }>;
@@ -149,9 +156,16 @@ export class InMemoryGit implements GitPort {
   readonly reachableShas: Set<string>;
   readonly changedPathsByRange = new Map<string, string[]>();
   readonly diffsByRange = new Map<string, string>();
+  readonly filesAtRef = new Map<string, string>();
   currentBranch: string | null;
   branchNames: string[];
   workingTreeClean: boolean;
+  rootError: string | null = null;
+  remotesError: string | null = null;
+  currentBranchError: string | null = null;
+  workingTreeCleanError: string | null = null;
+  trackedError: string | null = null;
+  committedCleanError: string | null = null;
   diffError: string | null = null;
   commitError: string | null = null;
   fetchError: string | null = null;
@@ -159,6 +173,7 @@ export class InMemoryGit implements GitPort {
   deleteRemoteError: string | null = null;
   tagError: string | null = null;
   remoteBranchShaError: string | null = null;
+  readFileAtRefError: string | null = null;
   resolveRefError: string | null = null;
   ancestorError: string | null = null;
   historyError: string | null = null;
@@ -171,7 +186,6 @@ export class InMemoryGit implements GitPort {
   private commitCount = 0;
   readonly calls: InMemoryGitCalls = {
     getRepositoryRoot: [],
-    getRemoteUrls: [],
     getRemotes: [],
     getCurrentBranch: [],
     getBranchNames: [],
@@ -184,6 +198,7 @@ export class InMemoryGit implements GitPort {
     deleteRemoteBranch: [],
     getRemoteTags: [],
     getRemoteBranchSha: [],
+    readFileAtRef: [],
     resolveRef: [],
     isAncestor: [],
     getFirstParentCommits: [],
@@ -227,21 +242,25 @@ export class InMemoryGit implements GitPort {
 
   async getRepositoryRoot(cwd: string): Promise<string | null> {
     this.calls.getRepositoryRoot.push(cwd);
+    if (this.rootError !== null) {
+      throw new Error(this.rootError);
+    }
     return this.root;
-  }
-
-  async getRemoteUrls(cwd: string): Promise<string[]> {
-    this.calls.getRemoteUrls.push(cwd);
-    return [...this.remoteUrls];
   }
 
   async getRemotes(cwd: string): Promise<GitRemote[]> {
     this.calls.getRemotes.push(cwd);
+    if (this.remotesError !== null) {
+      throw new Error(this.remotesError);
+    }
     return this.remotes.map((remote) => ({ ...remote }));
   }
 
   async getCurrentBranch(cwd: string): Promise<string | null> {
     this.calls.getCurrentBranch.push(cwd);
+    if (this.currentBranchError !== null) {
+      throw new Error(this.currentBranchError);
+    }
     return this.currentBranch;
   }
 
@@ -262,16 +281,25 @@ export class InMemoryGit implements GitPort {
 
   async isWorkingTreeClean(cwd: string): Promise<boolean> {
     this.calls.isWorkingTreeClean.push(cwd);
+    if (this.workingTreeCleanError !== null) {
+      throw new Error(this.workingTreeCleanError);
+    }
     return this.workingTreeClean;
   }
 
   async isFileTracked(cwd: string, relativePath: string): Promise<boolean> {
     this.calls.isFileTracked.push({ cwd, path: relativePath });
+    if (this.trackedError !== null) {
+      throw new Error(this.trackedError);
+    }
     return this.trackedFiles.has(relativePath);
   }
 
   async isFileCommittedClean(cwd: string, relativePath: string): Promise<boolean> {
     this.calls.isFileCommittedClean.push({ cwd, path: relativePath });
+    if (this.committedCleanError !== null) {
+      throw new Error(this.committedCleanError);
+    }
     return this.trackedFiles.has(relativePath) && !this.dirtyFiles.has(relativePath);
   }
 
@@ -323,6 +351,18 @@ export class InMemoryGit implements GitPort {
       throw new Error(this.remoteBranchShaError);
     }
     return this.refs.get(`refs/remotes/${remote}/${branch}`) ?? null;
+  }
+
+  setFileAtRef(ref: string, relativePath: string, content: string): void {
+    this.filesAtRef.set(`${ref}:${relativePath}`, content);
+  }
+
+  async readFileAtRef(cwd: string, ref: string, relativePath: string): Promise<string | null> {
+    this.calls.readFileAtRef.push({ cwd, ref, path: relativePath });
+    if (this.readFileAtRefError !== null) {
+      throw new Error(this.readFileAtRefError);
+    }
+    return this.filesAtRef.get(`${ref}:${relativePath}`) ?? null;
   }
 
   async resolveRef(cwd: string, ref: string): Promise<string | null> {

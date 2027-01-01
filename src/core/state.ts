@@ -130,8 +130,27 @@ function isSeparatorRow(cells: string[]): boolean {
 export function parseBacklog(text: string): ParseBacklogResult {
   const lines = text.split(/\r?\n/);
   const headers: Array<{ lineIndex: number; indexes: Record<string, number> }> = [];
+  let fence: { char: "`" | "~"; length: number } | null = null;
   for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
-    const cells = splitTableRow(lines[lineIndex] as string);
+    const line = lines[lineIndex] as string;
+    if (fence !== null) {
+      const closePattern = new RegExp(`^[ ]{0,3}${fence.char}{${fence.length},}[ \\t]*$`);
+      if (closePattern.test(line)) {
+        fence = null;
+      }
+      continue;
+    }
+    const openMatch = /^[ ]{0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (openMatch !== null) {
+      const marker = openMatch[1] as string;
+      const rest = openMatch[2] as string;
+      const char = marker[0] as "`" | "~";
+      if (char === "~" || !rest.includes("`")) {
+        fence = { char, length: marker.length };
+        continue;
+      }
+    }
+    const cells = splitTableRow(line);
     if (cells === null) continue;
     const indexes = columnIndexes(cells);
     if (indexes !== null) {

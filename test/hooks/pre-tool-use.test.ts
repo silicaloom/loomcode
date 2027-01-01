@@ -283,6 +283,58 @@ describe("PreToolUse hook entrypoint", () => {
     },
   );
 
+  it(
+    "expands dangling intermediate directory symlinks and fails closed on symlink cycles",
+    { skip: process.platform === "win32" },
+    async () => {
+      const dir = await makeTempDir();
+      dirs.push(dir);
+      await initGitRepo(dir);
+      const protectedLink = join(dir, "link-protected");
+      await symlink(join(dir, ".loomcode", "nonexistent"), protectedLink);
+      const denied = await runHook(
+        dir,
+        JSON.stringify({
+          cwd: dir,
+          tool_name: "Write",
+          tool_input: { file_path: join(protectedLink, "evidence.json"), content: "{}" },
+        }),
+      );
+      assert.equal(denied.code, 0);
+      assert.match(denied.stdout, /"permissionDecision":"deny"/);
+
+      const safeLink = join(dir, "link-docs");
+      await symlink(join(dir, "docs", "nonexistent"), safeLink);
+      const allowed = await runHook(
+        dir,
+        JSON.stringify({
+          cwd: dir,
+          tool_name: "Write",
+          tool_input: { file_path: join(safeLink, "note.md"), content: "# ok" },
+        }),
+      );
+      assert.equal(allowed.code, 0);
+      assert.equal(allowed.stdout, "");
+
+      const loopA = join(dir, "loop-a");
+      const loopB = join(dir, "loop-b");
+      await symlink(loopB, loopA);
+      await symlink(loopA, loopB);
+      for (const filePath of [join(loopA, "file.txt"), loopA]) {
+        const cycled = await runHook(
+          dir,
+          JSON.stringify({
+            cwd: dir,
+            tool_name: "Write",
+            tool_input: { file_path: filePath, content: "{}" },
+          }),
+        );
+        assert.equal(cycled.code, 0);
+        assert.match(cycled.stdout, /"permissionDecision":"deny"/, filePath);
+      }
+    },
+  );
+
   it("protects nested repositories when the payload cwd is inside another Git repository", async () => {
     const outer = await makeTempDir();
     dirs.push(outer);

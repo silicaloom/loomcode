@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
-import { chmod, mkdir, writeFile } from "node:fs/promises";
+import { chmod, mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { GitCli } from "../../src/adapters/git-cli.ts";
 import { initGitRepo, makeTempDir, removeTempDir, runGit } from "../helpers/temp.ts";
@@ -200,7 +200,7 @@ describe("adapters/git-cli", () => {
     const dir = await makeTempDir();
     dirs.push(dir);
     const git = new GitCli();
-    assert.equal(await git.getCurrentBranch(dir), null);
+    await assert.rejects(git.getCurrentBranch(dir));
     await assert.rejects(git.getBranchNames(dir));
     await assert.rejects(git.fetchRemote(dir, "origin"));
     await assert.rejects(git.isWorkingTreeClean(dir));
@@ -234,26 +234,6 @@ describe("adapters/git-cli", () => {
     await mkdir(nested, { recursive: true });
     const root = await new GitCli().getRepositoryRoot(nested);
     assert.equal(root, dir);
-  });
-
-  it("lists remote URLs from the repository", async () => {
-    const dir = await makeTempDir();
-    dirs.push(dir);
-    await initGitRepo(dir);
-    const git = new GitCli();
-    assert.deepEqual(await git.getRemoteUrls(dir), []);
-
-    const first = "https://github.com/acme/demo.git";
-    const second = "git@github.com:acme/other.git";
-    assert.equal((await runGit(["remote", "add", "origin", first], dir)).code, 0);
-    assert.equal((await runGit(["remote", "add", "upstream", second], dir)).code, 0);
-    assert.deepEqual((await git.getRemoteUrls(dir)).sort(), [first, second].sort());
-  });
-
-  it("rejects when git cannot list remotes outside a repository", async () => {
-    const dir = await makeTempDir();
-    dirs.push(dir);
-    await assert.rejects(new GitCli().getRemoteUrls(dir));
   });
 
   it("lists configured remotes with separate push URLs", async () => {
@@ -702,5 +682,29 @@ describe("adapters/git-cli", () => {
     const outside = await makeTempDir();
     dirs.push(outside);
     await assert.rejects(git.syncBranchFromRemote(outside, "origin", "main"));
+  });
+
+  it("reads regular committed files at a ref and returns null for missing or non-file entries", async () => {
+    const dir = await makeCommittedRepo();
+    await mkdir(join(dir, "docs"), { recursive: true });
+    await writeFile(join(dir, "docs", "note.md"), "# Note\n");
+    if (process.platform !== "win32") {
+      await symlink("file.txt", join(dir, "link.txt"));
+    }
+    assert.equal((await runGit(["add", "."], dir)).code, 0);
+    assert.equal((await runGit(["commit", "-q", "-m", "add entries"], dir)).code, 0);
+
+    const git = new GitCli();
+    assert.equal(await git.readFileAtRef(dir, "HEAD", "docs/note.md"), "# Note\n");
+    assert.equal(await git.readFileAtRef(dir, "HEAD", "missing.txt"), null);
+    assert.equal(await git.readFileAtRef(dir, "HEAD", "docs"), null);
+    if (process.platform !== "win32") {
+      assert.equal(await git.readFileAtRef(dir, "HEAD", "link.txt"), null);
+    }
+    await assert.rejects(git.readFileAtRef(dir, "refs/heads/no-such-branch", "file.txt"));
+
+    const outside = await makeTempDir();
+    dirs.push(outside);
+    await assert.rejects(git.readFileAtRef(outside, "HEAD", "file.txt"));
   });
 });

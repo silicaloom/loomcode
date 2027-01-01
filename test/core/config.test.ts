@@ -109,6 +109,19 @@ describe("core/config", () => {
       [{ ...validConfig, secretScan: "true" }, /secretScan/],
       [{ ...validConfig, versionFiles: "package.json" }, /versionFiles/],
       [{ ...validConfig, versionFiles: [1] }, /versionFiles/],
+      [{ ...validConfig, versionFiles: [""] }, /versionFiles\[0\]/],
+      [{ ...validConfig, versionFiles: ["   "] }, /versionFiles\[0\]/],
+      [{ ...validConfig, versionFiles: [" package.json"] }, /versionFiles\[0\]/],
+      [{ ...validConfig, versionFiles: ["/package.json"] }, /versionFiles\[0\]/],
+      [{ ...validConfig, versionFiles: ["C:/package.json"] }, /versionFiles\[0\]/],
+      [{ ...validConfig, versionFiles: ["../package.json"] }, /versionFiles\[0\]/],
+      [{ ...validConfig, versionFiles: ["a/../b"] }, /versionFiles\[0\]/],
+      [{ ...validConfig, versionFiles: ["./package.json"] }, /versionFiles\[0\]/],
+      [{ ...validConfig, versionFiles: ["dir/"] }, /versionFiles\[0\]/],
+      [{ ...validConfig, versionFiles: ["a//b"] }, /versionFiles\[0\]/],
+      [{ ...validConfig, versionFiles: ["dir\\package.json"] }, /versionFiles\[0\]/],
+      [{ ...validConfig, versionFiles: ["pkg\n.json"] }, /versionFiles\[0\]/],
+      [{ ...validConfig, versionFiles: ["package.json", "package.json"] }, /duplicate/i],
       [{ ...validConfig, initialVersion: "1.0.0" }, /initialVersion/],
       [{ ...validConfig, initialVersion: "v1.0" }, /initialVersion/],
       [{ ...validConfig, initialVersion: "v1.0.0-beta.1" }, /initialVersion/],
@@ -186,6 +199,10 @@ describe("core/config", () => {
     for (const config of [
       { ...validConfig, coverageTarget: 0 },
       { ...validConfig, coverageTarget: 100 },
+      {
+        ...validConfig,
+        versionFiles: [".claude-plugin/plugin.json", "crates/app/Cargo.toml", "VERSION"],
+      },
       { ...validConfig, initialVersion: "v10.20.30" },
     ]) {
       assert.equal(parseConfig(JSON.stringify(config)).ok, true);
