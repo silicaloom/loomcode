@@ -401,9 +401,11 @@ export async function openReviewRound(
 
   const packetPath = `${packetDir}/packet.md`;
   const diffPath = `${packetDir}/changes.diff`;
+  const packetPathFor = (path: string): string =>
+    PLANNING_CONTEXT_SET.has(path) ? `${packetDir}/${path}` : path;
   const snapshots = contextFiles
     .filter((file) => PLANNING_CONTEXT_SET.has(file.path))
-    .map((file) => ({ path: `${packetDir}/${file.path}`, content: file.content }));
+    .map((file) => ({ path: packetPathFor(file.path), content: file.content }));
   for (const relativePath of [
     packetPath,
     diffPath,
@@ -415,9 +417,7 @@ export async function openReviewRound(
   const packetFiles = [
     packetPath,
     diffPath,
-    ...contextFiles.map((file) =>
-      PLANNING_CONTEXT_SET.has(file.path) ? `${packetDir}/${file.path}` : file.path,
-    ),
+    ...contextFiles.map((file) => packetPathFor(file.path)),
   ];
   let packet: string;
   try {
