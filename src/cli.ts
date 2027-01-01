@@ -6,7 +6,7 @@ import { ProcessNode } from "./adapters/process-node.ts";
 import { GitCli } from "./adapters/git-cli.ts";
 import { approveProject, checkApproval } from "./app/approve.ts";
 import { initProject } from "./app/init.ts";
-import { openStoryPullRequest } from "./app/pr.ts";
+import { openDocsPullRequest, openStoryPullRequest } from "./app/pr.ts";
 import { pushBranch } from "./app/push.ts";
 import { startStory, type StoryOptions } from "./app/story.ts";
 import { verifyRedStory, verifyStory } from "./app/verify.ts";
@@ -23,8 +23,8 @@ const USAGE = [
   "  story            Start the next backlog story on a task branch",
   "  verify           Run configured checks on a clean tree and record evidence",
   "  verify --red     Run only test checks and record failing red-test evidence",
-  "  push             Run the pre-push secret scan and push the story branch",
-  "  pr               Open or update the story pull request with notes and evidence",
+  "  push             Run the pre-push secret scan and push the story or docs branch",
+  "  pr               Open or update the story pull request with notes and evidence, or a docs-only pull request with --docs",
   "",
   "Verify options:",
   "  --red    Run only test checks and record failing red-test evidence (TDD red phase)",
@@ -38,6 +38,7 @@ const USAGE = [
   "",
   "PR options:",
   "  --notes-file <path|->    Implementation notes and acceptance criteria mapping",
+  "  --docs                   Open or update a docs-only pull request (no notes, evidence, or review)",
 ].join("\n");
 
 type CheckArgResult = { ok: true; check: CheckInput } | { ok: false; error: string };
@@ -344,12 +345,23 @@ async function runPush(args: string[]): Promise<number> {
   return 0;
 }
 
-function parsePrArgs(
-  args: string[],
-): { ok: true; notesFile: string } | { ok: false; error: string } {
+type ParsedPrArgs =
+  | { ok: true; mode: "story"; notesFile: string }
+  | { ok: true; mode: "docs" }
+  | { ok: false; error: string };
+
+function parsePrArgs(args: string[]): ParsedPrArgs {
   let notesFile: string | undefined;
+  let docs = false;
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
+    if (arg === "--docs") {
+      if (docs) {
+        return { ok: false, error: "Duplicate option: --docs" };
+      }
+      docs = true;
+      continue;
+    }
     if (arg !== "--notes-file") {
       return { ok: false, error: `Unknown option: ${arg}` };
     }
@@ -363,10 +375,16 @@ function parsePrArgs(
     notesFile = value;
     index += 1;
   }
-  if (notesFile === undefined) {
-    return { ok: false, error: "Missing required option: --notes-file <path|->" };
+  if (docs && notesFile !== undefined) {
+    return { ok: false, error: "Cannot combine --docs with --notes-file" };
   }
-  return { ok: true, notesFile };
+  if (docs) {
+    return { ok: true, mode: "docs" };
+  }
+  if (notesFile === undefined) {
+    return { ok: false, error: "Missing required option: --notes-file <path|-> or --docs" };
+  }
+  return { ok: true, mode: "story", notesFile };
 }
 
 async function readNotes(notesFile: string): Promise<string> {
@@ -385,6 +403,27 @@ async function runPr(args: string[]): Promise<number> {
   if (!parsedArgs.ok) {
     process.stderr.write(`Error: ${parsedArgs.error}\n${USAGE}\n`);
     return 1;
+  }
+
+  if (parsedArgs.mode === "docs") {
+    const result = await openDocsPullRequest(
+      { fs: new FsNode(), git: new GitCli(), github: new GhCli() },
+      process.cwd(),
+    );
+    if (!result.ok) {
+      process.stderr.write(`Error: ${result.message}\n`);
+      return 1;
+    }
+    const label = result.action === "created" ? "Created" : "Updated";
+    const lines = [
+      `${label} pull request #${result.number}: ${result.url}`,
+      `  repository ${result.repository} (${result.remote})`,
+      `  ${result.head} -> ${result.base}`,
+      `  commit ${result.commit}`,
+      ...result.warnings.map((warning) => `  warning: ${warning}`),
+    ];
+    process.stdout.write(`${lines.join("\n")}\n`);
+    return 0;
   }
 
   let notes: string;

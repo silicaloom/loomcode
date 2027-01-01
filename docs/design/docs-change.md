@@ -70,7 +70,7 @@ deterministic docs PR title/body.
   `-` and `_` runs collapse to single spaces.
 - `renderDocsPullRequestBody(paths)` re-validates paths, then renders a fixed
   Summary, a Changed files list, and (only when planning docs are touched) an
-  Approval impact section ending with the `/loomcode/approve` reminder. It
+  Approval impact section ending with the `/loomcode:approve` reminder. It
   contains no timestamps or environment data, so the same paths always render
   the same bytes and idempotent re-runs update the same PR with stable content.
 

@@ -163,7 +163,7 @@ request #N: URL` or `Updated pull request #N: URL` plus repository, branch,
   `.loomcode/state.json`, and does not require notes, checks, verification, or
   red-test evidence.
 - The changed paths come from `getChangedPaths(refs/remotes/<remote>/<base>,
-  HEAD)` (merge-base diff). `core/docs-change` validates them as non-empty and
+HEAD)` (merge-base diff). `core/docs-change` validates them as non-empty and
   docs-only, deduplicates and sorts them. The remote docs branch tip must
   equal `HEAD` (otherwise run `loomcode push`). The PR is created or updated
   idempotently for `(head: docs branch, base)` through the existing
