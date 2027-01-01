@@ -9,12 +9,13 @@ plugin source is plain TypeScript under `src/`, run directly by Node.js >= 24
 - `.claude-plugin/` — plugin and marketplace manifests plus the 512x512 icon.
 - `commands/`, `skills/`, `agents/`, `hooks/` — Claude Code extension surfaces.
   Only the surfaces required by the current story exist.
-- `src/core/` — pure domain rules (config model, URL/remote checks, later
-  hashes, state derivation, evidence schemas, secret scan, versions). No I/O
-  and no `node:fs`, `node:child_process` or `process` access.
+- `src/core/` — pure domain rules (config model, URL/remote checks, hashes,
+  approval, approval guard, versions, state derivation, evidence schemas,
+  secret scan, PR body rendering). No I/O and no `node:fs`,
+  `node:child_process` or `process` access.
 - `src/ports/` — narrow interfaces for external effects (filesystem, Git,
-  later GitHub, process, clock). Ports may only type-import `src/core/`.
-- `src/adapters/` — concrete port implementations (`fs-node`, `git-cli`, later
+  GitHub, process, clock). Ports may only type-import `src/core/`.
+- `src/adapters/` — concrete port implementations (`fs-node`, `git-cli`,
   `gh-cli`, `process-node`, `clock-system`).
 - `src/app/` — use cases orchestrating ports and core; plain data in and out.
 - `src/cli.ts` — the single CLI entrypoint for agent-invoked plugin commands:

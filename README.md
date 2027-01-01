@@ -12,6 +12,9 @@ target repository's own check commands are recorded as opaque shell commands.
 - Node.js >= 24 (LoomCode runs TypeScript source directly with native type
   stripping; there is no build step and no runtime dependency install).
 - Git and the GitHub CLI (`gh`) for target-project workflows.
+- Target repositories must be hosted on `github.com` (standard HTTPS or SSH
+  URLs) with merge commits enabled (LoomCode merges approval, story, and release
+  pull requests using `--merge --match-head-commit`).
 - Claude Code >= 2.1.305 for `claude plugin validate --strict --profile directory`.
 
 ## Installation
