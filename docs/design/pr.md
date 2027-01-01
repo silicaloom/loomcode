@@ -13,9 +13,10 @@ inlined verification evidence summary.
   pull request targeting the recorded `release/vX.Y.Z` branch. It does not merge
   the pull request, does not start review, and does not run verification or push
   itself; those steps stay separate.
-- Docs-only PRs (`loomcode pr --docs`, Story 10) are not implemented here. The
-  `--docs` option is rejected as an unknown option. The PR body/evidence
-  rendering is kept as a pure module so Story 10 can reuse it if needed.
+- Docs-only PRs (`loomcode pr --docs`, Story 10) are implemented in the same
+  `app/pr` module through `openDocsPullRequest`; see the "`pr --docs` (Story
+  10)" section below. Story PR body/evidence rendering keeps using
+  `core/pr-body` unchanged.
 - `loomcode pr` never writes `.loomcode/` or Git state. Re-running it after a
   failed GitHub create or update is safe: an existing open pull request for the
   story branch -> release branch is updated in place instead of creating a
@@ -150,6 +151,35 @@ base: releaseBranch })`; when none exists it calls `createPullRequest` with
 head, base, title, commit, configHash }` and the CLI prints `Created pull
 request #N: URL` or `Updated pull request #N: URL` plus repository, branch,
   commit, and config hash. Failures print `Error: ...` and exit 1.
+
+## `pr --docs` (Story 10)
+
+- `openDocsPullRequest(deps, cwd)` shares `app/docs-gate` with docs pushes:
+  no active story, no in-progress release run, current branch matching
+  `docs/*`, clean working tree, resolvable `HEAD`, valid config (no configured
+  checks required), unique GitHub remote/repository, and a base branch derived
+  from Git refs after fetch (`release/vX.Y.Z` when a unique one exists,
+  otherwise `main`). It does not read or write `.loomcode/evidence/` or
+  `.loomcode/state.json`, and does not require notes, checks, verification, or
+  red-test evidence.
+- The changed paths come from `getChangedPaths(refs/remotes/<remote>/<base>,
+  HEAD)` (merge-base diff). `core/docs-change` validates them as non-empty and
+  docs-only, deduplicates and sorts them. The remote docs branch tip must
+  equal `HEAD` (otherwise run `loomcode push`). The PR is created or updated
+  idempotently for `(head: docs branch, base)` through the existing
+  `GitHubPort` methods; any Git/GitHub/FS failure fails closed before or
+  during GitHub access without duplicating a PR.
+- Title is deterministic from the branch name: `docs/<name>` becomes
+  `Docs: <name with '-' and '_' collapsed to spaces>`. Body is deterministic
+  from the validated paths: a Summary section stating the developer merges
+  docs PRs, a Changed files list with inline-code-rendered paths, and an
+  Approval impact section only when an approval-locked planning doc
+  (`docs/requirements.md`, `docs/architecture.md`, `docs/backlog.md`) is
+  touched. No timestamp is included, so re-rendering produces identical bytes.
+- When planning docs are touched the result carries a warning (printed by the
+  CLI and also reflected in the body): merging the PR makes approval stale and
+  `/loomcode:approve` is required before starting the next story. The command
+  still succeeds; the warning is advisory. The CLI never merges docs PRs.
 
 ## CLI and tests
 

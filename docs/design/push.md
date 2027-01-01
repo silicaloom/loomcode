@@ -15,9 +15,9 @@ guard: scanning lines added by a story branch before pushing it.
   push proceeds with no diff query and no release-branch requirement, only
   after approval of the current config is confirmed (see `app/push`), and the
   CLI reports the scan as disabled.
-- Story 8 pushes the active story branch only. Documentation branches (R5.9)
-  will reuse the same `app/push` scan when Story 10 introduces `loomcode pr
---docs`; no docs-branch handling is added here.
+- Story 8 pushes the active story branch only. Story 10 extends `app/push`
+  to also push `docs/*` branches when no story is in progress (R5.9); see the
+  "Docs branches (Story 10)" section below.
 - Pushing does not record evidence, does not use a clock, and does not write
   `.loomcode/`; the diff and findings are reported only on stdout/stderr.
   No Git hook is installed; the CLI is the single push path used by the
@@ -124,6 +124,34 @@ guard: scanning lines added by a story branch before pushing it.
 - Success returns `{ root, remote, branch, scan: "enabled" | "disabled" }`;
   the CLI prints `Pushed <branch> to <remote>` and the scan status. Blocked
   pushes exit 1 with `Push blocked: ...` on stderr.
+
+## Docs branches (Story 10)
+
+- `pushBranch` routes on `.loomcode/state.json`: an active story keeps the
+  story path unchanged; with `activeStory: null` the docs path runs
+  `app/docs-gate`. A non-`docs/*` branch with no active story fails with a
+  message that names both "No active story" and the `docs/*` branch
+  requirement, so the story-loop error wording stays recognizable.
+- `app/docs-gate` resolves the repository root, state (no active story, no
+  in-progress release run), current branch (`docs/<name>` matching
+  `^docs/[A-Za-z0-9][A-Za-z0-9._-]*$`, no detached HEAD), clean working tree,
+  `HEAD`, valid `loomcode.config.json`, the unique GitHub remote/repository,
+  fetches the remote, derives the active base branch with
+  `findActiveReleaseBranch` over local plus remote-tracking branches after the
+  fetch (a unique `release/vX.Y.Z`, otherwise `main`; multiple release
+  branches fail closed), and requires the base to exist on the remote as
+  `refs/remotes/<remote>/<base>`. The state's `releaseBranch` cache is never
+  used as the docs base, and no state is written.
+- With `secretScan` enabled the docs branch is scanned over
+  `getDiff(refs/remotes/<remote>/<base>, refs/heads/<docs branch>)` (the same
+  merge-base diff shape as story pushes), so added lines relative to `main` or
+  the active release branch are scanned and findings block the push without
+  echoing the secret. With `secretScan` disabled the approval record must be
+  `approved` for the current config and planning docs; the greenfield Walking
+  Skeleton exception does not apply to docs branches. Docs pushes do not
+  validate the docs-only path allowlist; that gate belongs to `loomcode pr
+--docs` so a docs branch can be pushed for inspection and the PR is refused
+  when it is not docs-only.
 
 ## CLI and tests
 
