@@ -183,6 +183,54 @@ async function determinePushRoute(
   return { ok: true, mode: stateResult.state.activeStory !== null ? "story" : "docs" };
 }
 
+async function requireApprovedForDisabledScan(
+  deps: PushDeps,
+  root: string,
+): Promise<{ ok: true } | PushFailure> {
+  const loaded = await loadPushApproval(deps, root);
+  if (!loaded.ok) return loaded;
+  if (loaded.approval.status !== "approved") {
+    return disabledScanApprovalFailure(loaded.approval);
+  }
+  return { ok: true };
+}
+
+async function scanBranchDiff(
+  git: GitPort,
+  root: string,
+  baseRef: string,
+  headRef: string,
+): Promise<PushFailure | null> {
+  let diff: string;
+  try {
+    diff = await git.getDiff(root, baseRef, headRef);
+  } catch (error) {
+    return fail(`Cannot scan the branch diff: ${errorDetail(error)}`);
+  }
+  const findings = scanDiff(diff);
+  if (findings.length > 0) {
+    return fail(
+      `Push blocked: secret scan found ${findings.length} potential secret(s) in added lines: ${formatFindings(findings)}. Remove the secret or disable secretScan in ${CONFIG_FILE}.`,
+      findings,
+    );
+  }
+  return null;
+}
+
+async function pushSelectedBranch(
+  git: GitPort,
+  root: string,
+  remoteName: string,
+  branch: string,
+): Promise<PushFailure | null> {
+  try {
+    await git.pushBranch(root, remoteName, branch);
+  } catch (error) {
+    return fail(`git push ${remoteName} ${branch} failed: ${errorDetail(error)}`);
+  }
+  return null;
+}
+
 async function pushDocsBranch(deps: PushDeps, cwd: string): Promise<PushResult> {
   const { git } = deps;
   const gate = await loadDocsGate(deps, cwd, {
@@ -195,38 +243,25 @@ async function pushDocsBranch(deps: PushDeps, cwd: string): Promise<PushResult> 
   const { root, branch, remote, baseRef, config } = gate;
 
   if (!config.secretScan) {
-    const loaded = await loadPushApproval(deps, root);
-    if (!loaded.ok) return loaded;
-    if (loaded.approval.status !== "approved") {
-      return disabledScanApprovalFailure(loaded.approval);
-    }
+    const approval = await requireApprovedForDisabledScan(deps, root);
+    if (!approval.ok) return approval;
   }
 
-  let scan: "enabled" | "disabled" = "disabled";
   if (config.secretScan) {
-    scan = "enabled";
-    let diff: string;
-    try {
-      diff = await git.getDiff(root, baseRef, `refs/heads/${branch}`);
-    } catch (error) {
-      return fail(`Cannot scan the branch diff: ${errorDetail(error)}`);
-    }
-    const findings = scanDiff(diff);
-    if (findings.length > 0) {
-      return fail(
-        `Push blocked: secret scan found ${findings.length} potential secret(s) in added lines: ${formatFindings(findings)}. Remove the secret or disable secretScan in ${CONFIG_FILE}.`,
-        findings,
-      );
-    }
+    const blocked = await scanBranchDiff(git, root, baseRef, `refs/heads/${branch}`);
+    if (blocked !== null) return blocked;
   }
 
-  try {
-    await git.pushBranch(root, remote.name, branch);
-  } catch (error) {
-    return fail(`git push ${remote.name} ${branch} failed: ${errorDetail(error)}`);
-  }
+  const pushFailure = await pushSelectedBranch(git, root, remote.name, branch);
+  if (pushFailure !== null) return pushFailure;
 
-  return { ok: true, root, remote: remote.name, branch, scan };
+  return {
+    ok: true,
+    root,
+    remote: remote.name,
+    branch,
+    scan: config.secretScan ? "enabled" : "disabled",
+  };
 }
 
 export async function pushBranch(deps: PushDeps, cwd: string): Promise<PushResult> {
@@ -268,34 +303,29 @@ export async function pushBranch(deps: PushDeps, cwd: string): Promise<PushResul
   }
   const remoteName = selectedRemote.remote.name;
 
-  let scan: "enabled" | "disabled" = "disabled";
   if (config.secretScan) {
-    scan = "enabled";
     if (releaseBranch === null) {
       return fail(
         "Cannot scan the branch diff: no release branch is recorded in .loomcode/state.json.",
       );
     }
-    let diff: string;
-    try {
-      diff = await git.getDiff(root, `refs/heads/${releaseBranch}`, `refs/heads/${storyBranch}`);
-    } catch (error) {
-      return fail(`Cannot scan the branch diff: ${errorDetail(error)}`);
-    }
-    const findings = scanDiff(diff);
-    if (findings.length > 0) {
-      return fail(
-        `Push blocked: secret scan found ${findings.length} potential secret(s) in added lines: ${formatFindings(findings)}. Remove the secret or disable secretScan in ${CONFIG_FILE}.`,
-        findings,
-      );
-    }
+    const blocked = await scanBranchDiff(
+      git,
+      root,
+      `refs/heads/${releaseBranch}`,
+      `refs/heads/${storyBranch}`,
+    );
+    if (blocked !== null) return blocked;
   }
 
-  try {
-    await git.pushBranch(root, remoteName, storyBranch);
-  } catch (error) {
-    return fail(`git push ${remoteName} ${storyBranch} failed: ${errorDetail(error)}`);
-  }
+  const pushFailure = await pushSelectedBranch(git, root, remoteName, storyBranch);
+  if (pushFailure !== null) return pushFailure;
 
-  return { ok: true, root, remote: remoteName, branch: storyBranch, scan };
+  return {
+    ok: true,
+    root,
+    remote: remoteName,
+    branch: storyBranch,
+    scan: config.secretScan ? "enabled" : "disabled",
+  };
 }

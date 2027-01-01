@@ -70,6 +70,58 @@ function fail(message: string): PrFailure {
   return { ok: false, message };
 }
 
+interface PullRequestUpsert {
+  repository: string;
+  head: string;
+  base: string;
+  title: string;
+  body: string;
+}
+
+type PullRequestUpsertResult =
+  { ok: true; action: "created" | "updated"; number: number; url: string } | PrFailure;
+
+async function upsertPullRequest(
+  github: GitHubPort,
+  root: string,
+  request: PullRequestUpsert,
+): Promise<PullRequestUpsertResult> {
+  let existing;
+  try {
+    existing = await github.findOpenPullRequest(root, {
+      repository: request.repository,
+      head: request.head,
+      base: request.base,
+    });
+  } catch (error) {
+    return fail(`Cannot query pull requests for ${request.repository}: ${errorDetail(error)}`);
+  }
+
+  if (existing === null) {
+    let created;
+    try {
+      created = await github.createPullRequest(root, request);
+    } catch (error) {
+      return fail(
+        `Cannot create pull request for ${request.head} -> ${request.base}: ${errorDetail(error)}`,
+      );
+    }
+    return { ok: true, action: "created", number: created.number, url: created.url };
+  }
+
+  try {
+    await github.updatePullRequest(root, {
+      repository: request.repository,
+      number: existing.number,
+      title: request.title,
+      body: request.body,
+    });
+  } catch (error) {
+    return fail(`Cannot update pull request #${existing.number}: ${errorDetail(error)}`);
+  }
+  return { ok: true, action: "updated", number: existing.number, url: existing.url };
+}
+
 export async function openStoryPullRequest(
   deps: PrDeps,
   cwd: string,
@@ -175,46 +227,15 @@ export async function openStoryPullRequest(
     configHash,
   });
 
-  let existing;
-  try {
-    existing = await github.findOpenPullRequest(root, {
-      repository,
-      head: storyBranch,
-      base: releaseBranch,
-    });
-  } catch (error) {
-    return fail(`Cannot query pull requests for ${repository}: ${errorDetail(error)}`);
-  }
-
-  if (existing === null) {
-    let created;
-    try {
-      created = await github.createPullRequest(root, {
-        repository,
-        head: storyBranch,
-        base: releaseBranch,
-        title,
-        body,
-      });
-    } catch (error) {
-      return fail(
-        `Cannot create pull request for ${storyBranch} -> ${releaseBranch}: ${errorDetail(error)}`,
-      );
-    }
-    return success("created", created.number, created.url);
-  }
-
-  try {
-    await github.updatePullRequest(root, {
-      repository,
-      number: existing.number,
-      title,
-      body,
-    });
-  } catch (error) {
-    return fail(`Cannot update pull request #${existing.number}: ${errorDetail(error)}`);
-  }
-  return success("updated", existing.number, existing.url);
+  const opened = await upsertPullRequest(github, root, {
+    repository,
+    head: storyBranch,
+    base: releaseBranch,
+    title,
+    body,
+  });
+  if (!opened.ok) return opened;
+  return success(opened.action, opened.number, opened.url);
 }
 
 export async function openDocsPullRequest(deps: PrDeps, cwd: string): Promise<DocsPrResult> {
@@ -290,44 +311,13 @@ export async function openDocsPullRequest(deps: PrDeps, cwd: string): Promise<Do
     warnings,
   });
 
-  let existing;
-  try {
-    existing = await github.findOpenPullRequest(root, {
-      repository,
-      head: branch,
-      base: baseBranch,
-    });
-  } catch (error) {
-    return fail(`Cannot query pull requests for ${repository}: ${errorDetail(error)}`);
-  }
-
-  if (existing === null) {
-    let created;
-    try {
-      created = await github.createPullRequest(root, {
-        repository,
-        head: branch,
-        base: baseBranch,
-        title,
-        body,
-      });
-    } catch (error) {
-      return fail(
-        `Cannot create pull request for ${branch} -> ${baseBranch}: ${errorDetail(error)}`,
-      );
-    }
-    return success("created", created.number, created.url);
-  }
-
-  try {
-    await github.updatePullRequest(root, {
-      repository,
-      number: existing.number,
-      title,
-      body,
-    });
-  } catch (error) {
-    return fail(`Cannot update pull request #${existing.number}: ${errorDetail(error)}`);
-  }
-  return success("updated", existing.number, existing.url);
+  const opened = await upsertPullRequest(github, root, {
+    repository,
+    head: branch,
+    base: baseBranch,
+    title,
+    body,
+  });
+  if (!opened.ok) return opened;
+  return success(opened.action, opened.number, opened.url);
 }
