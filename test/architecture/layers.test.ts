@@ -66,7 +66,10 @@ describe("architecture layer rules", () => {
       "src/app/docs-gate.ts",
       "src/core/pr-body.ts",
       "src/app/pr.ts",
+      "src/core/review-packet.ts",
+      "src/app/review.ts",
       "src/hooks/claude-code/pre-tool-use.ts",
+      "src/hooks/claude-code/subagent-stop.ts",
       "src/cli.ts",
     ]) {
       assert.ok(files.has(required), `expected ${required} to exist`);

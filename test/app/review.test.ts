@@ -604,7 +604,7 @@ describe("app/review recordReviewVerdict", () => {
           agentType: REVIEWER_AGENT_TYPE,
           message: verdictMessage({ storyId: 12 }),
         },
-        regex: /story 11, expected 12/i,
+        regex: /story 12, expected 11/i,
       },
       {
         input: {
@@ -612,7 +612,7 @@ describe("app/review recordReviewVerdict", () => {
           agentType: REVIEWER_AGENT_TYPE,
           message: verdictMessage({ round: 2 }),
         },
-        regex: /round 1, expected 2/i,
+        regex: /round 2, expected 1/i,
       },
       {
         input: {

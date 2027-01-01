@@ -563,6 +563,7 @@ export async function startStory(
       branch: taskBranch,
     },
     releaseRun: null,
+    reviewRound: null,
   };
   const written = await writeStateFile(fs, root, nextState);
   if (!written.ok) {

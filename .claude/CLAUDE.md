@@ -11,8 +11,8 @@ plugin source is plain TypeScript under `src/`, run directly by Node.js >= 24
   Only the surfaces required by the current story exist.
 - `src/core/` — pure domain rules (config model, URL/remote checks, hashes,
   approval, approval guard, versions, state derivation, evidence schemas,
-  secret scan, PR body rendering). No I/O and no `node:fs`,
-  `node:child_process` or `process` access.
+  secret scan, PR body rendering, review packet rendering). No I/O and no
+  `node:fs`, `node:child_process` or `process` access.
 - `src/ports/` — narrow interfaces for external effects (filesystem, Git,
   GitHub, process, clock). Ports may only type-import `src/core/`.
 - `src/adapters/` — concrete port implementations (`fs-node`, `git-cli`,
@@ -21,9 +21,10 @@ plugin source is plain TypeScript under `src/`, run directly by Node.js >= 24
 - `src/cli.ts` — the single CLI entrypoint for agent-invoked plugin commands:
   `node "${CLAUDE_PLUGIN_ROOT}/src/cli.ts" <command>`.
 - `src/hooks/claude-code/` — Claude Code hook entrypoints invoked by
-  `hooks/hooks.json` (currently the `PreToolUse` path guard). Entrypoints may
-  import adapters, core, Node built-ins and `process`, but not another
-  entrypoint.
+  `hooks/hooks.json` (the `PreToolUse` path guard and the `SubagentStop` review
+  verdict recorder in `subagent-stop.ts`). Entrypoints may import adapters,
+  core, Node built-ins and
+  `process`, but not another entrypoint.
 - `test/` — unit, integration, end-to-end and architecture tests run with
   `node:test` and `node:assert/strict`.
 - `docs/` — approved planning docs (`requirements.md`, `architecture.md`,

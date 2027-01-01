@@ -274,7 +274,7 @@ describe("cli review e2e", () => {
       hookPayload(dir, verdictJson(2, { commit: head })),
     );
     assert.equal(wrongRound.code, 0);
-    assert.match(wrongRound.stderr, /round 1, expected 2/);
+    assert.match(wrongRound.stderr, /round 2, expected 1/);
     assert.notEqual((await readStateFile(dir)).reviewRound, null);
   });
 });

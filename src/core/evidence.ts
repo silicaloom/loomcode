@@ -466,3 +466,415 @@ export function validateVerificationEvidence(
   }
   return { ok: true };
 }
+
+export const REVIEWER_AGENT_TYPE = "loomcode:reviewer";
+
+export const BLOCKING_CATEGORIES = [
+  "acceptance-criteria",
+  "security",
+  "correctness",
+  "tests",
+  "evidence",
+  "requirements-architecture",
+  "documentation",
+  "uncertainty",
+] as const;
+
+export const NON_BLOCKING_CATEGORIES = [
+  "style",
+  "naming",
+  "formatting",
+  "refactoring",
+  "performance",
+  "alternative-design",
+  "documentation-wording",
+  "pre-existing",
+  "other",
+] as const;
+
+export type BlockingCategory = (typeof BLOCKING_CATEGORIES)[number];
+export type NonBlockingCategory = (typeof NON_BLOCKING_CATEGORIES)[number];
+export type ReviewFindingSeverity = "blocking" | "non-blocking";
+export type ReviewFindingCategory = BlockingCategory | NonBlockingCategory;
+export type ReviewVerdict = "PASS" | "BLOCKING";
+
+export interface ReviewFinding {
+  severity: ReviewFindingSeverity;
+  category: ReviewFindingCategory;
+  summary: string;
+  citation: string;
+}
+
+export interface ReviewerVerdict {
+  storyId: number;
+  round: number;
+  commit: string;
+  verdict: ReviewVerdict;
+  findings: ReviewFinding[];
+}
+
+export interface ReviewVerdictEvidence extends EvidenceEnvelope {
+  round: number;
+  agentId: string;
+  agentType: typeof REVIEWER_AGENT_TYPE;
+  verdict: ReviewVerdict;
+  findings: ReviewFinding[];
+}
+
+export type ParseReviewerVerdictResult =
+  { ok: true; verdict: ReviewerVerdict } | { ok: false; error: string };
+
+export type ParseReviewVerdictEvidenceResult =
+  { ok: true; evidence: ReviewVerdictEvidence } | { ok: false; error: string };
+
+export interface ExpectedReviewerVerdictBinding {
+  storyId: number;
+  round: number;
+  commit: string;
+}
+
+export type ReviewVerdictBindingFailureReason =
+  "story-mismatch" | "round-mismatch" | "commit-mismatch";
+
+export type ValidateReviewerVerdictBindingResult =
+  { ok: true } | { ok: false; reason: ReviewVerdictBindingFailureReason; message: string };
+
+export interface ExpectedReviewVerdictEvidence {
+  storyId: number;
+  commit: string;
+  configHash: string;
+}
+
+export type ReviewVerdictEvidenceFailureReason =
+  "story-mismatch" | "commit-mismatch" | "config-mismatch";
+
+export type ValidateReviewVerdictEvidenceResult =
+  { ok: true } | { ok: false; reason: ReviewVerdictEvidenceFailureReason; message: string };
+
+const BLOCKING_CATEGORY_SET = new Set<string>(BLOCKING_CATEGORIES);
+const NON_BLOCKING_CATEGORY_SET = new Set<string>(NON_BLOCKING_CATEGORIES);
+const REVIEW_VERDICT_FIELDS = new Set(["storyId", "round", "commit", "verdict", "findings"]);
+const REVIEW_FINDING_FIELDS = new Set(["severity", "category", "summary", "citation"]);
+const REVIEW_VERDICT_EVIDENCE_FIELDS = [
+  "round",
+  "agentId",
+  "agentType",
+  "verdict",
+  "findings",
+] as const;
+const POSITIVE_INTEGER = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+
+function parseReviewFinding(value: unknown, index: number, errors: string[]): ReviewFinding | null {
+  const prefix = `findings[${index}]`;
+  if (!isRecord(value)) {
+    errors.push(`${prefix} must be an object`);
+    return null;
+  }
+  const unknownFields = Object.keys(value).filter((key) => !REVIEW_FINDING_FIELDS.has(key));
+  if (unknownFields.length > 0) {
+    errors.push(`${prefix} has unknown field(s): ${unknownFields.join(", ")}`);
+  }
+  const missingFields = [...REVIEW_FINDING_FIELDS].filter((key) => !(key in value));
+  if (missingFields.length > 0) {
+    errors.push(`${prefix} is missing field(s): ${missingFields.join(", ")}`);
+  }
+  if (unknownFields.length > 0 || missingFields.length > 0) {
+    return null;
+  }
+
+  const severity = value.severity;
+  const category = value.category;
+  const summary = value.summary;
+  const citation = value.citation;
+  let valid = true;
+  if (severity !== "blocking" && severity !== "non-blocking") {
+    errors.push(`${prefix} severity must be blocking or non-blocking`);
+    valid = false;
+  }
+  if (typeof category !== "string") {
+    errors.push(`${prefix} category must be a string`);
+    valid = false;
+  } else if (!BLOCKING_CATEGORY_SET.has(category) && !NON_BLOCKING_CATEGORY_SET.has(category)) {
+    errors.push(
+      `${prefix} category must be one of ${[...BLOCKING_CATEGORIES, ...NON_BLOCKING_CATEGORIES].join(", ")}`,
+    );
+    valid = false;
+  } else if (severity === "blocking" && !BLOCKING_CATEGORY_SET.has(category)) {
+    errors.push(`${prefix} blocking finding must use a blocking category`);
+    valid = false;
+  } else if (severity === "non-blocking" && !NON_BLOCKING_CATEGORY_SET.has(category)) {
+    errors.push(`${prefix} non-blocking finding must use a non-blocking category`);
+    valid = false;
+  }
+  if (typeof summary !== "string" || summary.trim().length === 0) {
+    errors.push(`${prefix} summary must be a non-empty string`);
+    valid = false;
+  } else if (CONTROL_CHARACTER.test(summary)) {
+    errors.push(`${prefix} summary must not contain control characters`);
+    valid = false;
+  }
+  if (typeof citation !== "string" || citation.trim().length === 0) {
+    errors.push(`${prefix} citation must be a non-empty string`);
+    valid = false;
+  } else if (CONTROL_CHARACTER.test(citation)) {
+    errors.push(`${prefix} citation must not contain control characters`);
+    valid = false;
+  }
+  if (!valid) {
+    return null;
+  }
+  return {
+    severity: severity as ReviewFindingSeverity,
+    category: category as ReviewFindingCategory,
+    summary: summary as string,
+    citation: citation as string,
+  };
+}
+
+function parseFindings(
+  value: unknown,
+  errors: string[],
+  field = "findings",
+): ReviewFinding[] | null {
+  if (!Array.isArray(value)) {
+    errors.push(`${field} must be an array`);
+    return null;
+  }
+  const findings: ReviewFinding[] = [];
+  for (const [index, entry] of value.entries()) {
+    const parsed = parseReviewFinding(entry, index, errors);
+    if (parsed !== null) {
+      findings.push(parsed);
+    }
+  }
+  if (findings.length !== value.length) {
+    return null;
+  }
+  return findings;
+}
+
+function validateVerdictConsistency(
+  verdict: unknown,
+  findings: ReviewFinding[] | null,
+  errors: string[],
+): void {
+  if ((verdict !== "PASS" && verdict !== "BLOCKING") || findings === null) {
+    return;
+  }
+  const blockingCount = findings.filter((finding) => finding.severity === "blocking").length;
+  if (verdict === "BLOCKING" && blockingCount === 0) {
+    errors.push("BLOCKING verdict requires at least one blocking finding");
+  }
+  if (verdict === "PASS" && blockingCount > 0) {
+    errors.push("PASS verdict requires zero blocking findings");
+  }
+}
+
+function extractVerdictJson(text: string): string | null {
+  const trimmed = text.trim();
+  if (trimmed.startsWith("```")) {
+    const match = /^(`{3,})(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n\1$/.exec(trimmed);
+    if (match === null) {
+      return null;
+    }
+    return match[2] ?? "";
+  }
+  return trimmed;
+}
+
+export function parseReviewerVerdict(text: string): ParseReviewerVerdictResult {
+  const json = extractVerdictJson(text);
+  if (json === null) {
+    return {
+      ok: false,
+      error:
+        "Reviewer verdict must be one JSON object or a single fenced JSON block with no surrounding prose",
+    };
+  }
+  let value: unknown;
+  try {
+    value = JSON.parse(json);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    return { ok: false, error: `Invalid JSON: ${detail}` };
+  }
+  if (!isRecord(value)) {
+    return { ok: false, error: "Reviewer verdict must be a JSON object" };
+  }
+  const errors: string[] = [];
+  const unknownFields = Object.keys(value).filter((key) => !REVIEW_VERDICT_FIELDS.has(key));
+  if (unknownFields.length > 0) {
+    errors.push(`Unknown field(s): ${unknownFields.join(", ")}`);
+  }
+  const missingFields = [...REVIEW_VERDICT_FIELDS].filter((key) => !(key in value));
+  if (missingFields.length > 0) {
+    errors.push(`missing field(s): ${missingFields.join(", ")}`);
+  }
+  if ("storyId" in value && !POSITIVE_INTEGER(value.storyId)) {
+    errors.push("storyId must be a positive integer");
+  }
+  if ("round" in value && !POSITIVE_INTEGER(value.round)) {
+    errors.push("round must be a positive integer");
+  }
+  if ("commit" in value && (typeof value.commit !== "string" || !COMMIT_SHA.test(value.commit))) {
+    errors.push("commit must be a lowercase 40-character commit SHA");
+  }
+  if ("verdict" in value && value.verdict !== "PASS" && value.verdict !== "BLOCKING") {
+    errors.push("verdict must be PASS or BLOCKING");
+  }
+  let findings: ReviewFinding[] | null = null;
+  if ("findings" in value) {
+    findings = parseFindings(value.findings, errors);
+  }
+  if ("verdict" in value) {
+    validateVerdictConsistency(value.verdict, findings, errors);
+  }
+  if (errors.length > 0) {
+    return { ok: false, error: errors.join("; ") };
+  }
+  return {
+    ok: true,
+    verdict: {
+      storyId: value.storyId as number,
+      round: value.round as number,
+      commit: value.commit as string,
+      verdict: value.verdict as ReviewVerdict,
+      findings: findings as ReviewFinding[],
+    },
+  };
+}
+
+export function validateReviewerVerdictBinding(
+  verdict: ReviewerVerdict,
+  expected: ExpectedReviewerVerdictBinding,
+): ValidateReviewerVerdictBindingResult {
+  if (verdict.storyId !== expected.storyId) {
+    return {
+      ok: false,
+      reason: "story-mismatch",
+      message: `Verdict is bound to story ${verdict.storyId}, expected ${expected.storyId}.`,
+    };
+  }
+  if (verdict.round !== expected.round) {
+    return {
+      ok: false,
+      reason: "round-mismatch",
+      message: `Verdict is bound to round ${verdict.round}, expected ${expected.round}.`,
+    };
+  }
+  if (verdict.commit !== expected.commit) {
+    return {
+      ok: false,
+      reason: "commit-mismatch",
+      message: `Verdict is bound to commit ${verdict.commit}, expected ${expected.commit}.`,
+    };
+  }
+  return { ok: true };
+}
+
+interface ReviewVerdictPayload {
+  round: number;
+  agentId: string;
+  agentType: typeof REVIEWER_AGENT_TYPE;
+  verdict: ReviewVerdict;
+  findings: ReviewFinding[];
+}
+
+export function parseReviewVerdictEvidence(text: string): ParseReviewVerdictEvidenceResult {
+  const parsed = parseEvidenceObject(
+    text,
+    "Review verdict evidence",
+    REVIEW_VERDICT_EVIDENCE_FIELDS,
+    (value, errors): ReviewVerdictPayload => {
+      if ("round" in value && !POSITIVE_INTEGER(value.round)) {
+        errors.push("round must be a positive integer");
+      }
+      if ("agentId" in value) {
+        const agentId = value.agentId;
+        if (typeof agentId !== "string" || agentId.trim().length === 0) {
+          errors.push("agentId must be a non-empty string");
+        } else if (CONTROL_CHARACTER.test(agentId)) {
+          errors.push("agentId must not contain control characters");
+        }
+      }
+      if ("agentType" in value && value.agentType !== REVIEWER_AGENT_TYPE) {
+        errors.push(`agentType must be ${REVIEWER_AGENT_TYPE}`);
+      }
+      if ("verdict" in value && value.verdict !== "PASS" && value.verdict !== "BLOCKING") {
+        errors.push("verdict must be PASS or BLOCKING");
+      }
+      let findings: ReviewFinding[] | null = null;
+      if ("findings" in value) {
+        findings = parseFindings(value.findings, errors);
+      }
+      if ("verdict" in value) {
+        validateVerdictConsistency(value.verdict, findings, errors);
+      }
+      return {
+        round: value.round as number,
+        agentId: value.agentId as string,
+        agentType: value.agentType as typeof REVIEWER_AGENT_TYPE,
+        verdict: value.verdict as ReviewVerdict,
+        findings: findings ?? [],
+      };
+    },
+  );
+  if (!parsed.ok) {
+    return parsed;
+  }
+  return {
+    ok: true,
+    evidence: {
+      ...parsed.envelope,
+      round: parsed.payload.round,
+      agentId: parsed.payload.agentId,
+      agentType: parsed.payload.agentType,
+      verdict: parsed.payload.verdict,
+      findings: parsed.payload.findings,
+    },
+  };
+}
+
+export function serializeReviewVerdictEvidence(evidence: ReviewVerdictEvidence): string {
+  return serializeEvidenceObject(evidence, {
+    round: evidence.round,
+    agentId: evidence.agentId,
+    agentType: evidence.agentType,
+    verdict: evidence.verdict,
+    findings: evidence.findings.map((finding) => ({
+      severity: finding.severity,
+      category: finding.category,
+      summary: finding.summary,
+      citation: finding.citation,
+    })),
+  });
+}
+
+export function validateReviewVerdictEvidence(
+  evidence: ReviewVerdictEvidence,
+  expected: ExpectedReviewVerdictEvidence,
+): ValidateReviewVerdictEvidenceResult {
+  if (evidence.storyId !== expected.storyId) {
+    return {
+      ok: false,
+      reason: "story-mismatch",
+      message: `Review verdict evidence is bound to story ${evidence.storyId}, expected ${expected.storyId}.`,
+    };
+  }
+  if (evidence.commit !== expected.commit) {
+    return {
+      ok: false,
+      reason: "commit-mismatch",
+      message: `Review verdict evidence is bound to commit ${evidence.commit}, expected ${expected.commit}.`,
+    };
+  }
+  if (evidence.configHash !== expected.configHash) {
+    return {
+      ok: false,
+      reason: "config-mismatch",
+      message: `Review verdict evidence is bound to config hash ${evidence.configHash}, expected ${expected.configHash}.`,
+    };
+  }
+  return { ok: true };
+}

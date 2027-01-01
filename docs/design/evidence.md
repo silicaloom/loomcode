@@ -40,8 +40,18 @@ stderrDigest }] }`, with the same strict parsing and canonical two-space JSON
   check has a non-zero exit code (`checks-mismatch`). It returns a structured
   failure reason so later evidence consumers (`app/pr`, `app/merge`) can reuse
   the same rule.
-- Only verification and red-test evidence records are implemented here; review
-  verdict schemas belong to Story 11.
+- Review verdict schemas are implemented here as of Story 11. The reviewer
+  output contract (`parseReviewerVerdict`) accepts a bare JSON object or one
+  fenced `json` block and strictly validates `{ storyId, round, commit, verdict,
+findings }` against the blocking and non-blocking R6.2 category lists and
+  verdict consistency (`BLOCKING` iff at least one blocking finding).
+  `validateReviewerVerdictBinding` checks story, round, and commit binding.
+  Recorded verdict evidence lives in
+  `.loomcode/evidence/<story-id>/review-<round>.json` and extends the same
+  evidence envelope with `{ round, agentId, agentType, verdict, findings }`,
+  where `agentType` must be `loomcode:reviewer`; parsing, canonical
+  serialization, and story/commit/config-hash validation follow the same strict
+  rules as verification and red-test evidence. See `docs/design/review.md`.
 
 ## Ports and adapters
 

@@ -147,8 +147,8 @@ describe("SubagentStop hook", () => {
     const { dir, head } = await repo();
     assert.equal((await runReviewCli(dir, "review")).code, 0);
     const cases: Array<[Record<string, unknown>, RegExp]> = [
-      [{ storyId: 12 }, /story 11, expected 12/i],
-      [{ round: 2 }, /round 1, expected 2/i],
+      [{ storyId: 12 }, /story 12, expected 11/i],
+      [{ round: 2 }, /round 2, expected 1/i],
       [{ commit: "2".repeat(40) }, /commit/i],
     ];
     for (const [overrides, expected] of cases) {

@@ -209,6 +209,7 @@ describe("core/evidence reviewer output", () => {
       [
         parseMutation((raw) => {
           raw.verdict = "BLOCKING";
+          rawFinding(raw, 0).severity = "blocking";
           rawFinding(raw, 0).category = "style";
         }),
         /blocking finding must use a blocking category/i,

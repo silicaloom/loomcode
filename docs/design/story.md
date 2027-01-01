@@ -187,6 +187,19 @@ backlog parsing, completion derived from Git trailers, and local state.
   outcomes exit 0 with human-readable stdout; failures print `Error: ...` to
   stderr and exit 1.
 
+## Review round handoff (Story 11)
+
+- After opening or updating the story PR, the skill continues with one local
+  review round through `loomcode review`: the CLI writes the fixed deterministic
+  review packet, the skill invokes `loomcode:reviewer` with a neutral prompt
+  listing only the round, story ID, commit SHA, and fixed packet files, and the
+  `SubagentStop` hook records a matching verdict bound to the open round. The
+  skill then runs `loomcode review --status` and reports the verdict and
+  findings, or stops on a pending/invalid result without editing `.loomcode/`.
+  PR comment posting and the multi-round loop remain Story 12; merge and
+  release remain separate developer or later-story steps. See
+  `docs/design/review.md`.
+
 ## Verification
 
 - `test/core/version.test.ts` and `test/core/state.test.ts` cover pure

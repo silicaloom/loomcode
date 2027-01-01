@@ -32,11 +32,21 @@ export interface ReleaseRunState {
   status: ReleaseRunStatus;
 }
 
+export interface ReviewRoundState {
+  storyId: number;
+  round: number;
+  commit: string;
+  configHash: string;
+  packetFiles: string[];
+  openedAt: string;
+}
+
 export interface LoomCodeState {
   schemaVersion: 1;
   releaseBranch: string | null;
   activeStory: ActiveStoryState | null;
   releaseRun: ReleaseRunState | null;
+  reviewRound: ReviewRoundState | null;
 }
 
 export type ParseStateResult = { ok: true; state: LoomCodeState } | { ok: false; error: string };
@@ -64,9 +74,26 @@ const RECOGNIZED_TRAILER_KEYS = new Set<string>([
   "helped-by",
 ]);
 const STORY_TRAILER_KEY = "loomcode-story";
-const STATE_FIELDS = new Set(["schemaVersion", "releaseBranch", "activeStory", "releaseRun"]);
+const STATE_FIELDS = new Set([
+  "schemaVersion",
+  "releaseBranch",
+  "activeStory",
+  "releaseRun",
+  "reviewRound",
+]);
 const ACTIVE_STORY_FIELDS = new Set(["id", "title", "type", "branch"]);
 const RELEASE_RUN_FIELDS = new Set(["status"]);
+const REVIEW_ROUND_FIELDS = new Set([
+  "storyId",
+  "round",
+  "commit",
+  "configHash",
+  "packetFiles",
+  "openedAt",
+]);
+const COMMIT_SHA = /^[0-9a-f]{40}$/;
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+const TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const RELEASE_RUN_STATUSES = new Set<string>(["in-progress", "completed"]);
 const TASK_BRANCH = /^task\/([1-9]\d*)-[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MAX_SLUG_LENGTH = 60;
@@ -515,6 +542,101 @@ export function parseState(text: string): ParseStateResult {
     }
   }
 
+  let reviewRound: ReviewRoundState | null = null;
+  if ("reviewRound" in value) {
+    if (value.reviewRound === null) {
+      reviewRound = null;
+    } else if (!isRecord(value.reviewRound)) {
+      errors.push("reviewRound must be null or an object");
+    } else {
+      const round = value.reviewRound;
+      const before = errors.length;
+      checkKeys(
+        round,
+        REVIEW_ROUND_FIELDS,
+        ["storyId", "round", "commit", "configHash", "packetFiles", "openedAt"],
+        "reviewRound",
+        errors,
+      );
+      if (activeStory === null) {
+        errors.push("reviewRound requires an active story");
+      }
+      const storyId = round.storyId;
+      const roundNumber = round.round;
+      const commit = round.commit;
+      const configHash = round.configHash;
+      const packetFiles = round.packetFiles;
+      const openedAt = round.openedAt;
+      const validStoryId =
+        typeof storyId === "number" && Number.isSafeInteger(storyId) && storyId > 0;
+      if (!validStoryId) {
+        errors.push("reviewRound.storyId must be a positive integer");
+      } else if (activeStory !== null && storyId !== activeStory.id) {
+        errors.push("reviewRound.storyId must match activeStory.id");
+      }
+      if (
+        typeof roundNumber !== "number" ||
+        !Number.isSafeInteger(roundNumber) ||
+        roundNumber <= 0
+      ) {
+        errors.push("reviewRound.round must be a positive integer");
+      }
+      if (typeof commit !== "string" || !COMMIT_SHA.test(commit)) {
+        errors.push("reviewRound.commit must be a lowercase 40-character commit SHA");
+      }
+      if (typeof configHash !== "string" || !SHA256_HEX.test(configHash)) {
+        errors.push("reviewRound.configHash must be a lowercase SHA-256 hash");
+      }
+      let validPacketFiles = false;
+      if (!Array.isArray(packetFiles) || packetFiles.length === 0) {
+        errors.push("reviewRound.packetFiles must be a non-empty array");
+      } else {
+        validPacketFiles = true;
+        const seen = new Set<string>();
+        for (const [index, entry] of packetFiles.entries()) {
+          if (typeof entry !== "string" || entry.trim().length === 0) {
+            errors.push(`reviewRound.packetFiles[${index}] must be a non-empty string`);
+            validPacketFiles = false;
+            continue;
+          }
+          if (seen.has(entry)) {
+            errors.push(`reviewRound.packetFiles has duplicate packet file: ${entry}`);
+            validPacketFiles = false;
+            continue;
+          }
+          seen.add(entry);
+        }
+      }
+      if (
+        typeof openedAt !== "string" ||
+        !TIMESTAMP.test(openedAt) ||
+        Number.isNaN(new Date(openedAt).getTime()) ||
+        new Date(openedAt).toISOString() !== openedAt
+      ) {
+        errors.push("reviewRound.openedAt must be an ISO-8601 UTC timestamp");
+      }
+      if (
+        errors.length === before &&
+        validStoryId &&
+        typeof roundNumber === "number" &&
+        typeof commit === "string" &&
+        typeof configHash === "string" &&
+        validPacketFiles &&
+        Array.isArray(packetFiles) &&
+        typeof openedAt === "string"
+      ) {
+        reviewRound = {
+          storyId,
+          round: roundNumber,
+          commit,
+          configHash,
+          packetFiles: packetFiles as string[],
+          openedAt,
+        };
+      }
+    }
+  }
+
   if (errors.length > 0) {
     return { ok: false, error: errors.join("; ") };
   }
@@ -525,6 +647,7 @@ export function parseState(text: string): ParseStateResult {
       releaseBranch,
       activeStory,
       releaseRun,
+      reviewRound,
     },
   };
 }
@@ -535,6 +658,7 @@ export function createEmptyState(): LoomCodeState {
     releaseBranch: null,
     activeStory: null,
     releaseRun: null,
+    reviewRound: null,
   };
 }
 
@@ -552,6 +676,17 @@ export function serializeState(state: LoomCodeState): string {
             branch: state.activeStory.branch,
           },
     releaseRun: state.releaseRun === null ? null : { status: state.releaseRun.status },
+    reviewRound:
+      state.reviewRound === null
+        ? null
+        : {
+            storyId: state.reviewRound.storyId,
+            round: state.reviewRound.round,
+            commit: state.reviewRound.commit,
+            configHash: state.reviewRound.configHash,
+            packetFiles: [...state.reviewRound.packetFiles],
+            openedAt: state.reviewRound.openedAt,
+          },
   };
   return `${JSON.stringify(canonical, null, 2)}\n`;
 }
