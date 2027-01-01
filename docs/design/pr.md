@@ -137,9 +137,12 @@ null>` so `app/pr` can prove the remote story branch tip is the verified
   active story branch (no detached HEAD); clean working tree; resolvable
   `HEAD`; valid `loomcode.config.json` with at least one check; verification
   evidence gate (`verification.json`, plus `red.json` for behavior stories);
-  unique GitHub remote and repository slug; remote story branch exists and its
-  tip equals the verified `HEAD` SHA (otherwise the user must run `loomcode
-push`); then GitHub find/create/update.
+  unique GitHub remote and repository slug; fetch of the selected remote;
+  remote story branch exists and its tip equals the verified `HEAD` SHA
+  (otherwise the user must run `loomcode push`); resolvable release base ref
+  `refs/remotes/<remote>/<releaseBranch>`; changed paths of the story branch
+  relative to that base; shared protected-path diff guard over those changed
+  paths (see below); then GitHub find/create/update.
 - Idempotency: `findOpenPullRequest(root, { repository, head: storyBranch,
 base: releaseBranch })`; when none exists it calls `createPullRequest` with
   the story title and rendered body (`action: "created"`); when one exists it

@@ -22,11 +22,11 @@ SHA, config hash, open round, `agent_id`, and `agent_type`.
   release-base context" below). Story 11 records the verdict and findings
   locally in `.loomcode/evidence/<story-id>/review-<round>.json` only; no
   `GitHubPort` method, `gh` adapter command, or PR lookup is added for review.
-- Also out of scope (Story 17, and Story 18 for merge and release): the
-  three-round limit and loop, prior-round findings in later packets,
-  invalidating a verdict after a new commit, `loomcode story --abort`, and
-  `app/merge` (which later enforces the verdict SHA, zero blocking findings, and
-  the shared `task/*` protected-path guard).
+- Also out of scope (Story 17, Story 18 for merge, and Stories 19-20 for
+  release): the three-round limit and loop, prior-round findings in later
+  packets, invalidating a verdict after a new commit, `loomcode story --abort`,
+  and `app/merge` (which later enforces the verdict SHA, zero blocking
+  findings, and the shared `task/*` protected-path guard).
 - The story skill continues after `loomcode pr` with one review round: open the
   round, invoke `loomcode:reviewer` with a neutral prompt pointing only at the
   fixed packet files, then report the recorded verdict and findings via

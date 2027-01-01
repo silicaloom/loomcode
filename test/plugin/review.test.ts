@@ -147,7 +147,8 @@ describe("story skill review round", () => {
     assert.match(review, /\.loomcode\//);
     assert.match(review, /stop/i);
     assert.match(review, /separate step|separate developer|later story/i);
-    assert.match(review, /Story 12|PR comment|later story/i);
+    assert.match(review, /PR comment/i);
+    assert.match(review, /later-story|separate developer steps/i);
     assert.match(skill, /separate step/i);
   });
 
@@ -191,6 +192,10 @@ describe("review documentation", () => {
     assert.match(readme, /PR comment/i);
     assert.match(readme, /Story 17/);
     assert.match(readme, /Story 18/);
+    assert.match(readme, /Stories 19-20/);
+    assert.match(readme, /release base ref/i);
+    assert.match(readme, /snapshot/i);
+    assert.match(readme, /protected-path/i);
     assert.match(readme, /fails? closed/i);
   });
 
