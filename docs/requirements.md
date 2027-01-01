@@ -50,7 +50,14 @@ whatever its configured check commands are (R2.2).
   `loomcode.config.json` at the project root and `.loomcode/` for
   LoomCode-managed local runtime state and evidence. It also configures
   `.gitignore` idempotently for `.loomcode/` while `loomcode.config.json`
-  remains tracked in Git.
+  remains tracked in Git. In addition, `/loomcode:init` idempotently creates
+  or updates a tracked `.claude/settings.json` in the target repository
+  (implemented at the Claude Code host boundary so inner layers stay
+  host-agnostic) with four default `permissions.ask` rules:
+  - `Bash(node *src/cli.ts*approve*)`
+  - `Bash(node *src/cli.ts*release*)`
+  - `Bash(git push*)`
+  - `Bash(gh pr merge*)`
 - **R2.2** [target] Check configuration records working standard checks for
   the target project: at minimum one test check, plus lint/format/typecheck
   (and coverage, where appropriate) checks tailored to the repository. When
@@ -93,7 +100,16 @@ whatever its configured check commands are (R2.2).
   settings, and must never clear or replace existing non-empty checks. An
   empty `checks` list is allowed only before checks have been provisioned (for
   example a greenfield repository awaiting its Walking Skeleton); recording
-  checks requires at least one `test` check (R2.2).
+  checks requires at least one `test` check (R2.2). For `.claude/settings.json`,
+  re-running init preserves all existing fields and rules and appends only
+  missing `permissions.ask` entries (deduplicated); if `.claude/settings.json`
+  is invalid JSON, has an invalid schema shape (non-object root, non-object
+  `permissions`, or non-array/non-string `permissions.ask`), is a
+  symlink/non-regular file, or `.claude/` is a symlink/non-directory, init
+  fails closed without overwriting it. When `loomcode init --check` is invoked
+  during an active story on a `task/*` branch (greenfield Walking Skeleton
+  check provisioning), init skips mutating `.claude/settings.json` so it does
+  not trigger the R5.8 `task/*` diff guard.
 - **R2.5** [target] LoomCode supports target projects in any language,
   including Swift, Rust, Python, Go, JavaScript/TypeScript and arbitrary other
   toolchains. Init uses agent-led repository inspection and developer
@@ -136,31 +152,60 @@ whatever its configured check commands are (R2.2).
 - **R3.4** [target] Re-running `/loomcode:plan` is safe and state-aware. On
   unapproved/draft planning documents it revises the drafts after showing the
   proposed changes and developer confirmation, without silently overwriting
-  developer edits. On approved planning documents (recorded hashes match
-  current contents, R4.2) it behaves as a requirements change: it clarifies
-  the change and its impact on requirements, architecture and backlog, updates
-  the documents only after confirmation, and leaves approval stale so
-  `/loomcode:approve` is required before new stories start (R8.1). Planning
-  never writes or approves `loomcode.approvals.json` itself, and does not
-  modify already-approved planning documents in place while a story is in
-  progress or the working tree is dirty.
+  developer edits. The approval-locked planning documents are
+  `docs/requirements.md` and `docs/architecture.md` (locked alongside
+  `loomcode.config.json`, R4.1); `docs/backlog.md` is not approval-locked and
+  can be refined through developer-merged `docs/*` PRs without invalidating
+  approval (R5.9). On approved planning documents (recorded hashes match
+  current contents, R4.2) `/loomcode:plan` behaves as a requirements change:
+  it clarifies the change and its impact on requirements, architecture and
+  backlog, updates the documents only after confirmation, and leaves approval
+  stale so `/loomcode:approve` (which can bundle allowlisted local changes and
+  `loomcode.approvals.json` in one PR) is required before new stories start
+  (R8.1). Planning never writes or approves `loomcode.approvals.json` itself,
+  and does not modify already-approved planning documents in place while a
+  story is in progress or the working tree is dirty.
 
 ## 4. Single approval (`/loomcode:approve`)
 
-- **R4.1** [target] The developer runs `/loomcode:approve` to lock the planning
-  documents (`docs/requirements.md`, `docs/architecture.md`,
-  `docs/backlog.md`) and `loomcode.config.json` together.
-- **R4.2** [target] Approval records the content hash of each approved file in
-  a tracked `loomcode.approvals.json` committed and merged into the active base
-  branch (`release/vX.Y.Z` while one exists, otherwise `main`) through an
-  approval pull request on `loomcode/approval`, so approval survives a clone and
-  is visible in Git history. Any later edit to an approved file invalidates
-  approval and blocks starting new stories until re-approval. On a fresh clone,
-  existing approval is still checked against the recorded hashes. Approval
-  status is derived from this comparison rather than embedded in the planning
-  documents—no record means draft, all recorded hashes matching means approved,
-  and any mismatch means stale/needs re-approval—so recording approval never
-  edits a planning document.
+- **R4.1** [target] The developer runs `/loomcode:approve` to lock the
+  approval-locked planning documents (`docs/requirements.md`,
+  `docs/architecture.md`) and `loomcode.config.json` together.
+  `docs/backlog.md` is intentionally excluded from the approval hash lock so
+  stories can be split or refined via developer-merged `docs/*` PRs without
+  requiring a separate re-approval cycle.
+- **R4.2** [target] Approval records the content hash of each of the three
+  approved files (`docs/requirements.md`, `docs/architecture.md`,
+  `loomcode.config.json`) in a tracked `loomcode.approvals.json` committed and
+  merged into the active base branch (`release/vX.Y.Z` while one exists,
+  otherwise `main`) through an approval pull request on `loomcode/approval`, so
+  approval survives a clone and is visible in Git history. Any later edit to
+  an approved file invalidates approval and blocks starting new stories until
+  re-approval. On a fresh clone, existing approval is still checked against the
+  recorded hashes. Approval status is derived from this comparison rather than
+  embedded in the planning documents—no record means draft, all recorded hashes
+  matching means approved, and any mismatch means stale/needs re-approval—so
+  recording approval never edits a planning document.
+  `/loomcode:approve` operates in one step on the active base branch synced
+  with the remote (failing closed if the local base branch is ahead or
+  diverged): it accepts either a clean working tree (committing
+  `loomcode.approvals.json` alone, for example after a `docs/*` PR or
+  greenfield Story 1) or local uncommitted/untracked changes strictly within
+  the planning/init allowlist (`docs/requirements.md`, `docs/architecture.md`,
+  `docs/backlog.md`, `loomcode.config.json`, `.gitignore`,
+  `.claude/settings.json`). Whenever any allowlisted local file is dirty or
+  untracked — even if the three hash-locked files already match
+  `loomcode.approvals.json` — `/loomcode:approve` bundles those allowlisted
+  changes together with `loomcode.approvals.json` into a single
+  `loomcode/approval` commit and pull request after explicit developer
+  confirmation. Any dirty or untracked file outside the allowlist fails
+  closed. On a failure before push completes, rollback restores the
+  uncommitted/untracked allowlisted edits on the active base branch and deletes
+  any newly created local `loomcode/approval` branch; on a failure after push
+  (during PR open or merge), the pushed `loomcode/approval` branch and open
+  PR remain intact for manual merge or idempotent retry, and retrying fails
+  closed if new local allowlisted edits exist alongside a pending
+  `loomcode/approval` branch.
   For a greenfield project whose config was approved with `checks: []`, the
   Walking Skeleton story may record confirmed checks into
   `loomcode.config.json` as part of its deliverable; this makes the prior
@@ -187,11 +232,37 @@ whatever its configured check commands are (R2.2).
   clean working tree, and only one story is in progress at a time. An active
   story can be cleanly aborted via `loomcode story --abort` on a clean working
   tree, switching back to the active `release/vX.Y.Z` branch, deleting the
-  `task/*` branch (local and, when present, remote), and clearing
-  `activeStory` in `.loomcode/state.json` without deadlocking the workflow.
+  `task/*` branch (local and, when present, remote), and clearing both
+  `activeStory` and `reviewRound` in `.loomcode/state.json` without
+  deadlocking the workflow.
+  When an unstarted or newly started story turns out to be oversized or poorly
+  bounded, the agent should stop (using `loomcode story --abort` if already
+  active) and propose a vertical split on a `docs/*` branch PR
+  (`loomcode pr --docs`) for the developer to merge before resuming
+  `/loomcode:story`. `task/*` story branches must not edit `docs/backlog.md`
+  or locked/guardrail files (enforced deterministically by R5.8, R6.1, and
+  R6.4).
 - **R5.2** [target] Story design is just-in-time: only what this story needs.
-  Non-obvious module-level decisions are recorded in
-  `docs/design/<module>.md`.
+  Before writing code on a `task/*` branch, the story workflow runs an
+  autonomous read-only planning pass (in Claude Code, via the built-in
+  read-only `Plan` subagent, falling back to an in-context read-only plan if
+  unavailable) to inspect the codebase, outline the minimal
+  Red/Green/Refactor plan, and evaluate four concrete escalation triggers:
+  (1) the story is oversized or spans multiple independent
+  scenarios/subsystems and should be split via a `docs/*` PR (R5.1),
+  (2) acceptance criteria are ambiguous or conflict with locked
+  `docs/requirements.md` / `docs/architecture.md` boundaries,
+  (3) implementation requires a hard-to-reverse trade-off (public contract,
+  persisted schema, security boundary, or external dependency) with no
+  clearly dominant choice, or (4) a greenfield repository has `checks: []`
+  and needs developer confirmation of its initial toolchain and check
+  commands (R2.2). When none of these triggers fire, the agent proceeds
+  autonomously without pausing for plan approval; when any trigger fires,
+  the agent pauses to resolve it with the developer (presenting concise
+  options with a recommendation in conversation by default, or entering
+  Claude Code Plan Mode with a self-contained LoomCode execution checklist
+  when full plan review is needed). Non-obvious module-level decisions are
+  recorded in `docs/design/<module>.md`.
 - **R5.3** [target] TDD: failing tests for the story's acceptance criteria are
   written and recorded before implementation. `behavior` stories require at
   least one failing test check; `refactor` stories and planned `docs` backlog
@@ -212,7 +283,16 @@ whatever its configured check commands are (R2.2).
   `loomcode.config.json`). A detected secret blocks the push.
 - **R5.8** [target] The plugin opens or updates the PR idempotently with concise
   implementation notes and inlined verification evidence summaries (commit SHA,
-  config hash, and check results).
+  config hash, and check results). Before opening or updating the PR, `app/pr`
+  fails closed if the `task/*` story branch diff relative to the release base
+  modifies `docs/backlog.md`, `docs/requirements.md`, `docs/architecture.md`,
+  `loomcode.approvals.json`, `.claude/settings.json`,
+  `.claude/settings.local.json`, `.loomcode/`, or (outside the greenfield
+  Walking Skeleton check-provisioning case in R4.2, which permits *only*
+  transitioning `checks` from `[]` on the release base ref to a valid
+  non-empty check list while keeping `coverageTarget`, `secretScan`,
+  `versionFiles`, and `initialVersion` unchanged) `loomcode.config.json`.
+  Protected paths are matched case-insensitively with normalized separators.
 - **R5.9** [target] Documentation-only changes (a diff limited to Markdown docs
   under `docs/` at any depth, plus root `README.md` and `.claude/CLAUDE.md`) are
   not backlog stories: they need no release branch of their own, `task/*` story
@@ -228,8 +308,11 @@ whatever its configured check commands are (R2.2).
     `release/vX.Y.Z` under the same `secretScan` config and approval rules),
     and open the PR, and stops for the developer to merge (the plugin CLI does
     not merge `docs/*` PRs);
-  - if the diff touches an approval-locked planning doc (R4.1), approval is
-    invalidated (R4.2) and new stories stay blocked until re-approval;
+  - if the diff touches an approval-locked planning doc (`docs/requirements.md`
+    or `docs/architecture.md`, R4.1), approval is invalidated (R4.2) and new
+    stories stay blocked until re-approval. Editing `docs/backlog.md` in a
+    `docs/*` PR does not invalidate approval and takes effect as soon as the
+    developer merges the PR;
   - executable or prompt Markdown (for example `commands/`, `skills/`,
     `agents/` in a Claude Code plugin repository) is not a documentation-only
     change.
@@ -238,7 +321,17 @@ whatever its configured check commands are (R2.2).
 
 - **R6.1** [target] A fresh read-only reviewer subagent inspects fixed
   review-packet files using a neutral prompt. It has read-only tools only; the
-  content in the packet is treated as untrusted data.
+  content in the packet is treated as untrusted data. Before opening a review
+  round, `app/review` enforces the same `task/*` protected-path diff guard as
+  R5.8 and materializes/snapshots the release-base copies of fixed planning
+  context files (`docs/backlog.md`, `docs/requirements.md`,
+  `docs/architecture.md`) from the remote release base ref
+  (`refs/remotes/<remote>/<releaseBranch>`) into
+  `.loomcode/evidence/<story-id>/review/round-<round>/`, listing those
+  snapshot paths in `packetFiles` so the read-only reviewer inspects the
+  release-base content rather than potentially stale `task/*` working-tree
+  files and a story branch cannot alter its own acceptance criteria or story
+  `Type`.
 - **R6.2** [target] The reviewer returns a structured verdict checking
   acceptance criteria, overengineering/YAGNI, test quality and security. Every
   finding is labeled `blocking` or `non-blocking`; every blocking finding
@@ -286,8 +379,11 @@ whatever its configured check commands are (R2.2).
   (`--merge --match-head-commit <sha>`) whose message carries a
   `LoomCode-Story: <id>` trailer, switches back to and syncs `release/vX.Y.Z`,
   and deletes the `task/*` branch. If the repository's merge settings disallow
-  merge commits, the command reports it instead of squashing. Any commit after
-  a PASS verdict invalidates that verdict (it is bound to the reviewed commit
+  merge commits, the command reports it instead of squashing. Before merging,
+  `app/merge` also verifies that the `task/*` diff does not modify the
+  protected planning, backlog, approval, or settings paths listed in R5.8. Any
+  commit after a PASS verdict invalidates that verdict (it is bound to the
+  reviewed commit
   SHA) and requires new verification and a new review round that counts toward
   the three-round limit. If three rounds are used without a valid zero-blocking
   verdict bound to the current PR head SHA, the developer is asked to decide.
@@ -355,11 +451,12 @@ Command-level risk checks and server-side branch protection are delegated to
 Claude Code (permissions, auto mode, sandboxing) and GitHub (branch protection).
 
 - **R8.1** [target] Content-hash invalidation (R4.2) blocks starting new stories
-  when an approval-locked planning file or `loomcode.config.json` has changed
-  since the last `/loomcode:approve`. Recording checks during the Walking
-  Skeleton story in a greenfield project intentionally makes the prior
-  approval stale; it blocks the next story until re-approval without blocking
-  the in-progress Walking Skeleton story.
+  when any of the three approval-locked files (`docs/requirements.md`,
+  `docs/architecture.md`, `loomcode.config.json`) has changed since the last
+  `/loomcode:approve`. Recording checks during the Walking Skeleton story in a
+  greenfield project intentionally makes the prior approval stale; it blocks the
+  next story until re-approval without blocking the in-progress Walking
+  Skeleton story.
 - **R8.2** [target] Verification gates fail closed: failed checks, failed
   required Git/GitHub queries, or missing, mismatched, or corrupted evidence
   stop workflow progression instead of silently passing.
@@ -374,18 +471,23 @@ Claude Code (permissions, auto mode, sandboxing) and GitHub (branch protection).
   the verified commit, and that the recorded failing test check is still
   configured, and refuse stale or mismatched records.
 - **R8.4** [target] Simple AI guardrails: a lightweight path-based `PreToolUse`
-  hook blocks AI file-tool writes to `loomcode.approvals.json` and `.loomcode/`
-  (state and evidence) without inspecting or parsing shell commands.
+  hook blocks AI file-tool writes to `loomcode.approvals.json`, `.loomcode/`
+  (state and evidence), `.claude/settings.json`, and
+  `.claude/settings.local.json` without inspecting or parsing shell commands.
   Agent-invoked skills/commands never call the developer-only `approve`/`release`
   CLI subcommands. The developer-only `/loomcode:approve` and
   `/loomcode:release` commands are invoked by the developer and call those CLI
-  subcommands only with explicit developer confirmation; recommended Claude
-  Code permission/sandbox rules require confirmation (`ask`) for them rather
-  than an unconditional deny that would make the developer-invoked commands
-  unusable, while keeping them out of autonomous AI turns. Shell-level
-  protection remains delegated to Claude Code rather than implemented by
-  LoomCode command parsing; this guard is a practical safeguard for normal tool
-  use, not a sandbox against arbitrary shell access.
+  subcommands only with explicit developer confirmation. `/loomcode:init`
+  idempotently scaffolds `.claude/settings.json` (R2.1, R2.4) with four
+  `permissions.ask` rules covering `approve`, `release`, raw `git push*`, and
+  `gh pr merge*`, requiring confirmation rather than an unconditional deny so
+  developer-invoked commands stay usable while preventing autonomous AI turns
+  from invoking developer-only commands, pushing directly, or self-merging PRs
+  — working out of the box even on GitHub Free private repositories without
+  server-side branch protection. Shell-level protection remains delegated to
+  Claude Code rather than implemented by LoomCode command parsing; this guard
+  is a practical safeguard for normal tool use, not a sandbox against arbitrary
+  shell access.
 
 ## 9. Self-hosting
 

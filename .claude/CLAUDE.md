@@ -20,15 +20,21 @@ plugin source is plain TypeScript under `src/`, run directly by Node.js >= 24
 - `src/app/` — use cases orchestrating ports and core; plain data in and out.
 - `src/cli.ts` — the single CLI entrypoint for agent-invoked plugin commands:
   `node "${CLAUDE_PLUGIN_ROOT}/src/cli.ts" <command>`.
+- `src/hosts/claude-code/` — Claude Code host-boundary support modules (such
+  as idempotent `.claude/settings.json` scaffolding and merging). May depend on
+  `ports`, `core`, and Node built-ins; importable only by entrypoints, never by
+  `core`, `ports`, `adapters`, or `app`.
 - `src/hooks/claude-code/` — Claude Code hook entrypoints invoked by
   `hooks/hooks.json` (the `PreToolUse` path guard and the `SubagentStop` review
   verdict recorder in `subagent-stop.ts`). Entrypoints may import adapters,
-  core, Node built-ins and
+  hosts, core, Node built-ins and
   `process`, but not another entrypoint.
 - `test/` — unit, integration, end-to-end and architecture tests run with
   `node:test` and `node:assert/strict`.
-- `docs/` — approved planning docs (`requirements.md`, `architecture.md`,
-  `backlog.md`) and just-in-time per-module notes in `docs/design/<module>.md`.
+- `docs/` — planning docs (`requirements.md` and `architecture.md` are
+  approval-locked; `backlog.md` is refined via `docs/*` PRs and guarded on
+  `task/*` branches) and just-in-time per-module notes in
+  `docs/design/<module>.md`.
 
 ## Conventions
 
@@ -45,9 +51,9 @@ plugin source is plain TypeScript under `src/`, run directly by Node.js >= 24
   them. Record non-obvious decisions in `docs/design/<module>.md`.
 - Write code, comments and documentation in English. Update affected docs in
   the same change as the behavior they describe.
-- Do not edit the approval-locked planning documents
-  (`docs/requirements.md`, `docs/architecture.md`, `docs/backlog.md`) as part of
-  a normal story.
+- Do not edit the approval-locked planning documents (`docs/requirements.md`,
+  `docs/architecture.md`) or `docs/backlog.md` as part of a normal `task/*`
+  story; refine `docs/backlog.md` through a `docs/*` PR.
 
 ## Verification
 

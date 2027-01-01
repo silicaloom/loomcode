@@ -34,7 +34,7 @@ At the same time, workflow ceremony invites bypass. LoomCode focuses on determin
 | --- | --- |
 | Developer | Clarifies and approves requirements, thin architecture, and check configuration; confirms and triggers releases |
 | AI (Skills + Read-Only Reviewer) | All judgment work: clarifying ideas, thin architecture, vertical slicing, per-story just-in-time design, TDD with post-green refactoring, and independent review |
-| Plugin (Lean Deterministic Core + Hooks) | Only what must be trustworthy and deterministic: content-hash approval and drift detection, a simple path-based guard against AI tool writes to approval/evidence state, serial `task/*` branch lifecycle, trustworthy local verification bound to commit SHA and config hash, pre-push secret scanning, `SubagentStop` review verdict recording, and exact-SHA merge/release automation |
+| Plugin (Lean Deterministic Core + Hooks) | Only what must be trustworthy and deterministic: content-hash approval and drift detection, a simple path-based guard against AI tool writes to approval/evidence state and Claude settings, serial `task/*` branch lifecycle, trustworthy local verification bound to commit SHA and config hash, pre-push secret scanning, `SubagentStop` review verdict recording, and exact-SHA merge/release automation |
 
 Keep the deterministic core small and deep. Push judgment to skills; keep enforcement in concise, testable plugin code.
 
@@ -50,7 +50,15 @@ The developer starts with an idea in any language. Following the spirit of [gril
 
 After requirements are drafted, the AI proposes a **Thin Architecture** fixing only hard-to-reverse global constraints: runtime/stack, basic layered design and the breadth-level module skeleton (layer responsibilities, allowed dependency direction, top-level module names and boundaries — not their internals), system boundaries, state location, packaging/distribution, and security rules. There is **no Big Up-Front Detailed Design document**; module internals are designed just in time per story.
 
-The developer reviews the planning docs and check configuration together and locks them with a single `/loomcode:approve` command. Approval binds their content hashes; any later edit invalidates approval and blocks new tasks until re-approved, eliminating multi-round per-document PR ceremony.
+The developer reviews the planning docs and check configuration together and
+locks requirements, architecture, and check configuration with a single
+`/loomcode:approve` command (which can also bundle allowlisted local planning,
+config, and init edits into one approval PR). Approval binds their content
+hashes; any later edit to a locked file invalidates approval and blocks new
+tasks until re-approved, eliminating multi-round per-document PR ceremony.
+`docs/backlog.md` is intentionally kept outside the hash lock so stories can be
+split or refined via developer-merged `docs/*` PRs while `task/*` story
+branches remain blocked from modifying it.
 
 ### 4.3 Plan a Vertical End-to-End Backlog
 
@@ -66,7 +74,14 @@ The release backlog is derived **directly from approved requirements**, not from
 
 Each story runs serially on its own `task/*` branch in the main working copy targeting `release/vX.Y.Z`:
 
-1. **Story Design:** Design only what this story needs. Record non-obvious module-level decisions in `docs/design/<module>.md` (two-level design).
+1. **Story Planning & Design:** Run an autonomous read-only planning pass
+   before coding (via Claude Code's read-only `Plan` subagent) to design
+   only what this story needs and check concrete escalation triggers
+   (oversized US needing a `docs/*` split, requirement/architecture
+   ambiguity, hard-to-reverse trade-offs, or greenfield check
+   confirmation); proceed autonomously when clear, pause for the developer
+   only when a trigger fires, and record non-obvious module-level decisions
+   in `docs/design/<module>.md` (two-level design).
 2. **Red:** Write and record failing test(s) for the story’s acceptance criteria before coding (`behavior` stories require at least one failing test check; `refactor` stories and planned `docs` backlog stories are exempt, while ad-hoc Markdown-only edits follow the docs-only flow in R5.9).
 3. **Green:** Write the simplest implementation that passes the tests (strict YAGNI — never pre-build fields, options, or layers for future stories).
 4. **Refactor (Mandatory before PR):** While tests are green, eliminate duplication, consolidate growing interfaces, and keep modules deep.
@@ -83,7 +98,7 @@ When every backlog story has merged, the developer confirms acceptance and trigg
 - **Lean documentation & structural hygiene:** Single source of truth, two-level design (`docs/architecture.md` + `docs/design/<module>.md`). Code, comments, and LoomCode docs are written in English.
 - **Testing & verification:** Standard checks are scaffolded on initialization, at least one test check is required, CI is optional, and all configured checks run locally before opening a PR. Default coverage targets are 90% on business logic (adjustable per project), with meaningful tests only.
 - **Verification integrity & security (practical solo-developer focus):** LoomCode focuses on making verification results trustworthy while leaving command-risk controls and server-side branch protection to Claude Code (permissions, auto mode, sandboxing) and GitHub (branch protection):
-  - *Developer-only approval & release commands and simple guard:* `/loomcode:approve` and `/loomcode:release` set `disable-model-invocation: true`; a lightweight path-based `PreToolUse` guard blocks AI file-tool writes to `loomcode.approvals.json` and `.loomcode/` (state and evidence) without inspecting shell commands. Developer-only CLI subcommands are kept out of agent-invoked flows and protected through documented Claude Code permissions/sandboxing rather than shell command parsing; SHA-256 content hashes in `loomcode.approvals.json` block new stories on drift until re-approved.
+  - *Developer-only approval & release commands and simple guard:* `/loomcode:approve` and `/loomcode:release` set `disable-model-invocation: true`; a lightweight path-based `PreToolUse` guard blocks AI file-tool writes to `loomcode.approvals.json`, `.loomcode/` (state and evidence), `.claude/settings.json`, and `.claude/settings.local.json` without inspecting shell commands. `/loomcode:init` idempotently scaffolds `.claude/settings.json` with default `permissions.ask` rules (`approve`, `release`, raw `git push*`, and `gh pr merge*`) so GitHub Free private repositories without branch protection are protected out of the box, while agent-invoked flows stay on gated CLI subcommands rather than shell command parsing. SHA-256 content hashes in `loomcode.approvals.json` lock `docs/requirements.md`, `docs/architecture.md`, and `loomcode.config.json` and block new stories on drift until re-approved.
   - *Trustworthy verification & review evidence:* plugin-executed verification on a clean tree bound to commit SHA and config hash; independent read-only review with neutral prompt, external content treated as untrusted data, obvious security issues flagged as blocking findings, and `SubagentStop`-recorded verdicts bound to the reviewed commit SHA; exact-SHA merge (`--match-head-commit`).
   - *Basic pre-push secret leak prevention:* default-on configurable secret scan in the plugin push flow.
   - *Fail closed on verification & state errors:* failed checks, failed required Git/GitHub queries, or missing/mismatched/corrupted evidence stop execution rather than silently passing.
