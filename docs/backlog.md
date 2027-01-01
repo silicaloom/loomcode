@@ -530,6 +530,15 @@ deadlocking `.loomcode/state.json`.
   reviewed commit SHA, verdict, and all `blocking` and `non-blocking` findings)
   is posted as a comment on the story PR via `GitHubPort`, failing closed on
   GitHub errors.
+- The reviewer's structured output contains only `verdict` and `findings`;
+  when recording verdict evidence, the plugin determines `storyId`, `round`,
+  `commit`, and `configHash` deterministically from the open review round and
+  observed repository state rather than from the reviewer's response. A
+  mistyped or missing binding value in reviewer output cannot drop or misbind
+  an otherwise valid verdict; a verdict is still rejected when there is no
+  open round or the actual repository state no longer matches the round's
+  commit, config hash, or verification evidence, and persisted evidence
+  retains the full commit/config binding envelope.
 - At most three review rounds are allowed per story, counting every recorded
   round. A zero-blocking (PASS) verdict ends the review loop immediately;
   non-blocking findings are advisory and require no disposition gate to merge.
