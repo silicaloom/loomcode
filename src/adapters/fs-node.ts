@@ -5,24 +5,11 @@ import {
   readFile as fsReadFile,
   rename as fsRename,
   rm as fsRm,
-  stat,
   writeFile as fsWriteFile,
 } from "node:fs/promises";
 import type { FsEntryKind, FsPort } from "../ports/fs.ts";
 
 export class FsNode implements FsPort {
-  async exists(path: string): Promise<boolean> {
-    try {
-      await stat(path);
-      return true;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-        return false;
-      }
-      throw error;
-    }
-  }
-
   async entryKind(path: string): Promise<FsEntryKind> {
     try {
       const entry = await lstat(path);

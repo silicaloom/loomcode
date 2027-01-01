@@ -420,7 +420,7 @@ describe("cli story e2e", () => {
     assert.equal(result.code, 0, result.stderr);
     assert.match(
       result.stdout,
-      /All backlog stories are complete on release\/v0\.1\.0\. Run \/loomcode:release\./,
+      /All backlog stories are already complete on main; no release branch was created\./,
     );
     assert.equal((await runGit(["branch", "--show-current"], dir)).stdout.trim(), "main");
     const localHeads = await runGit(["branch", "--list", "release/*"], dir);

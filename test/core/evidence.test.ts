@@ -314,7 +314,8 @@ describe("core/evidence verification records", () => {
     assert.equal(signalledResult.ok, false);
     if (!signalledResult.ok) {
       assert.equal(signalledResult.reason, "failed-checks");
-      assert.match(signalledResult.message, /lint/);
+      assert.match(signalledResult.message, /lint \(terminated by signal\)/);
+      assert.doesNotMatch(signalledResult.message, /exit null/);
     }
   });
 

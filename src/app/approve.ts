@@ -132,7 +132,15 @@ export async function checkApproval(
   cwd: string,
 ): Promise<ApprovalCheckResult> {
   const { fs, git } = deps;
-  const root = await git.getRepositoryRoot(cwd);
+  let root: string | null;
+  try {
+    root = await git.getRepositoryRoot(cwd);
+  } catch (error) {
+    return {
+      ok: false,
+      message: `Cannot resolve repository root: ${errorDetail(error)}`,
+    };
+  }
   if (root === null) {
     return {
       ok: false,
@@ -141,20 +149,47 @@ export async function checkApproval(
     };
   }
 
-  const loaded = await readApprovalRecord(fs, root);
+  let loaded: Awaited<ReturnType<typeof readApprovalRecord>>;
+  try {
+    loaded = await readApprovalRecord(fs, root);
+  } catch (error) {
+    return {
+      ok: false,
+      message: `Cannot read ${APPROVAL_FILE}: ${errorDetail(error)}`,
+    };
+  }
   if (!loaded.ok) {
     return loaded;
   }
-  if (loaded.record !== null && !(await git.isFileCommittedClean(root, APPROVAL_FILE))) {
-    return {
-      ok: false,
-      message: `${APPROVAL_FILE} is not committed to the current branch; commit it before relying on approval.`,
-    };
+  if (loaded.record !== null) {
+    let committedClean: boolean;
+    try {
+      committedClean = await git.isFileCommittedClean(root, APPROVAL_FILE);
+    } catch (error) {
+      return {
+        ok: false,
+        message: `Cannot verify committed state of ${APPROVAL_FILE}: ${errorDetail(error)}`,
+      };
+    }
+    if (!committedClean) {
+      return {
+        ok: false,
+        message: `${APPROVAL_FILE} is not committed to the current branch; commit it before relying on approval.`,
+      };
+    }
   }
 
   const contents = {} as Record<ApprovalTarget, string | null>;
   for (const target of APPROVAL_TARGETS) {
-    const loadedTarget = await readTargetFile(fs, root, target, "Cannot check approval");
+    let loadedTarget: Awaited<ReturnType<typeof readTargetFile>>;
+    try {
+      loadedTarget = await readTargetFile(fs, root, target, "Cannot check approval");
+    } catch (error) {
+      return {
+        ok: false,
+        message: `Cannot read ${target}: ${errorDetail(error)}`,
+      };
+    }
     if (!loadedTarget.ok) {
       return loadedTarget;
     }
@@ -163,7 +198,16 @@ export async function checkApproval(
   const state = deriveApprovalState(loaded.record, contents);
   if (loaded.record !== null && state.status === "approved") {
     for (const target of APPROVAL_TARGETS) {
-      if (!(await git.isFileCommittedClean(root, target))) {
+      let committedClean: boolean;
+      try {
+        committedClean = await git.isFileCommittedClean(root, target);
+      } catch (error) {
+        return {
+          ok: false,
+          message: `Cannot verify committed state of ${target}: ${errorDetail(error)}`,
+        };
+      }
+      if (!committedClean) {
         return {
           ok: false,
           message: `${target} is not committed to the current branch; commit it before relying on approval.`,
@@ -182,7 +226,15 @@ export async function checkApproval(
 
 export async function approveProject(deps: ApproveDeps, cwd: string): Promise<ApproveResult> {
   const { fs, git, github } = deps;
-  const root = await git.getRepositoryRoot(cwd);
+  let root: string | null;
+  try {
+    root = await git.getRepositoryRoot(cwd);
+  } catch (error) {
+    return {
+      ok: false,
+      message: `Cannot resolve repository root: ${errorDetail(error)}`,
+    };
+  }
   if (root === null) {
     return {
       ok: false,
@@ -191,7 +243,15 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
     };
   }
 
-  const currentBranch = await git.getCurrentBranch(root);
+  let currentBranch: string | null;
+  try {
+    currentBranch = await git.getCurrentBranch(root);
+  } catch (error) {
+    return {
+      ok: false,
+      message: `Cannot read current branch: ${errorDetail(error)}`,
+    };
+  }
   if (currentBranch === null) {
     return {
       ok: false,
@@ -249,7 +309,16 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
     };
   }
 
-  if (!(await git.isWorkingTreeClean(root))) {
+  let clean: boolean;
+  try {
+    clean = await git.isWorkingTreeClean(root);
+  } catch (error) {
+    return {
+      ok: false,
+      message: `Cannot check working tree status: ${errorDetail(error)}`,
+    };
+  }
+  if (!clean) {
     return {
       ok: false,
       message:
@@ -268,7 +337,15 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
 
   const contents = {} as Record<ApprovalTarget, string>;
   for (const target of APPROVAL_TARGETS) {
-    const loadedTarget = await readTargetFile(fs, root, target, "Cannot approve");
+    let loadedTarget: Awaited<ReturnType<typeof readTargetFile>>;
+    try {
+      loadedTarget = await readTargetFile(fs, root, target, "Cannot approve");
+    } catch (error) {
+      return {
+        ok: false,
+        message: `Cannot read ${target}: ${errorDetail(error)}`,
+      };
+    }
     if (!loadedTarget.ok) {
       return loadedTarget;
     }
@@ -278,13 +355,31 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
         message: `Cannot approve: missing required file ${target}.`,
       };
     }
-    if (!(await git.isFileTracked(root, target))) {
+    let tracked: boolean;
+    try {
+      tracked = await git.isFileTracked(root, target);
+    } catch (error) {
+      return {
+        ok: false,
+        message: `Cannot check whether ${target} is tracked by Git: ${errorDetail(error)}`,
+      };
+    }
+    if (!tracked) {
       return {
         ok: false,
         message: `Cannot approve: ${target} is not tracked by Git; commit it before approving.`,
       };
     }
-    if (!(await git.isFileCommittedClean(root, target))) {
+    let committedClean: boolean;
+    try {
+      committedClean = await git.isFileCommittedClean(root, target);
+    } catch (error) {
+      return {
+        ok: false,
+        message: `Cannot verify committed state of ${target}: ${errorDetail(error)}`,
+      };
+    }
+    if (!committedClean) {
       return {
         ok: false,
         message: `Cannot approve: ${target} in the working tree does not match HEAD; commit or restore it before approving.`,
@@ -304,19 +399,38 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
   const record = createApprovalRecord(contents);
   const serialized = serializeApprovalRecord(record);
   const recordPath = `${root}/${APPROVAL_FILE}`;
-  const recordKind = await fs.entryKind(recordPath);
-  if (recordKind !== "missing" && recordKind !== "file") {
+  let existing: string | null;
+  try {
+    const recordKind = await fs.entryKind(recordPath);
+    if (recordKind !== "missing" && recordKind !== "file") {
+      return {
+        ok: false,
+        message: `Cannot approve: ${APPROVAL_FILE} must be a regular file (found ${recordKind}).`,
+      };
+    }
+    existing = recordKind === "file" ? await fs.readFile(recordPath) : null;
+  } catch (error) {
     return {
       ok: false,
-      message: `Cannot approve: ${APPROVAL_FILE} must be a regular file (found ${recordKind}).`,
+      message: `Cannot inspect ${APPROVAL_FILE}: ${errorDetail(error)}`,
     };
   }
-  const existing = recordKind === "file" ? await fs.readFile(recordPath) : null;
-  if (existing !== null && !(await git.isFileTracked(root, APPROVAL_FILE))) {
-    return {
-      ok: false,
-      message: `Cannot approve: ${APPROVAL_FILE} exists but is not tracked by Git; commit or remove it before running /loomcode:approve.`,
-    };
+  if (existing !== null) {
+    let recordTracked: boolean;
+    try {
+      recordTracked = await git.isFileTracked(root, APPROVAL_FILE);
+    } catch (error) {
+      return {
+        ok: false,
+        message: `Cannot check whether ${APPROVAL_FILE} is tracked by Git: ${errorDetail(error)}`,
+      };
+    }
+    if (!recordTracked) {
+      return {
+        ok: false,
+        message: `Cannot approve: ${APPROVAL_FILE} exists but is not tracked by Git; commit or remove it before running /loomcode:approve.`,
+      };
+    }
   }
   const recordMatches = existing !== null && normalizeLineEndings(existing) === serialized;
 
@@ -396,25 +510,31 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
     }
   }
 
-  if (
-    recordMatches &&
-    pendingLocalBranch === null &&
-    pendingRemoteBranch === null &&
-    (await git.isFileCommittedClean(root, APPROVAL_FILE))
-  ) {
-    return {
-      ok: true,
-      root,
-      baseBranch,
-      remote: remote.name,
-      recordPath: APPROVAL_FILE,
-      branch: APPROVAL_BRANCH,
-      committed: false,
-      prUrl: null,
-      merged: false,
-      warnings,
-      files: record.files,
-    };
+  if (recordMatches && pendingLocalBranch === null && pendingRemoteBranch === null) {
+    let recordCommittedClean: boolean;
+    try {
+      recordCommittedClean = await git.isFileCommittedClean(root, APPROVAL_FILE);
+    } catch (error) {
+      return {
+        ok: false,
+        message: `Cannot verify committed state of ${APPROVAL_FILE}: ${errorDetail(error)}`,
+      };
+    }
+    if (recordCommittedClean) {
+      return {
+        ok: true,
+        root,
+        baseBranch,
+        remote: remote.name,
+        recordPath: APPROVAL_FILE,
+        branch: APPROVAL_BRANCH,
+        committed: false,
+        prUrl: null,
+        merged: false,
+        warnings,
+        files: record.files,
+      };
+    }
   }
 
   if (localMergedBranchRemaining) {

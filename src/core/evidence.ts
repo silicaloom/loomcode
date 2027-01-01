@@ -499,9 +499,7 @@ export function validateVerificationEvidence(
   }
   const failed = evidence.checks.filter((check) => check.exitCode !== 0);
   if (failed.length > 0) {
-    const names = failed
-      .map((check) => `${check.name} (exit ${String(check.exitCode)})`)
-      .join(", ");
+    const names = failed.map((check) => `${check.name} (${formatCheckStatus(check)})`).join(", ");
     return {
       ok: false,
       reason: "failed-checks",

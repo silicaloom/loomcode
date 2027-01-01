@@ -13,7 +13,9 @@ state-writing story).
   - `checks`: array of check entries (see below)
   - `coverageTarget`: finite number in `[0, 100]`
   - `secretScan`: boolean
-  - `versionFiles`: array of strings
+  - `versionFiles`: array of unique POSIX repository-relative paths (rejecting
+    empty strings, leading/trailing whitespace, control characters, backslashes,
+    absolute/drive paths, empty/`.`.`..` segments, and duplicates)
   - `initialVersion`: string matching `vX.Y.Z`
 - Unknown fields and missing fields are rejected so typos fail closed.
 - A check entry has exactly `{ name, kind, command }`:
@@ -47,27 +49,35 @@ state-writing story).
 
 ## GitHub remote detection (`core/github-remote`)
 
-- Init accepts a repository if _any_ Git remote URL points at `github.com`.
-  Detection is a pure URL check (no network call): HTTP(S), `ssh://` and
-  SCP-like `git@github.com:owner/repo` forms, with an optional `.git` suffix.
-  Explicit default ports are accepted. `git://` is rejected because GitHub no
-  longer serves the unauthenticated git protocol. Hosts such as
-  `github.com.evil.example` or `gitlab.com` are rejected.
+- Init selects the unique GitHub remote via `app/github-remote`'s
+  `selectGitHubRemote` (requiring all configured fetch and push URLs of that
+  remote to point at `github.com`), keeping init consistent with `approve`,
+  `story`, `push`, and `pr`. Detection is a pure URL check (no network call):
+  HTTP(S), `ssh://` and SCP-like `git@github.com:owner/repo` forms, with an
+  optional `.git` suffix. Explicit default ports are accepted. `git://` is
+  rejected because GitHub no longer serves the unauthenticated git protocol.
+  Hosts such as `github.com.evil.example` or `gitlab.com` are rejected.
 
 ## `app/init` flow
 
 1. Resolve the repository root via `GitPort.getRepositoryRoot(cwd)`. Not being
-   in a Git repository fails immediately.
-2. Read all remote URLs via `GitPort.getRemoteUrls(root)` and require at least one
-   GitHub remote. Online unreachable remotes are not checked.
+   in a Git repository or any Git error fails immediately.
+2. Read configured remotes via `GitPort.getRemotes(root)` and require a unique
+   GitHub remote whose fetch and push URLs all point at GitHub via
+   `selectGitHubRemote`. Online unreachable remotes are not checked.
 3. Validate incoming confirmed checks (when any are supplied) via
    `validateChecks`; invalid checks fail closed before any filesystem write.
-4. If `loomcode.config.json` already exists, validate it (including check
-   entries); invalid JSON or schema fails closed before any filesystem writes.
-5. Refuse to record incoming checks when the existing config already has
-   non-empty `checks`; init never clears or replaces existing checks and fails
-   before any filesystem write.
-6. Create or update the layout:
+4. Pre-validate filesystem entry kinds with `FsPort.entryKind` (without
+   following symlinks) before any write:
+   - `loomcode.config.json`: absent or a regular file (valid JSON and schema);
+     symlinks, directories, or invalid configs fail closed;
+   - refuse to record incoming checks when the existing config already has
+     non-empty `checks`; init never clears or replaces existing checks;
+   - `.loomcode/` and `.loomcode/evidence/`: absent or directories (symlinks
+     and regular files fail closed);
+   - `.gitignore`: absent or a regular file (symlinks and directories fail
+     closed).
+5. Create or update the layout:
    - config absent: write `loomcode.config.json` with defaults plus the incoming
      checks (or `checks: []` for a greenfield init); report it as `created`;
    - config present with `checks: []` and incoming checks: rewrite the config
@@ -79,6 +89,9 @@ state-writing story).
    - append `.loomcode/` to `.gitignore` only when no line already ignores it
      (`.loomcode/`, `.loomcode`, `/.loomcode/`, `/.loomcode` count as present),
      preserving existing content and adding a separating newline when needed.
+6. All `git` and `fs` operations are wrapped in `try/catch` so unexpected
+   failures return `{ ok: false, message }` instead of escaping as unhandled
+   rejections.
 7. Existing evidence files/directories and other settings are never modified.
 8. The result is plain data: `ok: true` with `root`, `created`/`preserved`/
    `updated` layout labels, `recordedChecks` and `gitignoreUpdated`, or
@@ -131,10 +144,12 @@ state-writing story).
 
 ## Ports and adapters
 
-- `ports/fs.ts`: `exists`, `readFile`, `writeFile`, `mkdir` (recursive).
-- `ports/git.ts`: `getRepositoryRoot(cwd)`, `getRemoteUrls(cwd)`.
+- `ports/fs.ts`: `entryKind`, `readFile`, `writeFile`, `mkdir` (recursive),
+  `remove`.
+- `ports/git.ts`: `getRepositoryRoot(cwd)`, `getRemotes(cwd)` (the legacy
+  `exists` and `getRemoteUrls` methods were removed after migrating `app/init`).
 - `adapters/fs-node.ts` uses `node:fs/promises`; `adapters/git-cli.ts` shells
-  out to `git` with `--show-toplevel` and `remote -v`.
+  out to `git` with `--show-toplevel` and `config --includes --get-regexp`.
 - App use cases take plain paths and never import Node built-ins, so tests use
   in-memory fakes.
 

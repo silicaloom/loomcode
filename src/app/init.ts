@@ -7,9 +7,9 @@ import {
   type CheckInput,
   type LoomCodeConfig,
 } from "../core/config.ts";
-import { isGitHubRemoteUrl } from "../core/github-remote.ts";
-import type { FsPort } from "../ports/fs.ts";
-import type { GitPort } from "../ports/git.ts";
+import type { FsEntryKind, FsPort } from "../ports/fs.ts";
+import type { GitPort, GitRemote } from "../ports/git.ts";
+import { selectGitHubRemote } from "./github-remote.ts";
 
 export interface InitDeps {
   fs: FsPort;
@@ -44,6 +44,14 @@ const GITIGNORE_FILE = ".gitignore";
 const IGNORE_ENTRY = ".loomcode/";
 const IGNORE_VARIANTS = new Set([".loomcode/", ".loomcode", "/.loomcode/", "/.loomcode"]);
 
+function errorDetail(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function fail(message: string): InitFailure {
+  return { ok: false, message };
+}
+
 function isLoomcodeIgnored(gitignore: string): boolean {
   return gitignore.split(/\r?\n/).some((line) => IGNORE_VARIANTS.has(line.trim()));
 }
@@ -63,45 +71,87 @@ export async function initProject(
 ): Promise<InitResult> {
   const { fs, git } = deps;
 
-  const root = await git.getRepositoryRoot(cwd);
+  let root: string | null;
+  try {
+    root = await git.getRepositoryRoot(cwd);
+  } catch (error) {
+    return fail(`Cannot resolve repository root: ${errorDetail(error)}`);
+  }
   if (root === null) {
-    return {
-      ok: false,
-      message:
-        "Not a Git repository (or any parent directory). Run /loomcode:init inside a Git repository.",
-    };
+    return fail(
+      "Not a Git repository (or any parent directory). Run /loomcode:init inside a Git repository.",
+    );
   }
 
-  const remoteUrls = await git.getRemoteUrls(root);
-  if (!remoteUrls.some(isGitHubRemoteUrl)) {
-    return {
-      ok: false,
-      message:
-        "No GitHub remote found. LoomCode requires a Git repository with a GitHub remote (for example origin).",
-    };
+  let remotes: GitRemote[];
+  try {
+    remotes = await git.getRemotes(root);
+  } catch (error) {
+    return fail(`Cannot read Git remotes: ${errorDetail(error)}`);
+  }
+  const selectedRemote = selectGitHubRemote(remotes);
+  if (!selectedRemote.ok) {
+    return fail(selectedRemote.message);
   }
 
   const validated = validateChecks(options.checks ?? []);
   if (!validated.ok) {
-    return { ok: false, message: `Invalid check configuration: ${validated.error}` };
+    return fail(`Invalid check configuration: ${validated.error}`);
   }
   const incomingChecks = validated.checks;
 
   const configPath = `${root}/${CONFIG_FILE}`;
   let existingConfig: LoomCodeConfig | null = null;
-  if (await fs.exists(configPath)) {
-    const parsed = parseConfig(await fs.readFile(configPath));
-    if (!parsed.ok) {
-      return { ok: false, message: `Existing ${CONFIG_FILE} is invalid: ${parsed.error}` };
+  try {
+    const configKind = await fs.entryKind(configPath);
+    if (configKind === "file") {
+      const parsed = parseConfig(await fs.readFile(configPath));
+      if (!parsed.ok) {
+        return fail(`Existing ${CONFIG_FILE} is invalid: ${parsed.error}`);
+      }
+      existingConfig = parsed.config;
+    } else if (configKind !== "missing") {
+      return fail(`Existing ${CONFIG_FILE} must be a regular file (found ${configKind}).`);
     }
-    existingConfig = parsed.config;
+  } catch (error) {
+    return fail(`Cannot inspect ${CONFIG_FILE}: ${errorDetail(error)}`);
   }
 
   if (existingConfig !== null && incomingChecks.length > 0 && existingConfig.checks.length > 0) {
-    return {
-      ok: false,
-      message: `Existing ${CONFIG_FILE} already has checks; init will not replace existing checks.`,
-    };
+    return fail(
+      `Existing ${CONFIG_FILE} already has checks; init will not replace existing checks.`,
+    );
+  }
+
+  let stateDirKind: FsEntryKind;
+  let evidenceDirKind: FsEntryKind;
+  try {
+    stateDirKind = await fs.entryKind(`${root}/${STATE_DIR}`);
+    if (stateDirKind !== "missing" && stateDirKind !== "directory") {
+      return fail(`Invalid ${STATE_DIR}: expected a directory but found ${stateDirKind}.`);
+    }
+    evidenceDirKind =
+      stateDirKind === "directory" ? await fs.entryKind(`${root}/${EVIDENCE_DIR}`) : "missing";
+    if (evidenceDirKind !== "missing" && evidenceDirKind !== "directory") {
+      return fail(`Invalid ${EVIDENCE_DIR}: expected a directory but found ${evidenceDirKind}.`);
+    }
+  } catch (error) {
+    return fail(`Cannot inspect ${STATE_DIR} layout: ${errorDetail(error)}`);
+  }
+
+  const gitignorePath = `${root}/${GITIGNORE_FILE}`;
+  let gitignoreKind: FsEntryKind;
+  let gitignore = "";
+  try {
+    gitignoreKind = await fs.entryKind(gitignorePath);
+    if (gitignoreKind !== "missing" && gitignoreKind !== "file") {
+      return fail(`Invalid ${GITIGNORE_FILE}: expected a regular file but found ${gitignoreKind}.`);
+    }
+    if (gitignoreKind === "file") {
+      gitignore = await fs.readFile(gitignorePath);
+    }
+  } catch (error) {
+    return fail(`Cannot inspect ${GITIGNORE_FILE}: ${errorDetail(error)}`);
   }
 
   const created: string[] = [];
@@ -109,49 +159,52 @@ export async function initProject(
   const updated: string[] = [];
   const recordedChecks: Check[] = [];
 
-  if (existingConfig === null) {
-    const config = { ...createDefaultConfig(), checks: incomingChecks };
-    await fs.writeFile(configPath, serializeConfig(config));
-    created.push(CONFIG_FILE);
-    recordedChecks.push(...incomingChecks);
-  } else if (incomingChecks.length > 0) {
-    await fs.writeFile(configPath, serializeConfig({ ...existingConfig, checks: incomingChecks }));
-    updated.push(CONFIG_FILE);
-    recordedChecks.push(...incomingChecks);
-  } else {
-    preserved.push(CONFIG_FILE);
-  }
-
-  const directories: Array<[string, string]> = [
-    [STATE_DIR, ".loomcode/"],
-    [EVIDENCE_DIR, ".loomcode/evidence/"],
-  ];
-  for (const [relativePath, label] of directories) {
-    const path = `${root}/${relativePath}`;
-    if (await fs.exists(path)) {
-      preserved.push(label);
+  try {
+    if (existingConfig === null) {
+      const config = { ...createDefaultConfig(), checks: incomingChecks };
+      await fs.writeFile(configPath, serializeConfig(config));
+      created.push(CONFIG_FILE);
+      recordedChecks.push(...incomingChecks);
+    } else if (incomingChecks.length > 0) {
+      await fs.writeFile(
+        configPath,
+        serializeConfig({ ...existingConfig, checks: incomingChecks }),
+      );
+      updated.push(CONFIG_FILE);
+      recordedChecks.push(...incomingChecks);
     } else {
-      await fs.mkdir(path);
-      created.push(label);
+      preserved.push(CONFIG_FILE);
     }
-  }
 
-  const gitignorePath = `${root}/${GITIGNORE_FILE}`;
-  const gitignoreExists = await fs.exists(gitignorePath);
-  const gitignore = gitignoreExists ? await fs.readFile(gitignorePath) : "";
-  let gitignoreUpdated = false;
-  if (!isLoomcodeIgnored(gitignore)) {
-    await fs.writeFile(gitignorePath, appendIgnoreEntry(gitignore));
-    gitignoreUpdated = true;
-  }
+    const directories: Array<[string, string, FsEntryKind]> = [
+      [STATE_DIR, ".loomcode/", stateDirKind],
+      [EVIDENCE_DIR, ".loomcode/evidence/", evidenceDirKind],
+    ];
+    for (const [relativePath, label, kind] of directories) {
+      if (kind === "directory") {
+        preserved.push(label);
+      } else {
+        await fs.mkdir(`${root}/${relativePath}`);
+        created.push(label);
+      }
+    }
 
-  return {
-    ok: true,
-    root,
-    created,
-    preserved,
-    updated,
-    recordedChecks,
-    gitignoreUpdated,
-  };
+    let gitignoreUpdated = false;
+    if (!isLoomcodeIgnored(gitignore)) {
+      await fs.writeFile(gitignorePath, appendIgnoreEntry(gitignore));
+      gitignoreUpdated = true;
+    }
+
+    return {
+      ok: true,
+      root,
+      created,
+      preserved,
+      updated,
+      recordedChecks,
+      gitignoreUpdated,
+    };
+  } catch (error) {
+    return fail(`Failed to initialize LoomCode layout: ${errorDetail(error)}`);
+  }
 }

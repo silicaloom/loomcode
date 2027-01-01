@@ -49,7 +49,7 @@ export interface StoryAllComplete {
   ok: true;
   status: "all-complete";
   root: string;
-  releaseBranch: string;
+  releaseBranch: string | null;
   completedStoryIds: number[];
 }
 
@@ -485,14 +485,14 @@ export async function startStory(
       const restoreError = await restorePreviousBranch(git, root, previousBranch, currentBranch);
       if (restoreError !== null) {
         return fail(
-          `All backlog stories are complete on ${releaseBranch}, but restoring ${previousBranch} failed: ${restoreError}.`,
+          `All backlog stories are already complete on ${MAIN_BRANCH} (no release branch was created), but restoring ${previousBranch} failed: ${restoreError}.`,
         );
       }
       return {
         ok: true,
         status: "all-complete",
         root,
-        releaseBranch,
+        releaseBranch: null,
         completedStoryIds: derived.result.completedStoryIds,
       };
     }

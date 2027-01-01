@@ -35,8 +35,11 @@ function isMissingPathError(error: unknown): boolean {
 async function canonicalExisting(path: string): Promise<string | null> {
   try {
     return await realpath(path);
-  } catch {
-    return null;
+  } catch (error) {
+    if (isMissingPathError(error)) {
+      return null;
+    }
+    throw error;
   }
 }
 
@@ -71,7 +74,24 @@ async function canonicalizeTarget(target: string, depth = 0): Promise<string> {
       return resolve(realParent, ...tail);
     } catch (error) {
       if (!isMissingPathError(error)) {
-        return absolute;
+        throw error;
+      }
+      let parentLinkTarget: string | null = null;
+      try {
+        const stats = await lstat(parent);
+        if (stats.isSymbolicLink()) {
+          parentLinkTarget = await readlink(parent);
+        }
+      } catch (lstatError) {
+        if (!isMissingPathError(lstatError)) {
+          throw lstatError;
+        }
+      }
+      if (parentLinkTarget !== null) {
+        return await canonicalizeTarget(
+          resolve(dirname(parent), parentLinkTarget, ...tail),
+          depth + 1,
+        );
       }
       const up = dirname(parent);
       if (up === parent) {

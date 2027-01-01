@@ -109,6 +109,57 @@ export function validateChecks(entries: unknown): ValidateChecksResult {
   return { ok: true, checks };
 }
 
+export type ValidateVersionFilesResult =
+  { ok: true; versionFiles: string[] } | { ok: false; error: string };
+
+function validateVersionFiles(entries: unknown): ValidateVersionFilesResult {
+  if (!Array.isArray(entries)) {
+    return { ok: false, error: "versionFiles must be an array of strings" };
+  }
+
+  const errors: string[] = [];
+  const versionFiles: string[] = [];
+  const seen = new Set<string>();
+
+  for (const [index, entry] of entries.entries()) {
+    const prefix = `versionFiles[${index}]`;
+    if (typeof entry !== "string") {
+      errors.push(`${prefix} must be a string`);
+      continue;
+    }
+    if (entry.trim().length === 0 || entry !== entry.trim()) {
+      errors.push(
+        `${prefix} must be a non-empty repository-relative path without leading or trailing whitespace`,
+      );
+      continue;
+    }
+    if (CONTROL_CHARACTER.test(entry)) {
+      errors.push(`${prefix} must not contain control characters`);
+      continue;
+    }
+    if (entry.includes("\\") || entry.startsWith("/") || /^[A-Za-z]:/.test(entry)) {
+      errors.push(`${prefix} must be a POSIX repository-relative path`);
+      continue;
+    }
+    const segments = entry.split("/");
+    if (segments.some((segment) => segment.length === 0 || segment === "." || segment === "..")) {
+      errors.push(`${prefix} must not contain empty, '.', or '..' path segments`);
+      continue;
+    }
+    if (seen.has(entry)) {
+      errors.push(`${prefix} duplicate version file: ${entry}`);
+      continue;
+    }
+    seen.add(entry);
+    versionFiles.push(entry);
+  }
+
+  if (errors.length > 0) {
+    return { ok: false, error: errors.join("; ") };
+  }
+  return { ok: true, versionFiles };
+}
+
 export function createDefaultConfig(): LoomCodeConfig {
   return {
     checks: [],
@@ -185,13 +236,16 @@ export function parseConfig(text: string): ParseConfigResult {
     errors.push("secretScan must be a boolean");
   }
 
+  let versionFiles: string[] = [];
   if (!("versionFiles" in record)) {
     errors.push("missing field: versionFiles");
-  } else if (
-    !Array.isArray(record.versionFiles) ||
-    !record.versionFiles.every((entry) => typeof entry === "string")
-  ) {
-    errors.push("versionFiles must be an array of strings");
+  } else {
+    const validated = validateVersionFiles(record.versionFiles);
+    if (validated.ok) {
+      versionFiles = validated.versionFiles;
+    } else {
+      errors.push(validated.error);
+    }
   }
 
   if (!("initialVersion" in record)) {
@@ -210,7 +264,7 @@ export function parseConfig(text: string): ParseConfigResult {
       checks,
       coverageTarget: record.coverageTarget as number,
       secretScan: record.secretScan as boolean,
-      versionFiles: record.versionFiles as string[],
+      versionFiles,
       initialVersion: record.initialVersion as string,
     },
   };
