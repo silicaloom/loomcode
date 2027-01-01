@@ -290,3 +290,217 @@ describe("cli push e2e", () => {
     assert.equal(await remoteBranchExists(origin, BRANCH), true);
   });
 });
+
+const DOCS_BRANCH = "docs/update-guide";
+
+async function writeDocsState(dir: string): Promise<void> {
+  await mkdir(join(dir, ".loomcode"), { recursive: true });
+  await writeFile(
+    join(dir, ".loomcode/state.json"),
+    `${JSON.stringify(
+      {
+        schemaVersion: 1,
+        releaseBranch: null,
+        activeStory: null,
+        releaseRun: null,
+      },
+      null,
+      2,
+    )}\n`,
+  );
+}
+
+interface DocsRepoOptions {
+  secretScan?: boolean;
+  approved?: boolean;
+  releaseBranch?: boolean;
+  base?: "main" | "release";
+  beforeDocsBranch?: (dir: string) => Promise<void>;
+}
+
+async function setupDocsRepo(
+  options: DocsRepoOptions = {},
+): Promise<{ dir: string; origin: string }> {
+  const secretScan = options.secretScan ?? true;
+  const origin = await makeTempDir("loomcode-docs-origin-");
+  dirs.push(origin);
+  assert.equal((await runGit(["init", "--bare", "-q"], origin)).code, 0);
+  assert.equal((await runGit(["symbolic-ref", "HEAD", "refs/heads/main"], origin)).code, 0);
+
+  const dir = await makeTempDir();
+  dirs.push(dir);
+  assert.equal((await runGit(["init", "-q", "-b", "main"], dir)).code, 0);
+  await configureIdentity(dir);
+  assert.equal((await runGit(["remote", "add", "origin", GITHUB_REMOTE], dir)).code, 0);
+  assert.equal((await runGit(["config", `url.${origin}.insteadOf`, GITHUB_REMOTE], dir)).code, 0);
+  await writeFile(join(dir, "loomcode.config.json"), configJson(secretScan));
+  if (options.approved === true) {
+    await mkdir(join(dir, "docs"), { recursive: true });
+    const contents: Record<ApprovalTarget, string> = {
+      "docs/requirements.md": "# Requirements\n",
+      "docs/architecture.md": "# Architecture\n",
+      "docs/backlog.md": "# Backlog\n",
+      "loomcode.config.json": configJson(secretScan),
+    };
+    for (const target of Object.keys(contents) as ApprovalTarget[]) {
+      await writeFile(join(dir, target), contents[target]);
+    }
+    await writeFile(
+      join(dir, APPROVAL_FILE),
+      serializeApprovalRecord(createApprovalRecord(contents)),
+    );
+  }
+  await writeFile(join(dir, ".gitignore"), ".loomcode/\n");
+  await writeFile(join(dir, "README.md"), "# demo\n");
+  await mkdir(join(dir, "docs/design"), { recursive: true });
+  await writeFile(join(dir, "docs/design/guide.md"), "# Guide\n");
+  assert.equal((await runGit(["add", "."], dir)).code, 0);
+  assert.equal((await runGit(["commit", "-q", "-m", "initial"], dir)).code, 0);
+  if (options.releaseBranch === true) {
+    assert.equal((await runGit(["branch", RELEASE], dir)).code, 0);
+    assert.equal((await runGit(["push", "-q", "origin", RELEASE], dir)).code, 0);
+  }
+  assert.equal((await runGit(["push", "-q", "origin", "main"], dir)).code, 0);
+  if (options.beforeDocsBranch !== undefined) {
+    await options.beforeDocsBranch(dir);
+  }
+  const start = options.base === "release" ? RELEASE : "main";
+  assert.equal((await runGit(["checkout", "-q", "-b", DOCS_BRANCH, start], dir)).code, 0);
+  await writeDocsState(dir);
+  return { dir, origin };
+}
+
+async function commitDocsFile(dir: string, path: string, content: string): Promise<void> {
+  await commitFile(dir, path, content);
+}
+
+describe("cli push docs branches e2e", () => {
+  it("pushes a docs branch after scanning added lines relative to main", async () => {
+    const { dir, origin } = await setupDocsRepo();
+    await commitDocsFile(dir, "docs/design/guide.md", "# Guide\n\nUpdated.\n");
+    const stateBefore = await readFile(join(dir, ".loomcode/state.json"), "utf8");
+
+    const result = await runCli(dir, "push");
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stdout, /Pushed docs\/update-guide to origin/);
+    assert.match(result.stdout, /secret scan: enabled \(no findings\)/);
+    assert.equal(await remoteBranchExists(origin, DOCS_BRANCH), true);
+    assert.equal(await readFile(join(dir, ".loomcode/state.json"), "utf8"), stateBefore);
+    assert.equal((await runGit(["status", "--porcelain"], dir)).stdout, "");
+  });
+
+  it("blocks secrets on a docs branch and never echoes them", async () => {
+    const { dir, origin } = await setupDocsRepo();
+    const secret = token("ghp_", 36);
+    await commitDocsFile(dir, "docs/design/guide.md", `token = "${secret}";\n`);
+    const stateBefore = await readFile(join(dir, ".loomcode/state.json"), "utf8");
+
+    const result = await runCli(dir, "push");
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /Error:.*Push blocked/i);
+    assert.match(result.stderr, /github-pat docs\/design\/guide\.md:1/);
+    assert.equal(result.stderr.includes(secret), false);
+    assert.equal(result.stdout.includes(secret), false);
+    assert.equal(await remoteBranchExists(origin, DOCS_BRANCH), false);
+    assert.equal(await readFile(join(dir, ".loomcode/state.json"), "utf8"), stateBefore);
+    assert.equal((await runGit(["status", "--porcelain"], dir)).stdout, "");
+  });
+
+  it("uses the active release branch as the docs scan baseline", async () => {
+    const secret = token("ghp_", 36);
+    const { dir, origin } = await setupDocsRepo({
+      releaseBranch: true,
+      base: "release",
+      beforeDocsBranch: async (repoDir) => {
+        assert.equal((await runGit(["checkout", "-q", RELEASE], repoDir)).code, 0);
+        await commitDocsFile(repoDir, "docs/baseline.md", `baseline ${secret}\n`);
+        assert.equal((await runGit(["push", "-q", "origin", RELEASE], repoDir)).code, 0);
+      },
+    });
+    await commitDocsFile(dir, "docs/design/guide.md", "# Guide\n\nUpdated.\n");
+
+    const result = await runCli(dir, "push");
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stdout, /secret scan: enabled \(no findings\)/);
+    assert.equal(result.stdout.includes(secret), false);
+    assert.equal(await remoteBranchExists(origin, DOCS_BRANCH), true);
+  });
+
+  it("rejects docs pushes when no story is in progress and the branch is not docs/*", async () => {
+    const { dir, origin } = await setupDocsRepo();
+    assert.equal((await runGit(["checkout", "-q", "main"], dir)).code, 0);
+    const onMain = await runCli(dir, "push");
+    assert.equal(onMain.code, 1);
+    assert.match(onMain.stderr, /No active story/i);
+    assert.match(onMain.stderr, /docs\/\*/);
+
+    assert.equal((await runGit(["checkout", "-q", "-b", "feature/notes"], dir)).code, 0);
+    const onFeature = await runCli(dir, "push");
+    assert.equal(onFeature.code, 1);
+    assert.match(onFeature.stderr, /docs\/\*/);
+    assert.equal(await remoteBranchExists(origin, "feature/notes"), false);
+  });
+
+  it("enforces clean tree and active story gates on docs branches", async () => {
+    const dirtyRepo = await setupDocsRepo();
+    await writeFile(join(dirtyRepo.dir, "docs/design/guide.md"), "# Guide\n\nDirty\n");
+    const dirty = await runCli(dirtyRepo.dir, "push");
+    assert.equal(dirty.code, 1);
+    assert.match(dirty.stderr, /uncommitted changes/);
+    assert.equal(await remoteBranchExists(dirtyRepo.origin, DOCS_BRANCH), false);
+
+    const activeRepo = await setupDocsRepo();
+    await commitDocsFile(activeRepo.dir, "docs/design/guide.md", "# Guide\n\nUpdated.\n");
+    await writeFile(
+      join(activeRepo.dir, ".loomcode/state.json"),
+      `${JSON.stringify(
+        {
+          schemaVersion: 1,
+          releaseBranch: RELEASE,
+          activeStory: {
+            id: 10,
+            title: "Docs-only PR flow",
+            type: "behavior",
+            branch: "task/10-docs-only-pr-flow",
+          },
+          releaseRun: null,
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    const active = await runCli(activeRepo.dir, "push");
+    assert.equal(active.code, 1);
+    assert.match(active.stderr, /not the active story branch/);
+    assert.equal(await remoteBranchExists(activeRepo.origin, DOCS_BRANCH), false);
+  });
+
+  it("skips the scan on docs branches when secretScan is disabled and approved", async () => {
+    const { dir, origin } = await setupDocsRepo({ secretScan: false, approved: true });
+    const secret = token("ghp_", 36);
+    await commitDocsFile(dir, "docs/design/guide.md", `token = "${secret}"\n`);
+
+    const result = await runCli(dir, "push");
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stdout, /secret scan: disabled \(loomcode\.config\.json\)/);
+    assert.equal(result.stdout.includes(secret), false);
+    assert.equal(await remoteBranchExists(origin, DOCS_BRANCH), true);
+  });
+
+  it("blocks docs pushes with secretScan disabled when approval is missing or stale", async () => {
+    const unapproved = await setupDocsRepo({ secretScan: false });
+    await commitDocsFile(unapproved.dir, "docs/design/guide.md", "# Guide\n\nUpdated.\n");
+    const missing = await runCli(unapproved.dir, "push");
+    assert.equal(missing.code, 1);
+    assert.match(missing.stderr, /secretScan disabled.*approval is draft/i);
+    assert.equal(await remoteBranchExists(unapproved.origin, DOCS_BRANCH), false);
+
+    const drifted = await setupDocsRepo({ secretScan: false, approved: true });
+    await commitDocsFile(drifted.dir, "docs/requirements.md", "# Requirements changed\n");
+    const stale = await runCli(drifted.dir, "push");
+    assert.equal(stale.code, 1);
+    assert.match(stale.stderr, /secretScan disabled.*approval is stale/i);
+    assert.match(stale.stderr, /docs\/requirements\.md/);
+    assert.equal(await remoteBranchExists(drifted.origin, DOCS_BRANCH), false);
+  });
+});

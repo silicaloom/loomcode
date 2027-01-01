@@ -103,6 +103,12 @@ only when `loomcode.approvals.json` approves the current config and planning
 documents, so an unapproved config edit cannot silently bypass the scan.
 `loomcode push` accepts no options or flags.
 
+`loomcode push` also pushes a `docs/*` branch when no story is in progress and
+the working tree is clean. It scans the lines added relative to `main`, or to
+the active `release/vX.Y.Z` branch when one exists, using the same `secretScan`
+setting and approval gate (the greenfield exception does not apply to docs
+branches), pushes the branch, and does not write `.loomcode/` state.
+
 ## `loomcode pr` CLI
 
 After verification passes and the story branch has been pushed with
@@ -161,8 +167,37 @@ body) instead of creating a duplicate, and reports whether it created or
 updated the PR together with the PR number, URL, commit SHA, and config hash.
 Any missing, corrupted, or mismatched evidence, remote branch mismatch, or Git
 and GitHub error fails closed with a non-zero exit and does not write
-`.loomcode/` or Git state. Review, merge, and docs-only PRs (`--docs`) are not
-part of this command yet.
+`.loomcode/` or Git state.
+
+### `pr --docs` (docs-only pull requests)
+
+Documentation-only changes do not need a backlog story, a `task/*` branch, a
+TDD loop, verification evidence, or a review round. With a clean working tree
+and no story in progress, create a `docs/<name>` branch in the main working
+copy, commit the documentation change, push it with `loomcode push`, then run:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/src/cli.ts" pr --docs
+```
+
+`loomcode pr --docs` targets `main` when no `release/vX.Y.Z` branch is active,
+otherwise the active release branch. It accepts only Markdown files under
+`docs/` at any depth (for example `docs/architecture.md` and
+`docs/design/<module>.md`) plus root `README.md` and `.claude/CLAUDE.md`;
+non-documentation paths and executable or prompt Markdown under `commands/`,
+`skills/`, or `agents/` are rejected. The remote docs branch tip must match the
+current commit, so run `loomcode push` first. Opening is idempotent: an existing
+open pull request for the docs branch and base is updated with deterministic
+content instead of creating a duplicate, and Git or GitHub errors fail closed
+with a non-zero exit. No notes, config checks, or `.loomcode/` evidence are
+required or written.
+
+When the diff touches an approval-locked planning document
+(`docs/requirements.md`, `docs/architecture.md`, or `docs/backlog.md`), the PR
+body records the approval impact and the CLI warns that merging the pull
+request will make approval stale, requiring `/loomcode:approve` before starting
+new stories. The CLI does not merge docs pull requests: the agent opens or
+updates the PR and stops for the developer to merge it.
 
 ## Recommended Claude Code permission rules
 

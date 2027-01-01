@@ -167,6 +167,7 @@ export class InMemoryGit implements GitPort {
   trackedError: string | null = null;
   committedCleanError: string | null = null;
   diffError: string | null = null;
+  changedPathsError: string | null = null;
   commitError: string | null = null;
   fetchError: string | null = null;
   pushError: string | null = null;
@@ -403,6 +404,9 @@ export class InMemoryGit implements GitPort {
 
   async getChangedPaths(cwd: string, fromRef: string, toRef: string): Promise<string[]> {
     this.calls.getChangedPaths.push({ cwd, fromRef, toRef });
+    if (this.changedPathsError !== null) {
+      throw new Error(this.changedPathsError);
+    }
     return [...(this.changedPathsByRange.get(`${fromRef}...${toRef}`) ?? [])];
   }
 
