@@ -19,7 +19,7 @@ LoomCode itself, target = any project LoomCode is used on).
 | 9 | Idempotent story PR open/update with implementation notes and evidence | behavior | `[target]` | R5.8, R8.2, R8.3 |
 | 10 | Docs-only PR flow (`loomcode pr --docs`) | behavior | `[target]` | R5.9 |
 | 11 | Independent read-only reviewer, review packet, and `SubagentStop` verdict binding | behavior | `[target]` | R6.1–R6.3, R8.3 |
-| 12 | Unlock `docs/backlog.md` from approval, guard `task/*` diffs, and guide US splitting | behavior | `[target]` | R3.4, R4.1–R4.2, R5.1, R5.8–R5.9, R6.1, R8.1 |
+| 12 | Unlock `docs/backlog.md` from approval, guard `task/*` diffs, and add autonomous story planning | behavior | `[target]` | R3.4, R4.1–R4.2, R5.1–R5.2, R5.8–R5.9, R6.1, R8.1 |
 | 13 | Default `.claude/settings.json` `permissions.ask` in `/loomcode:init` and `PreToolUse` guard | behavior | `[target]` | R2.1, R2.4, R8.4 |
 | 14 | One-step `/loomcode:approve` bundling allowlisted planning/config changes into a single PR | behavior | `[target]` | R3.4, R4.1–R4.3, R8.1 |
 | 15 | PR review comments, multi-round review loop, and story abort/recovery | behavior | `[target]` | R5.1, R6.3–R6.5, R8.2 |
@@ -342,13 +342,17 @@ bound to the open review round and reviewed commit SHA.
   open round's SHA only when an open round exists; a verdict for a mismatched
   SHA, invalid schema, or without an open round does not count.
 
-## Story 12 — Unlock `docs/backlog.md` from approval, guard `task/*` diffs, and guide US splitting
+## Story 12 — Unlock `docs/backlog.md` from approval, guard `task/*` diffs, and add autonomous story planning
 
 **Scenario:** A developer or agent splits an oversized user story in
 `docs/backlog.md` via a `docs/*` PR without triggering a separate
 re-approval cycle, while `task/*` story branches remain deterministically
 blocked from editing `docs/backlog.md` or other locked/guardrail files and
 review packets always read planning context from the release base branch.
+Before writing code on `task/*`, `/loomcode:story` runs an autonomous
+read-only planning pass (`Plan` subagent) that executes autonomously by
+default and pauses only when one of the four concrete escalation triggers
+fires (including proposing a `docs/*` split PR for oversized stories).
 
 **Acceptance criteria:**
 
@@ -369,10 +373,23 @@ review packets always read planning context from the release base branch.
   `docs/requirements.md`, `docs/architecture.md`) from the remote release base
   ref (`refs/remotes/<remote>/<releaseBranch>`) rather than the `task/*`
   branch head when building the review packet.
-- `skills/story/SKILL.md` guides the agent to stop (using
-  `loomcode story --abort` when already active) and propose a vertical split on
-  a `docs/*` branch PR (`loomcode pr --docs`) when a story is oversized or
-  poorly bounded.
+- `skills/story/SKILL.md` adds an autonomous read-only planning pass before
+  coding (invoking Claude Code's built-in `Plan` subagent via
+  `subagent_type: "Plan"`, with an in-context read-only fallback) that
+  evaluates the four concrete escalation triggers in R5.2 (oversized US,
+  requirement/architecture ambiguity or conflict, hard-to-reverse technical
+  trade-off, or greenfield `checks: []`): when no trigger fires, execution
+  continues autonomously straight into `docs/design/<module>.md` and the
+  TDD/review loop with no plan-approval pause; when a trigger fires, the agent
+  pauses to resolve it with the developer (stopping/aborting via
+  `loomcode story --abort` and proposing a `docs/*` split PR via
+  `loomcode pr --docs` for oversized stories, or presenting concise options
+  with a recommendation by default / entering Claude Code Plan Mode with a
+  self-contained LoomCode execution checklist when full plan review is
+  warranted).
+- `test/plugin/story.test.ts` covers the autonomous `Plan` subagent pass, the
+  four escalation triggers, the US-splitting guidance, and the self-contained
+  execution checklist requirement when Plan Mode is used.
 - Legacy 4-key `loomcode.approvals.json` records fail closed as invalid until
   running `/loomcode:approve` replaces them cleanly with the new 3-key format.
 

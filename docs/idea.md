@@ -74,7 +74,14 @@ The release backlog is derived **directly from approved requirements**, not from
 
 Each story runs serially on its own `task/*` branch in the main working copy targeting `release/vX.Y.Z`:
 
-1. **Story Design:** Design only what this story needs. Record non-obvious module-level decisions in `docs/design/<module>.md` (two-level design).
+1. **Story Planning & Design:** Run an autonomous read-only planning pass
+   before coding (via Claude Code's read-only `Plan` subagent) to design
+   only what this story needs and check concrete escalation triggers
+   (oversized US needing a `docs/*` split, requirement/architecture
+   ambiguity, hard-to-reverse trade-offs, or greenfield check
+   confirmation); proceed autonomously when clear, pause for the developer
+   only when a trigger fires, and record non-obvious module-level decisions
+   in `docs/design/<module>.md` (two-level design).
 2. **Red:** Write and record failing test(s) for the story’s acceptance criteria before coding (`behavior` stories require at least one failing test check; `refactor` stories and planned `docs` backlog stories are exempt, while ad-hoc Markdown-only edits follow the docs-only flow in R5.9).
 3. **Green:** Write the simplest implementation that passes the tests (strict YAGNI — never pre-build fields, options, or layers for future stories).
 4. **Refactor (Mandatory before PR):** While tests are green, eliminate duplication, consolidate growing interfaces, and keep modules deep.

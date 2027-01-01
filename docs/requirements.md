@@ -228,8 +228,26 @@ whatever its configured check commands are (R2.2).
   or locked/guardrail files (enforced deterministically by R5.8, R6.1, and
   R6.4).
 - **R5.2** [target] Story design is just-in-time: only what this story needs.
-  Non-obvious module-level decisions are recorded in
-  `docs/design/<module>.md`.
+  Before writing code on a `task/*` branch, the story workflow runs an
+  autonomous read-only planning pass (in Claude Code, via the built-in
+  read-only `Plan` subagent, falling back to an in-context read-only plan if
+  unavailable) to inspect the codebase, outline the minimal
+  Red/Green/Refactor plan, and evaluate four concrete escalation triggers:
+  (1) the story is oversized or spans multiple independent
+  scenarios/subsystems and should be split via a `docs/*` PR (R5.1),
+  (2) acceptance criteria are ambiguous or conflict with locked
+  `docs/requirements.md` / `docs/architecture.md` boundaries,
+  (3) implementation requires a hard-to-reverse trade-off (public contract,
+  persisted schema, security boundary, or external dependency) with no
+  clearly dominant choice, or (4) a greenfield repository has `checks: []`
+  and needs developer confirmation of its initial toolchain and check
+  commands (R2.2). When none of these triggers fire, the agent proceeds
+  autonomously without pausing for plan approval; when any trigger fires,
+  the agent pauses to resolve it with the developer (presenting concise
+  options with a recommendation in conversation by default, or entering
+  Claude Code Plan Mode with a self-contained LoomCode execution checklist
+  when full plan review is needed). Non-obvious module-level decisions are
+  recorded in `docs/design/<module>.md`.
 - **R5.3** [target] TDD: failing tests for the story's acceptance criteria are
   written and recorded before implementation. `behavior` stories require at
   least one failing test check; `refactor` stories and planned `docs` backlog
