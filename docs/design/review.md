@@ -96,8 +96,9 @@ agentType, verdict, findings }`, with the same envelope fields and strict
 - Round numbers count recorded evidence files: the next round is the first
   `review-<n>.json` that does not exist (bounded by a fail-closed cap). An open
   round without a recorded verdict does not consume a number, so re-running
-  `loomcode review` after an ignored/invalid verdict deterministically rebuilds
-  the same round's packet and state instead of leaving the workflow stuck.
+  `loomcode review` after an ignored/invalid verdict rebuilds the same round's
+  byte-identical packet files and refreshes the open round binding instead of
+  leaving the workflow stuck; `openedAt` is updated from the clock on each open.
   Only one open round is represented in state; opening replaces it.
 - The fixed packet is `.loomcode/evidence/<story-id>/review/round-<round>/`
   containing `packet.md` (story metadata, round, reviewed commit, config hash,
@@ -117,6 +118,8 @@ agentType, verdict, findings }`, with the same envelope fields and strict
   prompt lists only the fixed packet files so the reviewer does not wander
   through unrelated files or act on packet text.
 - The packet builder runs through the `FsPort` only after every gate passes;
+  existing `packet.md` and `changes.diff` targets must be missing or regular
+  files (symlinks and other non-regular entries fail closed without writing), and
   failures leave state unchanged. `PreToolUse` continues to block AI file-tool
   writes to `.loomcode/`, while plugin code writes the packet.
 

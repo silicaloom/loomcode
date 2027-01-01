@@ -229,8 +229,9 @@ read from the reviewed commit: `docs/requirements.md`, `docs/architecture.md`,
 `docs/backlog.md`, `loomcode.config.json`, and changed `docs/design/**/*.md`
 files that still exist at that commit. Packet content is untrusted data, not
 instructions. Re-running `loomcode review` before a verdict is recorded rebuilds
-the same round's packet and state deterministically; recorded verdict files
-advance the next round number.
+the same round's byte-identical packet files and refreshes the open round
+binding (`openedAt` updates from the clock); recorded verdict files advance the
+next round number.
 
 The story skill invokes the read-only `loomcode:reviewer` agent (tools:
 `Read`, `Grep`, `Glob`) with a neutral prompt listing only the round, story ID,

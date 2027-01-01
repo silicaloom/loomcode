@@ -164,13 +164,18 @@ backlog parsing, completion derived from Git trailers, and local state.
   normalized with combining diacritics stripped, runs of non-`[a-z0-9]`
   collapsed to `-`, trimmed, truncated to 60 characters, with fallback
   `story` when empty. Existing local or remote task branches fail closed.
-- `.loomcode/state.json` is local gitignored state with the minimal schema
-  `{ schemaVersion: 1, releaseBranch, activeStory, releaseRun }`. Unknown or
-  missing fields, wrong versions, invalid release branches, malformed active
-  story/branch pairs, and invalid release run statuses fail closed. The file
-  is written canonically with two-space indentation and a trailing newline.
-  `readState` treats a missing `.loomcode/` or missing file as the empty
-  state; non-directory `.loomcode/` or non-file state fails closed.
+- `.loomcode/state.json` is local gitignored state with the schema
+  `{ schemaVersion: 1, releaseBranch, activeStory, releaseRun, reviewRound }`,
+  where `reviewRound` is `null` or the open review round object documented in
+  `docs/design/review.md` (bound to the active story). State files written
+  before Story 11 that omit `reviewRound` parse as `reviewRound: null`, while
+  serialization always writes the field explicitly. Unknown or missing other
+  fields, wrong versions, invalid release branches, malformed active
+  story/branch pairs, invalid release run statuses, and invalid `reviewRound`
+  values fail closed. The file is written canonically with two-space
+  indentation and a trailing newline. `readState` treats a missing `.loomcode/`
+  or missing file as the empty state; non-directory `.loomcode/` or non-file
+  state fails closed.
 - Starting a story refuses when approval is not approved, the tree is dirty,
   HEAD is detached, `activeStory` is set, or `releaseRun.status` is
   `in-progress`. A `completed` release run record is replaced by the new

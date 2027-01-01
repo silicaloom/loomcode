@@ -502,6 +502,30 @@ describe("app/review openReviewRound", () => {
     assert.equal(result.ok, false);
     assert.match(result.ok ? "" : result.message, /review-1\.json/i);
   });
+
+  it("fails closed when an existing packet or diff target is not a regular file", async () => {
+    const roundDir = `${ROOT}/${reviewPacketDirRelative(STORY_ID, 1)}`;
+    for (const [relativePath, seed, expectedKind] of [
+      ["packet.md", "symlink", "symlink"],
+      ["changes.diff", "directory", "directory"],
+    ] as const) {
+      const { deps, fs } = setup();
+      if (seed === "symlink") {
+        fs.seedSymlink(`${roundDir}/${relativePath}`, "/outside/target");
+      } else {
+        fs.seedDir(`${roundDir}/${relativePath}`);
+      }
+      const result = await openReviewRound(deps, ROOT);
+      assert.equal(result.ok, false);
+      assert.match(
+        result.ok ? "" : result.message,
+        new RegExp(`Invalid review packet file .*${relativePath}.*${expectedKind}`, "i"),
+      );
+      assert.equal(stateOf(fs).reviewRound, undefined);
+      assert.equal(fs.file(`${roundDir}/packet.md`), undefined);
+      assert.equal(fs.file(`${roundDir}/changes.diff`), undefined);
+    }
+  });
 });
 
 describe("app/review recordReviewVerdict", () => {

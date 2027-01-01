@@ -188,6 +188,25 @@ async function inspectDirectories(
   return { ok: true, missing };
 }
 
+async function ensureRegularOrMissingFile(
+  fs: FsPort,
+  root: string,
+  relativePath: string,
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  let kind;
+  try {
+    kind = await fs.entryKind(`${root}/${relativePath}`);
+  } catch (error) {
+    return fail(`Cannot inspect review packet file ${relativePath}: ${errorDetail(error)}`);
+  }
+  if (kind !== "missing" && kind !== "file") {
+    return fail(
+      `Invalid review packet file ${relativePath}: expected a regular file but found ${kind}.`,
+    );
+  }
+  return { ok: true };
+}
+
 async function createDirectories(
   fs: FsPort,
   root: string,
@@ -373,6 +392,10 @@ export async function openReviewRound(
 
   const packetPath = `${packetDir}/packet.md`;
   const diffPath = `${packetDir}/changes.diff`;
+  for (const relativePath of [packetPath, diffPath]) {
+    const target = await ensureRegularOrMissingFile(fs, root, relativePath);
+    if (!target.ok) return target;
+  }
   const packetFiles = [packetPath, diffPath, ...contextFiles.map((file) => file.path)];
   let packet: string;
   try {
