@@ -147,7 +147,8 @@ describe("story skill review round", () => {
     assert.match(review, /\.loomcode\//);
     assert.match(review, /stop/i);
     assert.match(review, /separate step|separate developer|later story/i);
-    assert.match(review, /Story 12|PR comment|later story/i);
+    assert.match(review, /PR comment/i);
+    assert.match(review, /later-story|separate developer steps/i);
     assert.match(skill, /separate step/i);
   });
 
@@ -160,9 +161,10 @@ describe("story skill review round", () => {
 });
 
 describe("review documentation", () => {
-  it("records the Story 12 PR-comment deferral and design decisions in docs/design/review.md", async () => {
+  it("records the Story 17/18 deferrals and design decisions in docs/design/review.md", async () => {
     const design = await read("docs/design/review.md");
-    assert.match(design, /PR comment posting is deferred to Story 12/i);
+    assert.match(design, /PR comment posting is deferred to Story 17/i);
+    assert.match(design, /Story 18/);
     assert.match(design, /GitHubPort/);
     assert.match(design, /R6\.3/);
     assert.match(design, /SubagentStop/);
@@ -173,6 +175,9 @@ describe("review documentation", () => {
     assert.match(design, /fails? closed/i);
     assert.match(design, /deterministic/i);
     assert.match(design, /untrusted data/i);
+    assert.match(design, /release base/i);
+    assert.match(design, /protected/i);
+    assert.match(design, /snapshot/i);
   });
 
   it("documents the review CLI, packet, hook, and deferral in README", async () => {
@@ -185,7 +190,12 @@ describe("review documentation", () => {
     assert.match(readme, /review packet/i);
     assert.match(readme, /\.loomcode\/evidence\/<story-id>\/review-<round>\.json/);
     assert.match(readme, /PR comment/i);
-    assert.match(readme, /Story 12/);
+    assert.match(readme, /Story 17/);
+    assert.match(readme, /Story 18/);
+    assert.match(readme, /Stories 19-20/);
+    assert.match(readme, /release base ref/i);
+    assert.match(readme, /snapshot/i);
+    assert.match(readme, /protected-path/i);
     assert.match(readme, /fails? closed/i);
   });
 

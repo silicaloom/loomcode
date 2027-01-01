@@ -201,8 +201,8 @@ backlog parsing, completion derived from Git trailers, and local state.
   `SubagentStop` hook records a matching verdict bound to the open round. The
   skill then runs `loomcode review --status` and reports the verdict and
   findings, or stops on a pending/invalid result without editing `.loomcode/`.
-  PR comment posting and the multi-round loop remain Story 12; merge and
-  release remain separate developer or later-story steps. See
+  PR comment posting and the multi-round loop remain Story 17; merge remains
+  Story 18 and release remains Stories 19-20 or separate developer steps. See
   `docs/design/review.md`.
 
 ## Verification

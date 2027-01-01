@@ -50,5 +50,21 @@ describe("story PR command and design surface", () => {
     assert.match(design, /deterministic/i);
     assert.match(design, /Implementation notes/);
     assert.match(design, /Acceptance criteria mapping/);
+    assert.match(design, /protected/i);
+    assert.match(design, /task\/\*/);
+    assert.match(design, /release base/i);
+  });
+
+  it("records the shared protected-path guard decisions in docs/design/protected-paths.md", async () => {
+    const design = await read("docs/design/protected-paths.md");
+    assert.match(design, /core\/protected-paths/);
+    assert.match(design, /app\/task-diff-guard/);
+    assert.match(design, /docs\/backlog\.md/);
+    assert.match(design, /\.claude\/settings\.local\.json/);
+    assert.match(design, /\.loomcode\//);
+    assert.match(design, /loomcode\.config\.json/);
+    assert.match(design, /greenfield/i);
+    assert.match(design, /case-insensitive/i);
+    assert.match(design, /fail(?:s|ing)? closed/i);
   });
 });

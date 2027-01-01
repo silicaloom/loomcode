@@ -13,21 +13,20 @@ SHA, config hash, open round, `agent_id`, and `agent_type`.
   status), `src/hooks/claude-code/subagent-stop.ts`, the `SubagentStop`
   registration in `hooks/hooks.json`, the `loomcode review` CLI, and the story
   skill step that invokes the reviewer.
-- **PR comment posting is deferred to Story 12.** R6.3 also requires each
-  recorded round's structured verdict and findings to be posted as a comment on
-  the story PR through `GitHubPort` (failing closed on GitHub errors), and the
-  backlog lists R6.3 under Story 11 as well as Story 12. Story 12's title and
-  first acceptance criterion explicitly own "PR review comments" and the
-  multi-round history, so Story 11 records the verdict and findings locally in
-  `.loomcode/evidence/<story-id>/review-<round>.json` only. No `GitHubPort`
-  method, `gh` adapter command, or PR lookup is added here; Story 12 adds
-  `addPullRequestComment` (or equivalent) and posts each recorded round.
-  Because `docs/backlog.md` is approval-locked it is not edited to restate this
-  split; this design note and the story PR implementation notes record it.
-- Also out of scope (Story 12/13): the three-round limit and loop, prior-round
-  findings in later packets, invalidating a verdict after a new commit,
-  `loomcode story --abort`, and `app/merge` (which later enforces the verdict
-  SHA and zero blocking findings).
+- **PR comment posting is deferred to Story 17.** R6.3 requires each recorded
+  round's structured verdict and findings to be posted as a comment on the
+  story PR through `GitHubPort` (failing closed on GitHub errors). The backlog
+  now lists "PR review comments, multi-round review loop, and story abort" as
+  Story 17, while Story 12 owns the shared protected-path diff guard and the
+  release-base planning context snapshots (see "Protected diff guard and
+  release-base context" below). Story 11 records the verdict and findings
+  locally in `.loomcode/evidence/<story-id>/review-<round>.json` only; no
+  `GitHubPort` method, `gh` adapter command, or PR lookup is added for review.
+- Also out of scope (Story 17, Story 18 for merge, and Stories 19-20 for
+  release): the three-round limit and loop, prior-round findings in later
+  packets, invalidating a verdict after a new commit, `loomcode story --abort`,
+  and `app/merge` (which later enforces the verdict SHA, zero blocking
+  findings, and the shared `task/*` protected-path guard).
 - The story skill continues after `loomcode pr` with one review round: open the
   round, invoke `loomcode:reviewer` with a neutral prompt pointing only at the
   fixed packet files, then report the recorded verdict and findings via
@@ -107,21 +106,42 @@ agentType, verdict, findings }`, with the same envelope fields and strict
   `### Story <n>` headings, outside code fences), changed files, and a
   verification-evidence summary without timestamps) and `changes.diff`
   (`git diff base...HEAD` with the adapter's existing deterministic flags).
-  Fixed context files are read from the reviewed commit with
-  `git.readFileAtRef`: `docs/requirements.md`, `docs/architecture.md`,
-  `docs/backlog.md`, `loomcode.config.json`, plus changed
-  `docs/design/**/*.md` files that still exist at the reviewed commit. Missing
-  required planning/config context fails closed. Packet content carries no
-  wall-clock time, so re-opening the same round renders byte-identical files.
+  Fixed planning context (`docs/requirements.md`, `docs/architecture.md`,
+  `docs/backlog.md`) is read from the release base ref
+  (`refs/remotes/<remote>/<releaseBranch>`) and snapshotted into the round
+  directory under its repo-relative path
+  (`round-<round>/docs/requirements.md`, etc.); those snapshot paths are listed
+  in `packetFiles` instead of the repository-root planning paths, so the
+  read-only reviewer inspects release-base content and the story's section is
+  extracted from the release-base backlog. `loomcode.config.json` and changed
+  `docs/design/**/*.md` files that still exist at the reviewed commit are read
+  from the reviewed head. Missing required planning/config context or a missing
+  base-ref file fails closed. Packet and snapshot content carries no wall-clock
+  time, so re-opening the same round renders byte-identical files.
 - Packet content is data, not instructions: `packet.md` opens with an
   untrusted-data notice, and the reviewer prompt repeats that rule. The agent
   prompt lists only the fixed packet files so the reviewer does not wander
   through unrelated files or act on packet text.
 - The packet builder runs through the `FsPort` only after every gate passes;
-  existing `packet.md` and `changes.diff` targets must be missing or regular
-  files (symlinks and other non-regular entries fail closed without writing), and
-  failures leave state unchanged. `PreToolUse` continues to block AI file-tool
-  writes to `.loomcode/`, while plugin code writes the packet.
+  existing `packet.md`, `changes.diff`, and snapshot targets must be missing or
+  regular files (symlinks and other non-regular entries fail closed without
+  writing), and failures leave state unchanged. `PreToolUse` continues to block
+  AI file-tool writes to `.loomcode/`, while plugin code writes the packet.
+
+## Protected diff guard and release-base context (Story 12)
+
+- Before reading context or writing packet files, `openReviewRound` enforces
+  the same shared `app/task-diff-guard` as `app/pr` (see
+  `docs/design/protected-paths.md`) against the changed paths relative to the
+  release base ref. A task branch diff touching `docs/backlog.md`,
+  `docs/requirements.md`, `docs/architecture.md`, `loomcode.approvals.json`,
+  `.claude/settings.json`, `.claude/settings.local.json`, `.loomcode/`, or
+  `loomcode.config.json` (outside the greenfield Walking Skeleton checks
+  transition) fails closed without writing the round or state.
+- The planning context snapshot is written with the same regular-file/directory
+  checks and `FsPort` writes as the rest of the packet; the snapshot directory
+  is `<packet dir>/docs/`. `loomcode.config.json` and changed design notes stay
+  read from the reviewed commit and listed by their repo-relative paths.
 
 ## Verdict capture (`app/review.recordReviewVerdict` and `SubagentStop`)
 

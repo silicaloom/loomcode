@@ -19,6 +19,7 @@ import {
 } from "./evidence-gate.ts";
 import { resolveGitHubRepository } from "./github-remote.ts";
 import { loadActiveStoryGate } from "./story-gate.ts";
+import { enforceTaskProtectedDiff } from "./task-diff-guard.ts";
 
 export interface PrDeps {
   fs: FsPort;
@@ -183,6 +184,12 @@ export async function openStoryPullRequest(
   const remote = resolved.remote;
   const repository = resolved.repository;
 
+  try {
+    await git.fetchRemote(root, remote.name);
+  } catch (error) {
+    return fail(`Failed to fetch ${remote.name}: ${errorDetail(error)}`);
+  }
+
   let remoteSha: string | null;
   try {
     remoteSha = await git.getRemoteBranchSha(root, remote.name, storyBranch);
@@ -200,6 +207,30 @@ export async function openStoryPullRequest(
     return fail(
       `Remote branch '${remote.name}/${storyBranch}' tip ${remoteSha} is not the verified commit ${headSha}; run loomcode push before opening a pull request.`,
     );
+  }
+
+  const baseRef = `refs/remotes/${remote.name}/${releaseBranch}`;
+  let baseSha: string | null;
+  try {
+    baseSha = await git.resolveRef(root, baseRef);
+  } catch (error) {
+    return fail(`Cannot resolve base branch ${releaseBranch}: ${errorDetail(error)}`);
+  }
+  if (baseSha === null) {
+    return fail(
+      `Base branch '${releaseBranch}' does not exist on ${remote.name}; fetch the release branch before opening a pull request.`,
+    );
+  }
+
+  let changedPaths: string[];
+  try {
+    changedPaths = await git.getChangedPaths(root, baseRef, headSha);
+  } catch (error) {
+    return fail(`Cannot read changed paths for story ${story.id}: ${errorDetail(error)}`);
+  }
+  const guarded = await enforceTaskProtectedDiff(git, root, baseRef, headSha, changedPaths);
+  if (!guarded.ok) {
+    return fail(`Cannot open a pull request: ${guarded.message}`);
   }
 
   const title = `Story ${story.id}: ${story.title}`;

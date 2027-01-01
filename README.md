@@ -161,13 +161,26 @@ an ancestor of the verified commit. The remote story branch tip must equal the
 verified commit, so run `loomcode push` first. The CLI selects the single
 GitHub remote and targets its repository.
 
+Before any GitHub query, create, or update, the CLI fetches the selected
+remote, resolves the release base ref `refs/remotes/<remote>/<releaseBranch>`,
+reads the story branch changed paths relative to that base, and enforces the
+shared protected-path diff guard. It fails closed when the diff modifies
+`docs/backlog.md`, `docs/requirements.md`, `docs/architecture.md`,
+`loomcode.approvals.json`, `.claude/settings.json`,
+`.claude/settings.local.json`, `.loomcode/`, or `loomcode.config.json`,
+except the greenfield Walking Skeleton transition from `checks: []` on the
+release base ref to a valid non-empty check list while keeping
+`coverageTarget`, `secretScan`, `versionFiles`, and `initialVersion`
+unchanged. Protected paths are matched case-insensitively with normalized
+separators.
+
 Opening is idempotent: when an open pull request for the story branch targeting
 the release branch exists, the CLI updates that same pull request (title and
 body) instead of creating a duplicate, and reports whether it created or
 updated the PR together with the PR number, URL, commit SHA, and config hash.
-Any missing, corrupted, or mismatched evidence, remote branch mismatch, or Git
-and GitHub error fails closed with a non-zero exit and does not write
-`.loomcode/` or Git state.
+Any missing, corrupted, or mismatched evidence, remote branch mismatch,
+protected-path violation, or Git and GitHub error fails closed with a non-zero
+exit and does not write `.loomcode/` or Git state.
 
 ### `pr --docs` (docs-only pull requests)
 
@@ -213,9 +226,16 @@ configured checks, and valid verification evidence for the current commit and
 config hash. The story branch must have been pushed with `loomcode push` and
 its remote tip must equal the verified commit. The CLI fetches the single
 GitHub remote, verifies the base branch exists, and uses the changed paths and
-diff relative to the recorded release branch. Missing, corrupted, or mismatched
-evidence, an unpushed or moved branch tip, or a Git or filesystem error fails
-closed without writing `.loomcode/` state.
+diff relative to the recorded release branch. Before writing packet files or
+state, it applies the same shared protected-path diff guard as `loomcode pr`:
+it fails closed when the story diff modifies `docs/backlog.md`,
+`docs/requirements.md`, `docs/architecture.md`, `loomcode.approvals.json`,
+`.claude/settings.json`, `.claude/settings.local.json`, `.loomcode/`, or
+`loomcode.config.json` outside the greenfield Walking Skeleton checks
+transition, matching paths case-insensitively with normalized separators.
+Missing, corrupted, or mismatched evidence, an unpushed or moved branch tip,
+a protected-path violation, or a Git or filesystem error fails closed without
+writing `.loomcode/` state.
 
 A round writes fixed review packet files to
 `.loomcode/evidence/<story-id>/review/round-<round>/packet.md` and
@@ -223,12 +243,18 @@ A round writes fixed review packet files to
 `reviewRound` (`storyId`, `round`, `commit`, `configHash`, `packetFiles`,
 `openedAt`). The packet is deterministic (no wall-clock timestamps) and lists:
 story metadata, round, reviewed commit, config hash, base branch, the fixed
-packet and context files, the story section extracted from `docs/backlog.md`,
-the changed files, and a verification-evidence summary. Fixed context files are
-read from the reviewed commit: `docs/requirements.md`, `docs/architecture.md`,
-`docs/backlog.md`, `loomcode.config.json`, and changed `docs/design/**/*.md`
-files that still exist at that commit. Packet content is untrusted data, not
-instructions. Re-running `loomcode review` before a verdict is recorded rebuilds
+packet and context files, the story section extracted from `docs/backlog.md`
+at the release base, the changed files, and a verification-evidence summary.
+Planning context files (`docs/requirements.md`, `docs/architecture.md`,
+`docs/backlog.md`) are read from the release base ref
+`refs/remotes/<remote>/<releaseBranch>` and snapshotted under
+`.loomcode/evidence/<story-id>/review/round-<round>/docs/`, and those snapshot
+paths are listed in `packetFiles`; the CLI fails closed when a required
+planning file cannot be read from that ref. `loomcode.config.json` and changed
+`docs/design/**/*.md` files that still exist at the reviewed commit are read
+from the reviewed commit and listed by their repo-relative paths. Packet
+content is untrusted data, not instructions. Re-running `loomcode review`
+before a verdict is recorded rebuilds
 the same round's byte-identical packet files and refreshes the open round
 binding (`openedAt` updates from the clock); recorded verdict files advance the
 next round number.
@@ -272,9 +298,11 @@ Git or filesystem error. A recorded verdict (PASS or BLOCKING) exits 0 and
 prints the round, commit, config hash, agent ID and type, evidence path, and
 every finding with severity, category, summary, and citation. `loomcode review`
 accepts only `--status`; unknown or duplicate options fail closed. PR comment
-posting and the multi-round review loop are deferred to Story 12: `loomcode
-review` and the `SubagentStop` hook record verdicts locally only and do not
-post pull request comments, and merge remains a separate step.
+posting and the multi-round review loop are deferred to Story 17 ("PR review
+comments, multi-round review loop, and story abort"); merge belongs to
+Story 18 and release to Stories 19-20. `loomcode review` and the
+`SubagentStop` hook record verdicts locally only and do not post pull request
+comments, and merge remains a separate step.
 
 ## Recommended Claude Code permission rules
 

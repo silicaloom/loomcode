@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  BACKLOG_TEXT,
   REVIEW_STORY_ID,
   REVIEWER_TYPE,
   cleanupReviewRepo,
@@ -60,6 +61,22 @@ describe("cli review e2e", () => {
     assert.match(opened.stdout, /verdict \.loomcode\/evidence\/11\/review-1\.json/);
     assert.match(opened.stdout, /docs\/requirements\.md/);
     assert.match(opened.stdout, /docs\/design\/review\.md/);
+    const snapshotBase = ".loomcode/evidence/11/review/round-1/docs";
+    for (const name of ["requirements.md", "architecture.md", "backlog.md"]) {
+      assert.ok(
+        opened.stdout.includes(`${snapshotBase}/${name}`),
+        `stdout lists snapshot ${name}: ${opened.stdout}`,
+      );
+    }
+    assert.equal(
+      await readFile(join(dir, snapshotBase, "requirements.md"), "utf8"),
+      "# Requirements\n\nR6.1-R6.3 review.\n",
+    );
+    assert.equal(
+      await readFile(join(dir, snapshotBase, "architecture.md"), "utf8"),
+      "# Architecture\n\nHooks use SubagentStop.\n",
+    );
+    assert.equal(await readFile(join(dir, snapshotBase, "backlog.md"), "utf8"), BACKLOG_TEXT);
 
     const packet = await readFile(
       join(dir, ".loomcode/evidence/11/review/round-1/packet.md"),
@@ -89,6 +106,12 @@ describe("cli review e2e", () => {
     assert.equal(roundState.commit, head);
     assert.match(roundState.configHash as string, /^[0-9a-f]{64}$/);
     assert.ok(Array.isArray(roundState.packetFiles));
+    for (const name of ["requirements.md", "architecture.md", "backlog.md"]) {
+      assert.ok(
+        (roundState.packetFiles as string[]).includes(`${snapshotBase}/${name}`),
+        `packetFiles includes snapshot ${name}`,
+      );
+    }
     assert.match(roundState.openedAt as string, /^\d{4}-\d{2}-\d{2}T/);
 
     const pending = await runReviewCli(dir, "review", "--status");
@@ -180,6 +203,29 @@ describe("cli review e2e", () => {
       blockingStatus.stdout,
       /\[non-blocking\/naming\] Prefer a clearer file name\. \(changed\.txt:1\)/,
     );
+  });
+
+  it("fails closed without writing a packet when the task branch modifies protected paths", async () => {
+    const protectedPaths = ["docs/backlog.md", ".claude/settings.local.json", ".loomcode/leak.txt"];
+    for (const path of protectedPaths) {
+      const { dir } = await repo({ verify: false });
+      await mkdir(join(dir, path, ".."), { recursive: true });
+      await writeFile(join(dir, path), "protected change\n");
+      const added = await runGit(["add", "-f", "--", path], dir);
+      assert.equal(added.code, 0, `${path}: ${added.stderr}`);
+      assert.equal((await runGit(["commit", "-q", "-m", `touch ${path}`], dir)).code, 0);
+      const verified = await runReviewCli(dir, "verify");
+      assert.equal(verified.code, 0, `${path}: ${verified.stderr}`);
+      assert.equal((await runGit(["push", "-q", "origin", "HEAD"], dir)).code, 0);
+      const result = await runReviewCli(dir, "review");
+      assert.equal(result.code, 1, path);
+      assert.match(result.stderr, /protected path/i, path);
+      assert.ok(result.stderr.includes(path), `${path}: ${result.stderr}`);
+      assert.equal((await readStateFile(dir)).reviewRound ?? null, null);
+      await assert.rejects(
+        readFile(join(dir, ".loomcode/evidence/11/review/round-1/packet.md"), "utf8"),
+      );
+    }
   });
 
   it("ignores a hook verdict when the repository drifted from the reviewed state", async () => {
