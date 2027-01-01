@@ -61,8 +61,12 @@ state and packaging. Module internals are designed just in time in
 ## 2. Layered design and module skeleton
 
 LoomCode keeps agent-tool-independent code separate from Claude Code specifics
-at one boundary: the entrypoints. Dependencies point inward only. The inner
-layers do not mention Claude Code hook names, JSON schemas or file locations.
+at one boundary: the entrypoints and host-boundary helpers. Dependencies point
+inward only. The inner layers do not mention Claude Code runtime mechanics
+(hook event names, hook JSON payload schemas, or `.claude/settings.json`
+scaffolding/merging); recognized repository path constants (such as
+`.claude/CLAUDE.md` and `.claude/settings*.json`) may still be referenced by
+path guards and allowlists.
 
 ```
 Claude Code hooks (v0.1.0)        CLI (agent-invoked commands)
@@ -86,7 +90,8 @@ Claude Code hooks (v0.1.0)        CLI (agent-invoked commands)
 | Ports | `src/ports/` | Narrow interfaces for the external effects app use cases call: Git, GitHub, filesystem, clock, process. | core types only |
 | Adapters | `src/adapters/` | Concrete implementations of the ports: `git-cli`, `gh-cli`, `fs-node`, `process-node`, `clock-system`. | ports, core |
 | App | `src/app/` | Use cases orchestrating ports and core: init, approve, story lifecycle, verify, push, pr, review, merge, release, and recording review verdicts from hooks. Inputs and outputs are plain data, never Claude Code hook JSON or event names. | app, ports, core |
-| Entrypoints | `src/cli.ts`, `src/hooks/claude-code/` | `src/cli.ts` is the single CLI for agent-invoked commands. `src/hooks/claude-code/` holds the Claude Code hook handlers: parse Claude's stdin, call app, format Claude's hook output and exit codes. | app, adapters, ports, core |
+| Hosts | `src/hosts/claude-code/` | Claude Code host-boundary support modules (such as idempotent `.claude/settings.json` scaffolding and merging). Importable only by Entrypoints, never by `core`, `ports`, `adapters`, or `app`. | ports, core (and Node built-ins) |
+| Entrypoints | `src/cli.ts`, `src/hooks/claude-code/` | `src/cli.ts` is the single CLI for agent-invoked commands. `src/hooks/claude-code/` holds the Claude Code hook handlers: parse Claude's stdin, call app, format Claude's hook output and exit codes. | app, adapters, hosts, ports, core |
 
 Rules:
 
@@ -97,12 +102,13 @@ Rules:
 - Nothing imports `src/adapters/`, `src/app/` or entrypoints from core/ports.
 - Only `src/cli.ts` and `src/hooks/claude-code/` touch process stdio, argv, env
   and exit codes; app use cases are testable with in-memory fakes.
-- Claude Code specifics (`PreToolUse`, `SubagentStop`, hook payload schemas,
-  `.claude/settings.json` scaffolding and merging, `${CLAUDE_PLUGIN_ROOT}`) live
-  only in `src/hooks/claude-code/`, `src/cli.ts` (or a Claude Code host-boundary
-  helper invoked from the entrypoint, not inside host-agnostic `src/core/` or
-  `src/app/init.ts`), `hooks/hooks.json`, `.claude-plugin/`, `.claude/CLAUDE.md`,
-  `commands/`, `skills/` and `agents/`.
+- Claude Code runtime mechanics (`PreToolUse`, `SubagentStop`, hook payload
+  schemas, `.claude/settings.json` scaffolding and merging,
+  `${CLAUDE_PLUGIN_ROOT}`) live only in `src/hooks/claude-code/`,
+  `src/hosts/claude-code/` (importable only by entrypoints, never by
+  `src/core/`, `src/ports/`, `src/adapters/`, or `src/app/`), `src/cli.ts`,
+  `hooks/hooks.json`, `.claude-plugin/`, `.claude/CLAUDE.md`, `commands/`,
+  `skills/` and `agents/`.
 - The dependency rule is mechanically enforced by a test that scans imports.
 
 ### 2.2 Module skeleton (naming and boundaries only)
@@ -137,11 +143,12 @@ listed are chosen by the story that first needs them.
 | `app/verify` | App | Run checks on a clean working tree and record SHA-bound verification and red-test (TDD) evidence. |
 | `app/push` | App | Run pre-push secret scan and push active `task/*` story branches and `docs/*` branches via `GitPort`. |
 | `app/pr` | App | Idempotent story PR open/update with inlined evidence summaries (enforcing the shared `task/*` protected-path diff guard), and `docs/*` PR open/update via `loomcode pr --docs`. |
-| `app/review` | App | Enforce the shared `task/*` protected-path diff guard, build the fixed review packet (reading `docs/backlog.md`, `docs/requirements.md`, and `docs/architecture.md` from the remote release base ref), open a review round bound to the reviewed commit SHA; record, validate, and post a reviewer verdict to the story PR. |
+| `app/review` | App | Enforce the shared `task/*` protected-path diff guard, materialize/snapshot `docs/backlog.md`, `docs/requirements.md`, and `docs/architecture.md` from `refs/remotes/<remote>/<releaseBranch>` into `.loomcode/evidence/<story-id>/review/round-<round>/` for `packetFiles`, build the fixed review packet, open a review round bound to the reviewed commit SHA; record, validate, and post a reviewer verdict to the story PR. |
 | `app/merge` | App | Verify the shared `task/*` protected-path diff guard, exact-SHA merge (explicit merge commit with `LoomCode-Story` trailer), verify the verdict and zero blocking findings, cleanup, release-branch sync, per-story stop. |
 | `app/release` | App | Changelog, merge to `main`, tag, delete release branch, idempotent retry. |
+| `hosts/claude-code` | Hosts | Claude Code host-boundary helpers (such as idempotent `.claude/settings.json` creation and merging), importable only by entrypoints. |
 | `hooks/claude-code` | Entrypoint | Claude Code hook stdin/stdout mapping, simple path-based `PreToolUse` guard against AI tool writes to approval/state/evidence and Claude settings paths (no shell parsing), and verdict capture at `SubagentStop`. |
-| `cli` | Entrypoint | `loomcode <command>` dispatch (including Claude Code host-boundary `.claude/settings.json` scaffolding during `init`). |
+| `cli` | Entrypoint | `loomcode <command>` dispatch (invoking `hosts/claude-code` for `.claude/settings.json` scaffolding during `init`). |
 
 - A module may be merged, split or renamed by the story that touches it if a
   simpler shape satisfies the same boundary (one module owns one rule) and the
@@ -167,7 +174,7 @@ docs/                           requirements, architecture, backlog, design/
   operations live in `src/` invoked through the CLI; `SubagentStop` captures
   structured reviewer verdicts into the app layer, and the simple `PreToolUse`
   path guard blocks AI file-tool writes to protected approval/state/evidence
-  paths without inspecting shell commands.
+  and Claude settings paths without inspecting shell commands.
 - Commands and skills hold judgment and instruction only; deterministic work
   (hashing, gating, state, evidence, verification, scanning, Git/GitHub
   operations) is done by `src/` code invoked from them through the CLI.
@@ -183,7 +190,7 @@ entrypoint boundary in section 2:
 
 - App use cases, core rules and evidence records take and return plain data;
   Claude Code hook names, JSON shapes, tool names, and `.claude/settings.json`
-  scaffolding stay in `src/hooks/claude-code/`, entrypoint host-boundary code,
+  scaffolding stay in `src/hooks/claude-code/`, `src/hosts/claude-code/`,
   and the packaging files.
 - A new agent tool is therefore mostly a new entrypoint mapping (for example
   `src/hooks/opencode/`) plus that tool's command/skill/agent packaging. The
@@ -298,8 +305,13 @@ loomcode.approvals.json     tracked approval record: content hashes of the
   meanwhile `app/pr`, `app/review`, and `app/merge` share a deterministic
   `task/*` protected-path diff guard forbidding story branches from modifying
   `docs/backlog.md`, `docs/requirements.md`, `docs/architecture.md`,
-  `loomcode.approvals.json`, `.claude/settings.json`, or (outside the
-  greenfield Walking Skeleton check-provisioning case) `loomcode.config.json`.
+  `loomcode.approvals.json`, `.claude/settings.json`,
+  `.claude/settings.local.json`, `.loomcode/`, or (outside the greenfield
+  Walking Skeleton check-provisioning case, which permits *only* transitioning
+  `checks` from `[]` on the release base ref to a valid non-empty check list
+  while keeping `coverageTarget`, `secretScan`, `versionFiles`, and
+  `initialVersion` unchanged) `loomcode.config.json`, matched
+  case-insensitively with normalized separators.
   For a greenfield project whose initial config has `checks: []`, the Walking
   Skeleton story records confirmed checks into `loomcode.config.json` as part
   of its deliverable; this makes the prior approval stale and blocks starting

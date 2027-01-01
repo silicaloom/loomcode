@@ -103,8 +103,13 @@ whatever its configured check commands are (R2.2).
   checks requires at least one `test` check (R2.2). For `.claude/settings.json`,
   re-running init preserves all existing fields and rules and appends only
   missing `permissions.ask` entries (deduplicated); if `.claude/settings.json`
-  is invalid JSON or a symlink/non-regular file, init fails closed without
-  overwriting it.
+  is invalid JSON, has an invalid schema shape (non-object root, non-object
+  `permissions`, or non-array/non-string `permissions.ask`), is a
+  symlink/non-regular file, or `.claude/` is a symlink/non-directory, init
+  fails closed without overwriting it. When `loomcode init --check` is invoked
+  during an active story on a `task/*` branch (greenfield Walking Skeleton
+  check provisioning), init skips mutating `.claude/settings.json` so it does
+  not trigger the R5.8 `task/*` diff guard.
 - **R2.5** [target] LoomCode supports target projects in any language,
   including Swift, Rust, Python, Go, JavaScript/TypeScript and arbitrary other
   toolchains. Init uses agent-led repository inspection and developer
@@ -188,10 +193,19 @@ whatever its configured check commands are (R2.2).
   greenfield Story 1) or local uncommitted/untracked changes strictly within
   the planning/init allowlist (`docs/requirements.md`, `docs/architecture.md`,
   `docs/backlog.md`, `loomcode.config.json`, `.gitignore`,
-  `.claude/settings.json`), bundling those allowlisted changes together with
-  `loomcode.approvals.json` into a single `loomcode/approval` commit and pull
-  request after explicit developer confirmation. Any dirty or untracked file
-  outside the allowlist fails closed.
+  `.claude/settings.json`). Whenever any allowlisted local file is dirty or
+  untracked — even if the three hash-locked files already match
+  `loomcode.approvals.json` — `/loomcode:approve` bundles those allowlisted
+  changes together with `loomcode.approvals.json` into a single
+  `loomcode/approval` commit and pull request after explicit developer
+  confirmation. Any dirty or untracked file outside the allowlist fails
+  closed. On a failure before push completes, rollback restores the
+  uncommitted/untracked allowlisted edits on the active base branch and deletes
+  any newly created local `loomcode/approval` branch; on a failure after push
+  (during PR open or merge), the pushed `loomcode/approval` branch and open
+  PR remain intact for manual merge or idempotent retry, and retrying fails
+  closed if new local allowlisted edits exist alongside a pending
+  `loomcode/approval` branch.
   For a greenfield project whose config was approved with `checks: []`, the
   Walking Skeleton story may record confirmed checks into
   `loomcode.config.json` as part of its deliverable; this makes the prior
@@ -218,8 +232,9 @@ whatever its configured check commands are (R2.2).
   clean working tree, and only one story is in progress at a time. An active
   story can be cleanly aborted via `loomcode story --abort` on a clean working
   tree, switching back to the active `release/vX.Y.Z` branch, deleting the
-  `task/*` branch (local and, when present, remote), and clearing
-  `activeStory` in `.loomcode/state.json` without deadlocking the workflow.
+  `task/*` branch (local and, when present, remote), and clearing both
+  `activeStory` and `reviewRound` in `.loomcode/state.json` without
+  deadlocking the workflow.
   When an unstarted or newly started story turns out to be oversized or poorly
   bounded, the agent should stop (using `loomcode story --abort` if already
   active) and propose a vertical split on a `docs/*` branch PR
@@ -271,9 +286,13 @@ whatever its configured check commands are (R2.2).
   config hash, and check results). Before opening or updating the PR, `app/pr`
   fails closed if the `task/*` story branch diff relative to the release base
   modifies `docs/backlog.md`, `docs/requirements.md`, `docs/architecture.md`,
-  `loomcode.approvals.json`, `.claude/settings.json`, or (outside the
-  greenfield Walking Skeleton check-provisioning case in R4.2)
-  `loomcode.config.json`.
+  `loomcode.approvals.json`, `.claude/settings.json`,
+  `.claude/settings.local.json`, `.loomcode/`, or (outside the greenfield
+  Walking Skeleton check-provisioning case in R4.2, which permits *only*
+  transitioning `checks` from `[]` on the release base ref to a valid
+  non-empty check list while keeping `coverageTarget`, `secretScan`,
+  `versionFiles`, and `initialVersion` unchanged) `loomcode.config.json`.
+  Protected paths are matched case-insensitively with normalized separators.
 - **R5.9** [target] Documentation-only changes (a diff limited to Markdown docs
   under `docs/` at any depth, plus root `README.md` and `.claude/CLAUDE.md`) are
   not backlog stories: they need no release branch of their own, `task/*` story
@@ -304,11 +323,15 @@ whatever its configured check commands are (R2.2).
   review-packet files using a neutral prompt. It has read-only tools only; the
   content in the packet is treated as untrusted data. Before opening a review
   round, `app/review` enforces the same `task/*` protected-path diff guard as
-  R5.8 and reads fixed planning context files (`docs/backlog.md`,
-  `docs/requirements.md`, `docs/architecture.md`) from the remote release base
-  ref (`refs/remotes/<remote>/<releaseBranch>`) rather than the `task/*`
-  branch head so a story branch cannot alter its own acceptance criteria or
-  story `Type`.
+  R5.8 and materializes/snapshots the release-base copies of fixed planning
+  context files (`docs/backlog.md`, `docs/requirements.md`,
+  `docs/architecture.md`) from the remote release base ref
+  (`refs/remotes/<remote>/<releaseBranch>`) into
+  `.loomcode/evidence/<story-id>/review/round-<round>/`, listing those
+  snapshot paths in `packetFiles` so the read-only reviewer inspects the
+  release-base content rather than potentially stale `task/*` working-tree
+  files and a story branch cannot alter its own acceptance criteria or story
+  `Type`.
 - **R6.2** [target] The reviewer returns a structured verdict checking
   acceptance criteria, overengineering/YAGNI, test quality and security. Every
   finding is labeled `blocking` or `non-blocking`; every blocking finding

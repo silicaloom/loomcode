@@ -34,7 +34,7 @@ At the same time, workflow ceremony invites bypass. LoomCode focuses on determin
 | --- | --- |
 | Developer | Clarifies and approves requirements, thin architecture, and check configuration; confirms and triggers releases |
 | AI (Skills + Read-Only Reviewer) | All judgment work: clarifying ideas, thin architecture, vertical slicing, per-story just-in-time design, TDD with post-green refactoring, and independent review |
-| Plugin (Lean Deterministic Core + Hooks) | Only what must be trustworthy and deterministic: content-hash approval and drift detection, a simple path-based guard against AI tool writes to approval/evidence state, serial `task/*` branch lifecycle, trustworthy local verification bound to commit SHA and config hash, pre-push secret scanning, `SubagentStop` review verdict recording, and exact-SHA merge/release automation |
+| Plugin (Lean Deterministic Core + Hooks) | Only what must be trustworthy and deterministic: content-hash approval and drift detection, a simple path-based guard against AI tool writes to approval/evidence state and Claude settings, serial `task/*` branch lifecycle, trustworthy local verification bound to commit SHA and config hash, pre-push secret scanning, `SubagentStop` review verdict recording, and exact-SHA merge/release automation |
 
 Keep the deterministic core small and deep. Push judgment to skills; keep enforcement in concise, testable plugin code.
 
