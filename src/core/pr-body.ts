@@ -24,15 +24,7 @@ const SECTION_BY_HEADING = new Map<string, SectionKey>([
 ]);
 const GENERATED_SECTION = "Verification evidence";
 const CONTROL_CHARACTER = /[\p{Cc}\u2028\u2029]/gu;
-const INLINE_ESCAPE = /[\\`*_[\]<>#|~!&$]/g;
-const GFM_SEPARATOR = "\u200b";
-const GFM_URL_COLON = /:(?=\/\/)/g;
-const GFM_EMOJI = /:([A-Za-z0-9_+-]+):/g;
-const GFM_DOLLAR = /\$/g;
-const GFM_AT_SIGN = /@/g;
-const GFM_WWW_DOT = /www(?=\.)/gi;
-const GFM_ISSUE_NUMBER = /#(?=\d)/g;
-const GFM_GH_ISSUE = /\bGH-(?=\d)/gi;
+const INLINE_ESCAPE = /[\\`*_[\]<>#|~!&]/g;
 const FENCE_OPENING = /^(`{3,}|~{3,})(.*)$/;
 const FENCE_INFO = /^[A-Za-z0-9_+.-]*$/;
 const BULLET_ITEM = /^([-*+])[ \t]+(.*)$/;
@@ -48,7 +40,7 @@ interface ListItem {
 type NotesBlock =
   | { kind: "paragraph"; lines: string[] }
   | { kind: "list"; ordered: boolean; items: ListItem[] }
-  | { kind: "code"; lines: string[] };
+  | { kind: "code"; info: string; lines: string[] };
 
 interface ParsedNotes {
   implementation: NotesBlock[];
@@ -58,18 +50,15 @@ interface ParsedNotes {
 type ParseNotesResult = { ok: true; sections: ParsedNotes } | { ok: false; error: string };
 
 function normalizeNotes(text: string): string {
-  const lines = text
-    .replace(/\r\n?/g, "\n")
-    .split("\n")
-    .map((line) => (line.trim().length === 0 ? "" : line));
-  while (lines.length > 0 && lines[0] === "") {
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  while (lines.length > 0 && (lines[0] as string).trim().length === 0) {
     lines.shift();
   }
-  while (lines.length > 0 && lines[lines.length - 1] === "") {
+  while (lines.length > 0 && (lines[lines.length - 1] as string).trim().length === 0) {
     lines.pop();
   }
   if (lines.length > 0) {
-    lines[0] = (lines[0] as string).replace(/^\ufeff+/, "");
+    lines[0] = (lines[0] as string).replace(/^([ \t]*)\ufeff+/, "$1");
   }
   return lines.join("\n");
 }
@@ -122,6 +111,7 @@ function parseNotes(normalized: string): ParseNotesResult {
   let fence: {
     char: "`" | "~";
     length: number;
+    info: string;
     section: SectionKey;
     lines: string[];
   } | null = null;
@@ -133,6 +123,7 @@ function parseNotes(normalized: string): ParseNotesResult {
       if (isClosingFence(trimmed, fence)) {
         sections[fence.section].push({
           kind: "code",
+          info: fence.info,
           lines: fence.lines,
         });
         fence = null;
@@ -177,6 +168,7 @@ function parseNotes(normalized: string): ParseNotesResult {
       fence = {
         char: opening.char,
         length: opening.length,
+        info: opening.info,
         section: current,
         lines: [],
       };
@@ -213,7 +205,10 @@ function parseNotes(normalized: string): ParseNotesResult {
     }
 
     const last = blocks[blocks.length - 1];
-    if (!blankSinceLastBlock && last?.kind === "paragraph") {
+    if (!blankSinceLastBlock && last?.kind === "list" && /^[ \t]+/.test(line)) {
+      const lastItem = last.items[last.items.length - 1] as ListItem;
+      lastItem.text = `${lastItem.text} ${trimmed}`;
+    } else if (!blankSinceLastBlock && last?.kind === "paragraph") {
       last.lines.push(trimmed);
     } else {
       blocks.push({ kind: "paragraph", lines: [trimmed] });
@@ -247,23 +242,8 @@ function parseNotes(normalized: string): ParseNotesResult {
   return { ok: true, sections };
 }
 
-function neutralizeGfmExtensions(text: string): string {
-  return text
-    .replace(GFM_URL_COLON, `${GFM_SEPARATOR}:`)
-    .replace(GFM_EMOJI, `${GFM_SEPARATOR}:$1:`)
-    .replace(GFM_DOLLAR, `${GFM_SEPARATOR}$`)
-    .replace(GFM_AT_SIGN, `@${GFM_SEPARATOR}`)
-    .replace(GFM_WWW_DOT, `www${GFM_SEPARATOR}`)
-    .replace(GFM_ISSUE_NUMBER, `${GFM_SEPARATOR}#`)
-    .replace(GFM_GH_ISSUE, `GH${GFM_SEPARATOR}-`);
-}
-
-function prefixWithGfmSeparator(rendered: string): string {
-  return rendered.startsWith(GFM_SEPARATOR) ? rendered : `${GFM_SEPARATOR}${rendered}`;
-}
-
 function escapeInlineText(text: string): string {
-  return neutralizeGfmExtensions(text).replace(INLINE_ESCAPE, "\\$&");
+  return text.replace(INLINE_ESCAPE, "\\$&");
 }
 
 function backtickRunLength(text: string, start: number): number {
@@ -307,6 +287,13 @@ function maxBacktickRun(text: string): number {
   return max;
 }
 
+function decodeCodeSpan(raw: string): string {
+  if (raw.length >= 2 && raw.startsWith(" ") && raw.endsWith(" ") && !/^ +$/.test(raw)) {
+    return raw.slice(1, -1);
+  }
+  return raw;
+}
+
 function renderCodeSpan(content: string): string {
   const delimiter = "`".repeat(maxBacktickRun(content) + 1);
   const allSpaces = /^ *$/.test(content);
@@ -328,7 +315,7 @@ function renderInline(text: string): string {
       const run = backtickRunLength(text, index);
       const closing = findClosingBackticks(text, index + run, run);
       if (closing !== -1) {
-        result += renderCodeSpan(text.slice(index + run, closing));
+        result += renderCodeSpan(decodeCodeSpan(text.slice(index + run, closing)));
         index = closing + run;
         continue;
       }
@@ -365,13 +352,14 @@ function renderBlock(block: NotesBlock): string {
     return block.items
       .map((item) => {
         const marker = item.ordered ? `${item.number}. ` : "- ";
-        return `${marker}${prefixWithGfmSeparator(escapeBlockStart(renderInline(item.text)))}`;
+        return `${marker}${escapeBlockStart(renderInline(item.text))}`;
       })
       .join("\n");
   }
   const maxRun = block.lines.reduce((max, line) => Math.max(max, maxBacktickRun(line)), 0);
   const fence = "`".repeat(Math.max(3, maxRun + 1));
-  return [fence, ...block.lines, fence].join("\n");
+  const opening = block.info.length > 0 ? `${fence}${block.info}` : fence;
+  return [opening, ...block.lines, fence].join("\n");
 }
 
 function renderSection(blocks: readonly NotesBlock[]): string {
@@ -392,9 +380,8 @@ export interface RenderStoryPullRequestBodyInput {
   evidence: VerificationEvidence;
 }
 
-function escapeMarkdownInlineText(text: string): string {
-  const singleLine = text.replace(CONTROL_CHARACTER, " ");
-  return neutralizeGfmExtensions(singleLine).replace(/[\\`*_[\]<>#|~!&$]/g, "\\$&");
+function escapeEvidenceInline(text: string): string {
+  return text.replace(CONTROL_CHARACTER, " ").trim().replace(INLINE_ESCAPE, "\\$&");
 }
 
 function renderEvidenceCode(value: string): string {
@@ -423,7 +410,7 @@ export function renderStoryPullRequestBody(input: RenderStoryPullRequestBodyInpu
     "- Checks:",
     ...input.evidence.checks.map(
       (check) =>
-        `  - ${prefixWithGfmSeparator(escapeMarkdownInlineText(check.name))} (${escapeMarkdownInlineText(check.kind)}): ${formatCheckStatus(check)}`,
+        `  - ${escapeBlockStart(escapeEvidenceInline(check.name))} (${escapeEvidenceInline(check.kind)}): ${formatCheckStatus(check)}`,
     ),
   ];
   return `${lines.join("\n")}\n`;

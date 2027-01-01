@@ -120,27 +120,28 @@ EOF
 
 `--notes-file <path|->` reads the notes from a file or from stdin when set to
 `-`. The notes must contain non-empty `## Implementation notes` and
-`## Acceptance criteria mapping` sections. The CLI does not pass notes through
-as raw Markdown: it parses them into paragraphs, top-level lists, inline code
-spans, and top-level fenced code blocks (with an optional simple language
-identifier),
-then generates the section headings, list markers, and code fences itself.
-Markdown and HTML punctuation in prose and list items is escaped so notes
-render as plain text, GFM extensions (task lists, autolinks, mentions, emoji
-shortcodes, math, and issue references) are neutralized with a zero-width
-space, every generated list item marker is followed by a zero-width space
-before user content, and code blocks use a fence longer than any backtick run
-in their content without emitting the language identifier so GitHub always
-renders them as code. Notes that lack a required section, put content before
-the first section, duplicate or empty a section, or contain unclosed or
-malformed fenced code blocks are rejected. The CLI appends a generated
+`## Acceptance criteria mapping` sections. The CLI parses notes into paragraphs,
+top-level lists (with indented continuation lines), inline code spans, and
+top-level fenced code blocks (with an optional simple language identifier), then
+generates the section headings, list markers, and code fences itself.
+CommonMark/HTML punctuation and block-start characters in prose and list items
+are escaped without injecting invisible zero-width characters, inline code spans
+preserve CommonMark space padding, and fenced code blocks use a backtick fence
+longer than any backtick run in their content while preserving the validated
+language identifier. Notes that lack a required section, put content before the
+first section, duplicate or empty a section, or contain unclosed or malformed
+fenced code blocks are rejected. The CLI appends a generated
 `## Verification evidence` section (commit SHA, config hash, and per-check
 results) to the pull request body, so notes must not include their own
 `## Verification evidence` section. Check names and kinds in the generated
-summary are escaped and GFM-neutralized, each check marker is followed by a
-zero-width space before the name, and configured check names may not contain
-control characters. The PR body is deterministic for the same notes and
-verification evidence.
+summary are trimmed and escaped as inline Markdown, with block-start escaping on
+check names so each check stays on a single list item line, and configured check
+names may not contain control characters. The PR body is a human-readable summary and is deterministic for the
+same notes and verification evidence; authoritative verification and merge gates
+read `.loomcode/evidence/<id>/` directly. GitHub server-side GFM
+post-processing (such as autolinks, commit SHA/compare/issue/GHSA references,
+mentions, emoji shortcodes, math, task-list checkboxes, and language-specific
+fence renderers) and Unicode format/confusable characters are not neutralized.
 
 `loomcode pr` requires an active story on its `task/*` branch with a clean
 working tree, a recorded release branch, a valid `loomcode.config.json` with

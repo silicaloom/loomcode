@@ -286,7 +286,10 @@ export class GitCli implements GitPort {
   }
 
   async getRemoteBranchSha(cwd: string, remote: string, branch: string): Promise<string | null> {
-    const result = await runGit(["ls-remote", "--heads", remote, `refs/heads/${branch}`], cwd);
+    const result = await runGit(
+      ["ls-remote", "--heads", "--", remote, `refs/heads/${branch}`],
+      cwd,
+    );
     if (result.code !== 0) {
       throw new Error(`git ls-remote --heads ${remote} failed: ${failureDetail(result)}`);
     }
@@ -295,7 +298,7 @@ export class GitCli implements GitPort {
       const match = /^([0-9a-fA-F]+)\trefs\/heads\/(.+)$/.exec(rawLine);
       if (match === null) continue;
       if (match[2] === branch) {
-        return match[1] as string;
+        return (match[1] as string).toLowerCase();
       }
     }
     return null;

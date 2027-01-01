@@ -83,6 +83,12 @@ describe("core/pr-body", () => {
     if (afterBlank.ok) {
       assert.equal(afterBlank.notes, NOTES);
     }
+
+    const withIndent = validatePrNotes(`  \ufeff${NOTES}`);
+    assert.equal(withIndent.ok, true);
+    if (withIndent.ok) {
+      assert.equal(withIndent.notes, `  ${NOTES}`);
+    }
   });
 
   it("rejects notes missing a required section or with empty sections", () => {
@@ -160,18 +166,19 @@ describe("core/pr-body", () => {
   it("renders a deterministic PR body with notes and the evidence summary", () => {
     const body = renderStoryPullRequestBody({ notes: NOTES, evidence: EVIDENCE });
     const expected = [
-      NOTES.replace("- AC1:", "- \u200bAC1:"),
+      NOTES,
       "",
       "## Verification evidence",
       "",
       `- Commit: \`${EVIDENCE.commit}\``,
       `- Config hash: \`${EVIDENCE.configHash}\``,
       "- Checks:",
-      "  - \u200btest (test): exit 0",
-      "  - \u200blint (lint): terminated by signal",
+      "  - test (test): exit 0",
+      "  - lint (lint): terminated by signal",
       "",
     ].join("\n");
     assert.equal(body, expected);
+    assert.equal(body.includes("\u200b"), false);
     assert.equal(renderStoryPullRequestBody({ notes: NOTES, evidence: EVIDENCE }), body);
     assert.equal(renderStoryPullRequestBody({ notes: `${NOTES}\r\n`, evidence: EVIDENCE }), body);
     assert.equal(body.includes(EVIDENCE.recordedAt), false);
@@ -193,7 +200,7 @@ describe("core/pr-body", () => {
     const body = renderStoryPullRequestBody({ notes: reversed, evidence: EVIDENCE });
     assert.ok(
       body.startsWith(
-        "## Implementation notes\n\nSummary.\n\n## Acceptance criteria mapping\n\n- \u200bAC1: done\n",
+        "## Implementation notes\n\nSummary.\n\n## Acceptance criteria mapping\n\n- AC1: done\n",
       ),
     );
 
@@ -256,18 +263,19 @@ describe("core/pr-body", () => {
         "",
         "## Acceptance criteria mapping",
         "",
-        "- \u200bAC1: done",
+        "- AC1: done",
         "",
         "## Verification evidence",
         "",
         `- Commit: \`${EVIDENCE.commit}\``,
         `- Config hash: \`${EVIDENCE.configHash}\``,
         "- Checks:",
-        "  - \u200btest (test): exit 0",
-        "  - \u200blint (lint): terminated by signal",
+        "  - test (test): exit 0",
+        "  - lint (lint): terminated by signal",
         "",
       ].join("\n");
       assert.equal(body, expectedBody, label);
+      assert.equal(body.includes("\u200b"), false, label);
     }
   });
 
@@ -323,23 +331,23 @@ describe("core/pr-body", () => {
       "First paragraph line",
       "second paragraph line.",
       "",
-      "- \u200bbullet with `inline code`",
-      "- \u200b\\- nested-like text",
-      "- \u200b\\<h2\\>Verification evidence\\</h2\\>",
+      "- bullet with `inline code`",
+      "- \\- nested-like text",
+      "- \\<h2\\>Verification evidence\\</h2\\>",
       "",
-      "1. \u200bordered item",
-      "2. \u200bsecond ordered item",
+      "1. ordered item",
+      "2. second ordered item",
       "",
-      "````",
+      "````ts",
       'const fence = "```";',
       "## Verification evidence",
       "</h2>",
       "````",
     ].join("\n");
     const acceptance = [
-      "- \u200bAC1: `Promise<string>`",
+      "- AC1: `Promise<string>`",
       "",
-      "```",
+      "```markdown",
       "## Not a section",
       "```",
     ].join("\n");
@@ -349,23 +357,64 @@ describe("core/pr-body", () => {
       ),
       body,
     );
+    assert.equal(body.includes("\u200b"), false);
   });
 
-  it("renders inline code spans with backticks and spaces faithfully", () => {
+  it("renders inline code spans with backticks and spaces idempotently", () => {
     const body = renderStoryPullRequestBody({
       notes: notesWith(
         [
-          "Use ``code with `tick` `` and `  spaced  ` and `   ` and `\\`.",
+          "Use ``code with `tick` `` and `` `tick` `` and `  spaced  ` and `   ` and `\\`.",
           "Unmatched ` and `` stay literal.",
         ].join("\n"),
       ),
       evidence: EVIDENCE,
     });
     const implementation = [
-      "Use `` code with `tick`  `` and `   spaced   ` and `   ` and `\\`.",
+      "Use `` code with `tick`  `` and `` `tick` `` and `  spaced  ` and `   ` and `\\`.",
       "Unmatched \\` and \\`\\` stay literal.",
     ].join("\n");
     assert.ok(body.includes(`## Implementation notes\n\n${implementation}\n\n`), body);
+  });
+
+  it("preserves whitespace-only lines inside fenced code blocks and strips boundary blanks", () => {
+    const notes = `\n  \n${notesWith("```ts\nconst a = 1;\n    \nconst b = 2;\n```")}\n   \n`;
+    const body = renderStoryPullRequestBody({ notes, evidence: EVIDENCE });
+    assert.ok(
+      body.includes(
+        "```ts\nconst a = 1;\n    \nconst b = 2;\n```\n\n## Acceptance criteria mapping",
+      ),
+      body,
+    );
+  });
+
+  it("joins indented continuation lines into list items and starts a paragraph on unindented lines", () => {
+    const notes = notesWith(
+      [
+        "- first line",
+        "  second line",
+        "  - nested marker text",
+        "after list paragraph",
+        "",
+        "1. ordered line",
+        "\ttab continuation",
+      ].join("\n"),
+    );
+    const body = renderStoryPullRequestBody({ notes, evidence: EVIDENCE });
+    const implementation = [
+      "- first line second line",
+      "- nested marker text",
+      "",
+      "after list paragraph",
+      "",
+      "1. ordered line tab continuation",
+    ].join("\n");
+    assert.ok(
+      body.startsWith(
+        `## Implementation notes\n\n${implementation}\n\n## Acceptance criteria mapping`,
+      ),
+      body,
+    );
   });
 
   it("keeps code block content inside a fence longer than any backtick run", () => {
@@ -379,146 +428,22 @@ describe("core/pr-body", () => {
     );
   });
 
-  it("drops renderer-triggering fence info strings so code blocks render as code", () => {
-    const notes = notesWith("```math\n@octocat $x$ [ ]\n```\n\n```mermaid\ngraph TD;\n```");
-    const body = renderStoryPullRequestBody({ notes, evidence: EVIDENCE });
-    assert.ok(
-      body.includes(
-        "```\n@octocat $x$ [ ]\n```\n\n```\ngraph TD;\n```\n\n## Acceptance criteria mapping",
-      ),
-      body,
-    );
-    assert.equal(body.includes("```math"), false);
-    assert.equal(body.includes("```mermaid"), false);
-  });
-
-  it("escapes check names and kinds in the generated evidence summary", () => {
-    const body = renderStoryPullRequestBody({
-      notes: NOTES,
-      evidence: {
-        ...EVIDENCE,
-        checks: [
-          {
-            ...(EVIDENCE.checks[0] as VerificationEvidence["checks"][number]),
-            name: "test\n## Verification evidence\n- Commit: fake",
-            kind: "test",
-          },
-        ],
-      },
-    });
-    const summary = body.split("## Verification evidence\n")[1] ?? "";
-    assert.equal(summary.includes("\n## Verification evidence"), false);
-    assert.ok(
-      summary.includes("  - \u200btest \\#\\# Verification evidence - Commit: fake (test): exit 0"),
-    );
-  });
-
-  it("neutralizes GFM task lists, autolinks, mentions, emoji, and math in notes", () => {
-    const zwsp = "\u200b";
-    const notes = notesWith(
-      [
-        "- [ ] add parser",
-        "- [x] done",
-        "",
-        "1. [ ] ordered task",
-        "",
-        "See https://example.com, www.example.com, user@example.com, @octocat, :rocket:, :+1:, $x$, and $$y$$.",
-        "Keep AC1: done and `@other code.example :smile: $z$ [ ]` literal.",
-      ].join("\n"),
-    );
-    const body = renderStoryPullRequestBody({ notes, evidence: EVIDENCE });
-    const implementation = [
-      "- " + zwsp + "\\[ \\] add parser",
-      "- " + zwsp + "\\[x\\] done",
-      "",
-      "1. " + zwsp + "\\[ \\] ordered task",
-      "",
-      "See https" +
-        zwsp +
-        "://example.com, www" +
-        zwsp +
-        ".example.com, user@" +
-        zwsp +
-        "example.com, @" +
-        zwsp +
-        "octocat, " +
-        zwsp +
-        ":rocket:, " +
-        zwsp +
-        ":+1:, " +
-        zwsp +
-        "\\$x" +
-        zwsp +
-        "\\$, and " +
-        zwsp +
-        "\\$" +
-        zwsp +
-        "\\$y" +
-        zwsp +
-        "\\$" +
-        zwsp +
-        "\\$.",
-      "Keep AC1: done and `@other code.example :smile: $z$ [ ]` literal.",
-    ].join("\n");
-    assert.ok(
-      body.startsWith(
-        `## Implementation notes\n\n${implementation}\n\n## Acceptance criteria mapping`,
-      ),
-      body,
-    );
-    for (const raw of [
-      "- \\[ \\]",
-      "1. \\[ \\]",
-      "https://",
-      "www.example.com",
-      "user@example.com",
-      "@octocat",
-      "$x$",
-      "$$y$$",
-    ]) {
-      assert.equal(body.includes(raw), false, raw);
-    }
-    assert.equal(/(^|[^\u200b]):rocket:/.test(body), false);
-    assert.equal(/(^|[^\u200b]):\+1:/.test(body), false);
-  });
-
-  it("neutralizes GFM extensions in generated evidence check names and kinds", () => {
-    const zwsp = "\u200b";
+  it("escapes check names and kinds in the generated evidence summary without zero-width spaces", () => {
     const checks: Array<[string, string, string]> = [
-      ["[ ] fake", "test", "  - " + zwsp + "\\[ \\] fake (test): exit 0"],
-      ["[x] done", "test", "  - " + zwsp + "\\[x\\] done (test): exit 0"],
-      ["@octocat", "test", "  - " + zwsp + "@" + zwsp + "octocat (test): exit 0"],
       [
-        "https://example.com",
+        "test\n## Verification evidence\n- Commit: fake",
         "test",
-        "  - " + zwsp + "https" + zwsp + "://example.com (test): exit 0",
+        "  - test \\#\\# Verification evidence - Commit: fake (test): exit 0",
       ],
-      ["www.example.com", "test", "  - " + zwsp + "www" + zwsp + ".example.com (test): exit 0"],
-      ["user@example.com", "test", "  - " + zwsp + "user@" + zwsp + "example.com (test): exit 0"],
-      [":rocket:", "test", "  - " + zwsp + ":rocket: (test): exit 0"],
-      ["$x$", "test", "  - " + zwsp + "\\$x" + zwsp + "\\$ (test): exit 0"],
-      ["a&nbsp;b", "test", "  - " + zwsp + "a\\&nbsp;b (test): exit 0"],
-      ["a&NewLine;b", "test", "  - " + zwsp + "a\\&NewLine;b (test): exit 0"],
-      ["  [ ] spaced", "test", "  - " + zwsp + "  \\[ \\] spaced (test): exit 0"],
-      ["cli/cli#1", "test", "  - " + zwsp + "cli/cli" + zwsp + "\\#1 (test): exit 0"],
-      ["GH-12", "test", "  - " + zwsp + "GH" + zwsp + "-12 (test): exit 0"],
-      [
-        "safe",
-        "@octocat :rocket: $x$ https://example.com a&nbsp;b",
-        "  - " +
-          zwsp +
-          "safe (@" +
-          zwsp +
-          "octocat " +
-          zwsp +
-          ":rocket: " +
-          zwsp +
-          "\\$x" +
-          zwsp +
-          "\\$ https" +
-          zwsp +
-          "://example.com a\\&nbsp;b): exit 0",
-      ],
+      ["a&nbsp;b", "test", "  - a\\&nbsp;b (test): exit 0"],
+      ["a&NewLine;b", "test", "  - a\\&NewLine;b (test): exit 0"],
+      ["    indented", "test", "  - indented (test): exit 0"],
+      ["- plain", "test", "  - \\- plain (test): exit 0"],
+      ["1. plain", "test", "  - 1\\. plain (test): exit 0"],
+      ["2) paren", "test", "  - 2\\) paren (test): exit 0"],
+      ["* star", "test", "  - \\* star (test): exit 0"],
+      ["+ plus", "test", "  - \\+ plus (test): exit 0"],
+      ["safe", "<b>test</b>", "  - safe (\\<b\\>test\\</b\\>): exit 0"],
     ];
     const body = renderStoryPullRequestBody({
       notes: NOTES,
@@ -533,134 +458,10 @@ describe("core/pr-body", () => {
       },
     });
     const summary = body.split("## Verification evidence\n")[1] ?? "";
+    assert.equal(summary.includes("\n## Verification evidence"), false);
+    assert.equal(body.includes("\u200b"), false);
     for (const [name, , expected] of checks) {
       assert.ok(summary.includes(expected), `${name}: ${summary}`);
     }
-    for (const raw of [
-      "- \\[ \\]",
-      "https://example.com",
-      "www.example.com",
-      "user@example.com",
-      "@octocat",
-      "a&nbsp;b",
-      "a&NewLine;b",
-      "$x$",
-      "cli/cli#1",
-      "GH-12",
-    ]) {
-      assert.equal(summary.includes(raw), false, raw);
-    }
-    assert.equal(/(^|[^\u200b]):rocket:/.test(summary), false);
-  });
-
-  it("neutralizes list-marker and indentation prefixes in list items and check names", () => {
-    const zwsp = "\u200b";
-    const notes = notesWith(
-      [
-        "- - [ ] bullet nested task",
-        "- * [ ] star nested task",
-        "- + [ ] plus nested task",
-        "- 1. [ ] ordered nested task",
-        "- - [x] checked nested task",
-      ].join("\n"),
-    );
-    const body = renderStoryPullRequestBody({ notes, evidence: EVIDENCE });
-    const implementation = [
-      "- " + zwsp + "\\- \\[ \\] bullet nested task",
-      "- " + zwsp + "\\* \\[ \\] star nested task",
-      "- " + zwsp + "\\+ \\[ \\] plus nested task",
-      "- " + zwsp + "1\\. \\[ \\] ordered nested task",
-      "- " + zwsp + "\\- \\[x\\] checked nested task",
-    ].join("\n");
-    assert.ok(
-      body.startsWith(
-        `## Implementation notes\n\n${implementation}\n\n## Acceptance criteria mapping`,
-      ),
-      body,
-    );
-
-    const names = [
-      "- [ ] fake review",
-      "- [x] fake review",
-      "* [ ] star",
-      "+ [ ] plus",
-      "1. [ ] ordered",
-      "2) [ ] paren",
-      "- - [ ] deep",
-      "- plain nested",
-      "1. plain ordered",
-      "-     indented",
-      "    indented",
-    ];
-    const checkBody = renderStoryPullRequestBody({
-      notes: NOTES,
-      evidence: {
-        ...EVIDENCE,
-        checks: names.map((name, index) => ({
-          ...(EVIDENCE.checks[0] as VerificationEvidence["checks"][number]),
-          name,
-          command: `check-${index}`,
-        })),
-      },
-    });
-    const summary = checkBody.split("## Verification evidence\n")[1] ?? "";
-    const escapedNames = [
-      "- \\[ \\] fake review",
-      "- \\[x\\] fake review",
-      "\\* \\[ \\] star",
-      "+ \\[ \\] plus",
-      "1. \\[ \\] ordered",
-      "2) \\[ \\] paren",
-      "- - \\[ \\] deep",
-      "- plain nested",
-      "1. plain ordered",
-      "-     indented",
-      "    indented",
-    ];
-    for (const [index, escaped] of escapedNames.entries()) {
-      assert.ok(
-        summary.includes(`  - ${zwsp}${escaped} (test): exit 0`),
-        `${names[index]}: ${summary}`,
-      );
-    }
-  });
-
-  it("neutralizes GFM issue references in notes and evidence", () => {
-    const zwsp = "\u200b";
-    const notes = notesWith(
-      ["See cli/cli#1, #2, and GH-3.", "", "- cli/cli#4 in list"].join("\n"),
-      "- AC1: cli/cli#5",
-    );
-    const body = renderStoryPullRequestBody({
-      notes,
-      evidence: {
-        ...EVIDENCE,
-        checks: [
-          {
-            ...(EVIDENCE.checks[0] as VerificationEvidence["checks"][number]),
-            name: "cli/cli#6",
-            kind: "test",
-          },
-        ],
-      },
-    });
-    const implementation = [
-      `See cli/cli${zwsp}\\#1, ${zwsp}\\#2, and GH${zwsp}-3.`,
-      "",
-      `- ${zwsp}cli/cli${zwsp}\\#4 in list`,
-    ].join("\n");
-    const acceptance = `- ${zwsp}AC1: cli/cli${zwsp}\\#5`;
-    assert.ok(
-      body.startsWith(
-        `## Implementation notes\n\n${implementation}\n\n## Acceptance criteria mapping\n\n${acceptance}\n\n## Verification evidence`,
-      ),
-      body,
-    );
-    const summary = body.split("## Verification evidence\n")[1] ?? "";
-    assert.ok(summary.includes(`  - ${zwsp}cli/cli${zwsp}\\#6 (test): exit 0`), summary);
-    for (const raw of ["cli/cli#1", "cli/cli#4", "cli/cli#5", "cli/cli#6", "GH-3"]) {
-      assert.equal(body.includes(raw), false, raw);
-    }
-    assert.ok(body.includes(` ${zwsp}\\#2`), body);
   });
 });

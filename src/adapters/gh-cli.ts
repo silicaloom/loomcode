@@ -73,10 +73,19 @@ function parsePullRequest(value: unknown, repository: string): PullRequestRef {
   if (!pullRequestUrlMatchesRepository(entry.url, repository)) {
     throw new Error(`gh returned a pull request URL outside ${repository}: ${entry.url}`);
   }
+  if (!pullRequestUrlMatchesRepository(entry.url, repository, entry.number)) {
+    throw new Error(
+      `gh returned a pull request URL that does not match ${repository}#${entry.number}: ${entry.url}`,
+    );
+  }
   return { number: entry.number, url: entry.url };
 }
 
-function pullRequestUrlMatchesRepository(url: string, repository: string): boolean {
+function pullRequestUrlMatchesRepository(
+  url: string,
+  repository: string,
+  expectedNumber?: number,
+): boolean {
   let parsed: URL;
   try {
     parsed = new URL(url);
@@ -91,6 +100,9 @@ function pullRequestUrlMatchesRepository(url: string, repository: string): boole
   }
   const segments = parsed.pathname.split("/").filter((segment) => segment.length > 0);
   if (segments.length !== 4 || segments[2] !== "pull") {
+    return false;
+  }
+  if (expectedNumber !== undefined && segments[3] !== String(expectedNumber)) {
     return false;
   }
   const actual = `${segments[0] ?? ""}/${segments[1] ?? ""}`;
@@ -190,7 +202,7 @@ export class GhCli implements GitHubPort {
     if (!Number.isInteger(number) || number <= 0) {
       throw new Error(`gh pr create returned an unexpected pull request number: ${match[2]}`);
     }
-    if (!pullRequestUrlMatchesRepository(match[1], input.repository)) {
+    if (!pullRequestUrlMatchesRepository(match[1], input.repository, number)) {
       throw new Error(
         `gh pr create returned a pull request URL outside ${input.repository}: ${match[1]}`,
       );

@@ -283,6 +283,13 @@ describe("adapters/gh-cli", () => {
     await assert.rejects(() => gh.findOpenPullRequest(dir, input), /outside acme\/loomcode/);
 
     process.env.FAKE_GH_LIST_STDOUT =
+      '[{"number":1,"url":"https://github.com/acme/loomcode/pull/2","headRefName":"loomcode/approval","baseRefName":"main","isCrossRepository":false}]';
+    await assert.rejects(
+      () => gh.findOpenPullRequest(dir, input),
+      /does not match acme\/loomcode#1/,
+    );
+
+    process.env.FAKE_GH_LIST_STDOUT =
       '[{"number":0,"url":"https://github.com/acme/loomcode/pull/0","headRefName":"loomcode/approval","baseRefName":"main","isCrossRepository":false}]';
     await assert.rejects(() => gh.findOpenPullRequest(dir, input), /unexpected pull request shape/);
 

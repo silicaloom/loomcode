@@ -54,6 +54,7 @@ describe("architecture layer rules", () => {
       "src/app/verify.ts",
       "src/app/state-file.ts",
       "src/app/github-remote.ts",
+      "src/app/evidence-gate.ts",
       "src/core/evidence.ts",
       "src/core/approval-guard.ts",
       "src/core/secret-scan.ts",

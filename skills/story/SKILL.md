@@ -167,15 +167,15 @@ mismatched verification evidence (and red-test evidence for `behavior` stories)
 and fails closed when the remote story branch tip is not the verified commit.
 Re-running the command updates the same open pull request instead of creating a
 duplicate. Write notes as plain text with paragraphs, top-level bullet or
-ordered lists, inline code spans, and top-level fenced code blocks with an
-optional simple language identifier (such as `ts` or `text`); Markdown and HTML
-punctuation in prose is escaped, GFM extensions such as task lists, autolinks,
-mentions, emoji shortcodes, math, and issue references are neutralized, every
-generated list item marker is followed by a zero-width space before user
-content, and the CLI generates section headings, list markers, and bare code
-fences itself (language identifiers are validated but not emitted so code
-blocks always render as code). Do not put content before the first required
-heading, duplicate a section, or leave a fence unclosed.
+ordered lists (indented continuation lines stay in the same item), inline code
+spans, and top-level fenced code blocks with an optional simple language
+identifier (such as `ts` or `text`). CommonMark/HTML structural punctuation is
+escaped and the CLI generates section headings, list markers, and code fences
+itself (preserving validated language identifiers) so the generated
+`## Verification evidence` section stays intact; GitHub server-side GFM
+post-processing (autolinks, mentions, emoji, math, task lists, and
+language-specific fence renderers) is not neutralized. Do not put content before
+the first required heading, duplicate a section, or leave a fence unclosed.
 
 Show the created or updated pull request number and URL, the repository,
 branch pair, commit SHA, and config hash. If the CLI exits non-zero, show the
