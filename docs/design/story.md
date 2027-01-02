@@ -114,8 +114,8 @@ backlog parsing, completion derived from Git trailers, and local state.
   This also allows the historical Story 3 merge (which lacked its trailer) to
   be recorded without rewriting Git history by adding both `LoomCode-Story: 3`
   and another story's trailer to the merge commit message when merged. A
-  merged story PR that missed its trailer (for example Story 12) can be
-  recorded the same way with a follow-up merge commit whose message carries
+  merged story PR that missed its trailer (for example Stories 12 and 14) can
+  be recorded the same way with a follow-up merge commit whose message carries
   `LoomCode-Story: <id>`.
 - Completion is never read from `.loomcode/` and `docs/backlog.md` is never
   edited to track status. The next story is the first backlog row whose ID is
