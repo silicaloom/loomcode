@@ -1,10 +1,11 @@
-# Design: independent read-only reviewer, review packet, and `SubagentStop` verdict binding (Story 11)
+# Design: independent read-only reviewer, review packet, and `SubagentStop` verdict binding (Stories 11 and 17)
 
 This note records the non-obvious module-level decisions for `app/review`: opening
 a review round with a fixed review packet, invoking the read-only
-`loomcode:reviewer` subagent through the story skill, and capturing its
-structured verdict through the `SubagentStop` hook bound to the reviewed commit
-SHA, config hash, open round, `agent_id`, and `agent_type`.
+`loomcode:reviewer` subagent through the story skill, capturing its structured
+verdict through the `SubagentStop` hook bound to the reviewed commit SHA,
+config hash, open round, `agent_id`, and `agent_type`, posting each recorded
+round as a story PR comment, and running the bounded multi-round review loop.
 
 ## Scope and positioning
 
@@ -13,21 +14,17 @@ SHA, config hash, open round, `agent_id`, and `agent_type`.
   status), `src/hooks/claude-code/subagent-stop.ts`, the `SubagentStop`
   registration in `hooks/hooks.json`, the `loomcode review` CLI, and the story
   skill step that invokes the reviewer.
-- **PR comment posting is deferred to Story 17.** R6.3 requires each recorded
-  round's structured verdict and findings to be posted as a comment on the
-  story PR through `GitHubPort` (failing closed on GitHub errors). The backlog
-  now lists "PR review comments, multi-round review loop, and story abort" as
-  Story 17, while Story 12 owns the shared protected-path diff guard and the
-  release-base planning context snapshots (see "Protected diff guard and
-  release-base context" below). Story 11 records the verdict and findings
-  locally in `.loomcode/evidence/<story-id>/review-<round>.json` only; no
-  `GitHubPort` method, `gh` adapter command, or PR lookup is added for review.
-- Also out of scope (Story 17, Story 18 for merge, and Stories 19-20 for
-  release): the three-round limit and loop, prior-round findings in later
-  packets, invalidating a verdict after a new commit, `loomcode story --abort`,
-  and `app/merge` (which later enforces the verdict SHA, zero blocking
-  findings, and the shared `task/*` protected-path guard).
-- The story skill continues after `loomcode pr` with one review round: open the
+- Story 17 completes the review loop (R6.3-R6.5): each recorded round's
+  structured verdict and findings is posted as a comment on the story PR
+  through `GitHubPort` (`addPullRequestComment`), failing closed on GitHub
+  errors; the reviewer output contract narrows to `verdict` and `findings`; the
+  three-round limit, PASS-ends-loop rule, and prior-round findings in later
+  packets are enforced; and `loomcode story --abort` provides recovery. Merge
+  remains Story 18 and release remains Stories 19-20.
+- Story 12 owns the shared protected-path diff guard and the release-base
+  planning context snapshots (see "Protected diff guard and release-base
+  context" below).
+- The story skill continues after `loomcode pr` with the review loop: open a
   round, invoke `loomcode:reviewer` with a neutral prompt pointing only at the
   fixed packet files, then report the recorded verdict and findings via
   `loomcode review --status`. The skill never writes `.loomcode/` itself and
@@ -40,12 +37,10 @@ SHA, config hash, open round, `agent_id`, and `agent_type`.
 
 ## Reviewer output contract and evidence schema (`core/evidence`)
 
-- The reviewer returns one JSON object with exactly the fields `storyId`,
-  `round`, `commit`, `verdict`, and `findings`. `parseReviewerVerdict` accepts
-  either the bare JSON object or exactly one fenced code block (` ```json ` or
-  ` ``` `) with nothing else around it, then strictly validates:
-  - `storyId` and `round` are positive safe integers; `commit` is a lowercase
-    40-character SHA;
+- The reviewer returns one JSON object with exactly the fields `verdict` and
+  `findings`. `parseReviewerVerdict` accepts either the bare JSON object or
+  exactly one fenced code block (` ```json ` or ` ``` `) with nothing else
+  around it, then strictly validates:
   - `verdict` is `PASS` or `BLOCKING`;
   - every finding has exactly `severity` (`blocking` or `non-blocking`),
     `category`, `summary`, and `citation`, all single-line non-empty strings
@@ -58,22 +53,30 @@ SHA, config hash, open round, `agent_id`, and `agent_type`.
     `documentation-wording`, `pre-existing`, `other`);
   - `verdict` is consistent with `findings`: `BLOCKING` if and only if at least
     one finding is `blocking`.
-    Unknown or missing fields fail closed. A blocking finding without a category
-    or a citation cannot be represented in the schema.
+    Missing `verdict` or `findings` fail closed. A blocking finding without a
+    category or a citation cannot be represented in the schema.
+- Extra top-level keys are ignored rather than rejected: binding values
+  (`storyId`, `round`, `commit`, or mistyped variants) come from the plugin's
+  open round and observed repository state, so a mistyped or missing binding
+  value in reviewer output can never drop or misbind an otherwise valid
+  verdict. The agent prompt still asks for only `verdict` and `findings`.
 - The recorded evidence file
-  `.loomcode/evidence/<story-id>/review-<round>.json` uses the canonical
-  two-space JSON schema
+  `.loomcode/evidence/<story-id>/review-<round>.json` keeps the canonical
+  two-space JSON envelope
   `{ schemaVersion: 1, storyId, commit, configHash, recordedAt, round, agentId,
 agentType, verdict, findings }`, with the same envelope fields and strict
   timestamp/SHA/hash validation as verification and red-test evidence.
   `agentType` must equal `loomcode:reviewer`. Findings are stored in reviewer
-  order. `validateReviewVerdictEvidence` checks story ID, commit SHA, and
-  config hash binding for later consumers.
+  order. `recordReviewVerdict` fills `storyId`, `round`, `commit`, and
+  `configHash` deterministically from the open round (which was bound to the
+  observed repository state when opened), and `validateReviewVerdictEvidence`
+  checks story ID, commit SHA, and config hash binding for later consumers.
+  There is no reviewer-output binding validator.
 - `parseReviewerVerdict` (agent output), `parseReviewVerdictEvidence` (local
   record), `serializeReviewVerdictEvidence`, and `validateReviewVerdictEvidence`
   live in `core/evidence` so the hook, CLI, and later merge gate share one
-  rule set. `core/review-packet` holds only pure deterministic packet rendering
-  and backlog story-section extraction.
+  rule set. `core/review-packet` holds only pure deterministic packet rendering,
+  PR comment rendering, and backlog story-section extraction.
 
 ## Review packet and round state
 
@@ -93,12 +96,28 @@ agentType, verdict, findings }`, with the same envelope fields and strict
   `refs/remotes/<remote>/<releaseBranch>` after fetching the remote. It fails
   closed when the changed-path list relative to the release base is empty.
 - Round numbers count recorded evidence files: the next round is the first
-  `review-<n>.json` that does not exist (bounded by a fail-closed cap). An open
+  `review-<n>.json` that does not exist. An open
   round without a recorded verdict does not consume a number, so re-running
   `loomcode review` after an ignored/invalid verdict rebuilds the same round's
   byte-identical packet files and refreshes the open round binding instead of
   leaving the workflow stuck; `openedAt` is updated from the clock on each open.
   Only one open round is represented in state; opening replaces it.
+- The review loop allows at most three recorded rounds per story, counting every
+  `review-<n>.json` (including rounds recorded before an abort, because abort
+  keeps local evidence for R6.5 inspectability). Opening a fourth round fails
+  closed with a message that the developer must decide. A valid recorded `PASS`
+  verdict bound to the current `HEAD` commit and config hash ends the loop
+  immediately: opening another round at that commit fails closed. A later commit
+  invalidates the PASS verdict and allows the next round (still subject to the
+  three-round cap).
+- Later rounds include the prior recorded rounds' findings in `packet.md` under
+  a deterministic `## Previous review rounds` section (round number, reviewed
+  commit, verdict, and every blocking and non-blocking finding), so the reviewer
+  can verify resolved blocking items and avoid silently escalating prior
+  non-blocking observations to blocking without new commit-related evidence.
+  Prior evidence files are read and strictly parsed before the new packet is
+  written; a corrupted or non-regular prior evidence file fails closed without
+  writing.
 - The fixed packet is `.loomcode/evidence/<story-id>/review/round-<round>/`
   containing `packet.md` (story metadata, round, reviewed commit, config hash,
   base branch, the fixed packet file list, the story's section extracted from
@@ -146,28 +165,41 @@ agentType, verdict, findings }`, with the same envelope fields and strict
 ## Verdict capture (`app/review.recordReviewVerdict` and `SubagentStop`)
 
 - `recordReviewVerdict(deps, cwd, { agentId, agentType, message })` takes
-  plain data so the hook entrypoint only maps Claude Code's stdin JSON. It
-  ignores (records nothing, writes nothing) when:
+  plain data so the hook entrypoint only maps Claude Code's stdin JSON; `deps`
+  includes `github: GitHubPort`. It ignores (records nothing, writes nothing)
+  when:
   - `agentType` is not `loomcode:reviewer` or `agentId` is empty/invalid;
   - `.loomcode/state.json` has no open `reviewRound`, or the round does not
     belong to the active story;
-  - `last_assistant_message` is not a valid verdict or its `storyId`, `round`,
-    or `commit` does not match the open round;
+  - `last_assistant_message` is not a valid `{ verdict, findings }` object;
   - the repository drifted from the reviewed state: current branch is not the
     active task branch, the working tree is dirty, HEAD is not the reviewed
     commit, the current config hash differs, or verification evidence is no
     longer valid for the round's commit and config hash.
+- After every gate passes, the plugin resolves the single GitHub remote and
+  repository, requires a recorded release branch, finds the open story PR
+  (`head = story branch`, `base = release branch`) with
+  `GitHubPort.findOpenPullRequest`, renders a deterministic comment body with
+  `core/review-packet.renderReviewComment` (round, reviewed commit, verdict,
+  and all blocking and non-blocking findings), and posts it with
+  `GitHubPort.addPullRequestComment`. Missing PR, GitHub errors, and comment
+  failures fail closed (`ok: false`) with no evidence written and the round
+  left open. The comment is posted before local evidence is persisted so a
+  recorded round always has its PR comment; accepted trade-off: a local write
+  failure after a successful post can duplicate the comment on retry.
 - On a match, the plugin writes `review-<round>.json` through `FsPort` under
-  validated regular directories, reads it back, parses and validates it, then
-  clears `reviewRound` in state. If the state clear fails, retrying the same
-  round overwrites the same evidence path before clearing state; once state is
-  cleared a later subagent stop is ignored because no round is open.
+  validated regular directories (evidence envelope built deterministically from
+  the open round and observed state), reads it back, parses and validates it,
+  then clears `reviewRound` in state. If the state clear fails, retrying the
+  same round overwrites the same evidence path before clearing state; once
+  state is cleared a later subagent stop is ignored because no round is open.
 - `src/hooks/claude-code/subagent-stop.ts` parses stdin (`agent_id`,
   `agent_type`, `last_assistant_message`, `cwd`), resolves the repository root
-  via `GitCli`, calls `recordReviewVerdict` with `FsNode`, `GitCli`, and
-  `ClockSystem`, and always exits 0: `SubagentStop` is not a blocking gate here
-  (enforcement stays in the later `app/merge` gate), so rejected or invalid
-  verdicts are reported on stderr and simply never count.
+  via `GitCli`, calls `recordReviewVerdict` with `FsNode`, `GitCli`,
+  `ClockSystem`, and `GhCli`, and always exits 0: `SubagentStop` is not a
+  blocking gate here (enforcement stays in the later `app/merge` gate), so
+  rejected, invalid, or unpostable verdicts are reported on stderr and simply
+  never count.
 - `hooks/hooks.json` registers `SubagentStop` with the anchored matcher
   `^loomcode:reviewer$` and the same command/args/timeout/onFailure shape as
   the `PreToolUse` entry.
@@ -192,15 +224,23 @@ agentType, verdict, findings }`, with the same envelope fields and strict
   Unknown or duplicate options fail closed.
 - `skills/story/SKILL.md` runs `loomcode review` after the PR step, invokes
   `loomcode:reviewer` with a neutral prompt that passes only the round, story
-  ID, commit SHA, and fixed packet file list, then runs
-  `loomcode review --status` and reports the recorded verdict and all findings.
-  If no valid verdict was recorded it shows the error and stops rather than
-  retrying, guessing, or editing evidence. Multi-round review, PR comments,
-  merge, and release remain later steps.
+  ID, commit SHA, and fixed packet file list (prior-round findings live inside
+  `packet.md`), then runs `loomcode review --status` and reports the recorded
+  verdict and all findings. A `PASS` verdict ends the review loop immediately
+  (non-blocking findings are advisory and never require a fix or disposition
+  gate to merge). A `BLOCKING` verdict leads back through fix, `loomcode
+  verify`, `loomcode push`, `loomcode pr`, and the next `loomcode review`
+  round; any new commit invalidates the prior verdict. Fixing a non-blocking
+  finding is optional but, because it changes the commit, also requires new
+  verification and a new round. After three recorded rounds without a valid
+  PASS for the current PR head, the skill stops for the developer to decide
+  (for example abort with `loomcode story --abort`). If no valid verdict was
+  recorded it shows the error and stops rather than retrying, guessing, or
+  editing evidence. Merge and release remain later steps.
 - Docs updated with the behavior: this note, `docs/design/evidence.md` (review
   verdict schema is now implemented here), `docs/design/story.md` (skill flow
-  continues to the review round), `README.md`, and `.claude/CLAUDE.md` (hook
-  entrypoint list).
+  continues to the review loop and `loomcode story --abort`), `README.md`, and
+  `.claude/CLAUDE.md` (hook entrypoint list).
 
 ## CLI and tests
 

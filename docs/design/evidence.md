@@ -40,18 +40,21 @@ stderrDigest }] }`, with the same strict parsing and canonical two-space JSON
   check has a non-zero exit code (`checks-mismatch`). It returns a structured
   failure reason so later evidence consumers (`app/pr`, `app/merge`) can reuse
   the same rule.
-- Review verdict schemas are implemented here as of Story 11. The reviewer
-  output contract (`parseReviewerVerdict`) accepts a bare JSON object or one
-  fenced `json` block and strictly validates `{ storyId, round, commit, verdict,
-findings }` against the blocking and non-blocking R6.2 category lists and
-  verdict consistency (`BLOCKING` iff at least one blocking finding).
-  `validateReviewerVerdictBinding` checks story, round, and commit binding.
-  Recorded verdict evidence lives in
-  `.loomcode/evidence/<story-id>/review-<round>.json` and extends the same
-  evidence envelope with `{ round, agentId, agentType, verdict, findings }`,
-  where `agentType` must be `loomcode:reviewer`; parsing, canonical
-  serialization, and story/commit/config-hash validation follow the same strict
-  rules as verification and red-test evidence. See `docs/design/review.md`.
+- Review verdict schemas are implemented here as of Story 11 and narrowed in
+  Story 17. The reviewer output contract (`parseReviewerVerdict`) accepts a
+  bare JSON object or one fenced `json` block and strictly validates
+  `{ verdict, findings }` against the blocking and non-blocking R6.2 category
+  lists and verdict consistency (`BLOCKING` iff at least one blocking finding).
+  Extra top-level keys (including binding-like values such as `storyId`,
+  `round`, or `commit`) are ignored; there is no reviewer-output binding
+  validator because binding comes from the open round and observed repository
+  state. Recorded verdict evidence lives in
+  `.loomcode/evidence/<story-id>/review-<round>.json` and keeps the full
+  envelope `{ schemaVersion, storyId, commit, configHash, recordedAt, round,
+agentId, agentType, verdict, findings }`, where `agentType` must be
+  `loomcode:reviewer`; parsing, canonical serialization, and
+  story/commit/config-hash validation follow the same strict rules as
+  verification and red-test evidence. See `docs/design/review.md`.
 
 ## Ports and adapters
 

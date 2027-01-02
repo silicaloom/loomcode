@@ -445,6 +445,84 @@ describe("cli story e2e", () => {
     assert.doesNotMatch(remoteHeads.stdout, /release\/v0\.1\.0/);
   });
 
+  it("aborts the active story, cleans branches, clears state, and allows starting again", async () => {
+    const { dir, origin } = await setupRepo();
+    const started = await runCli(dir, "story");
+    assert.equal(started.code, 0, started.stderr);
+    await writeFile(join(dir, "work.txt"), "work\n");
+    assert.equal((await runGit(["add", "work.txt"], dir)).code, 0);
+    assert.equal((await runGit(["commit", "-q", "-m", "story work"], dir)).code, 0);
+    assert.equal((await runGit(["push", "-q", "origin", "HEAD"], dir)).code, 0);
+    await mkdir(join(dir, ".loomcode/evidence/1"), { recursive: true });
+    await writeFile(join(dir, ".loomcode/evidence/1/review-1.json"), '{"kept":true}\n');
+
+    const aborted = await runCli(dir, "story", "--abort");
+    assert.equal(aborted.code, 0, aborted.stderr);
+    assert.match(aborted.stdout, /Aborted story 1: Walking skeleton/);
+    assert.match(aborted.stdout, /branch task\/1-walking-skeleton/);
+    assert.match(aborted.stdout, /release\/v0\.1\.0/);
+    assert.match(aborted.stdout, /remote origin/);
+    assert.match(aborted.stdout, /local task branch deleted/);
+    assert.match(aborted.stdout, /remote task branch deleted/);
+
+    assert.equal(
+      (await runGit(["branch", "--show-current"], dir)).stdout.trim(),
+      "release/v0.1.0",
+    );
+    assert.equal((await runGit(["branch", "--list", "task/*"], dir)).stdout.trim(), "");
+    // Local tracking refs may remain until pruned; check the remote itself.
+    const remoteHeads = await runGit(["for-each-ref", "--format=%(refname)", "refs/heads"], origin);
+    assert.equal(remoteHeads.stdout.includes("refs/heads/task/"), false);
+
+    const state = JSON.parse(await readFile(join(dir, ".loomcode/state.json"), "utf8"));
+    assert.equal(state.activeStory, null);
+    assert.equal(state.reviewRound, null);
+    assert.equal(state.releaseBranch, "release/v0.1.0");
+    assert.equal(
+      await readFile(join(dir, ".loomcode/evidence/1/review-1.json"), "utf8"),
+      '{"kept":true}\n',
+    );
+
+    const secondAbort = await runCli(dir, "story", "--abort");
+    assert.equal(secondAbort.code, 1);
+    assert.match(secondAbort.stderr, /No active story/i);
+
+    const restarted = await runCli(dir, "story");
+    assert.equal(restarted.code, 0, restarted.stderr);
+    assert.match(restarted.stdout, /Started story 1: Walking skeleton/);
+    assert.equal(
+      (await runGit(["branch", "--show-current"], dir)).stdout.trim(),
+      "task/1-walking-skeleton",
+    );
+  });
+
+  it("refuses to abort on a dirty tree or without a local remote task branch", async () => {
+    const dirty = await setupRepo();
+    assert.equal((await runCli(dirty.dir, "story")).code, 0);
+    await writeFile(join(dirty.dir, "untracked.txt"), "dirty\n");
+    const dirtyAbort = await runCli(dirty.dir, "story", "--abort");
+    assert.equal(dirtyAbort.code, 1);
+    assert.match(dirtyAbort.stderr, /uncommitted changes/i);
+    assert.equal(
+      (await runGit(["branch", "--show-current"], dirty.dir)).stdout.trim(),
+      "task/1-walking-skeleton",
+    );
+    const dirtyState = JSON.parse(
+      await readFile(join(dirty.dir, ".loomcode/state.json"), "utf8"),
+    );
+    assert.equal(dirtyState.activeStory.id, 1);
+
+    const unpushed = await setupRepo();
+    assert.equal((await runCli(unpushed.dir, "story")).code, 0);
+    const aborted = await runCli(unpushed.dir, "story", "--abort");
+    assert.equal(aborted.code, 0, aborted.stderr);
+    assert.match(aborted.stdout, /remote task branch not present/);
+    assert.equal(
+      (await runGit(["branch", "--show-current"], unpushed.dir)).stdout.trim(),
+      "release/v0.1.0",
+    );
+  });
+
   it("rejects invalid story CLI options and non-repository directories", async () => {
     const unknown = await runCli(repoRoot, "story", "--bogus");
     assert.equal(unknown.code, 1);
@@ -459,10 +537,26 @@ describe("cli story e2e", () => {
     assert.equal(duplicate.code, 1);
     assert.match(duplicate.stderr, /Duplicate option: --version/);
 
+    const duplicateAbort = await runCli(repoRoot, "story", "--abort", "--abort");
+    assert.equal(duplicateAbort.code, 1);
+    assert.match(duplicateAbort.stderr, /Duplicate option: --abort/);
+
+    const mixed = await runCli(repoRoot, "story", "--abort", "--version", "v0.1.0");
+    assert.equal(mixed.code, 1);
+    assert.match(mixed.stderr, /--abort.*--version/i);
+
+    const mixedReverse = await runCli(repoRoot, "story", "--version", "v0.1.0", "--abort");
+    assert.equal(mixedReverse.code, 1);
+    assert.match(mixedReverse.stderr, /--abort.*--version/i);
+
     const outside = await makeTempDir();
     dirs.push(outside);
     const notRepo = await runCli(outside, "story");
     assert.equal(notRepo.code, 1);
     assert.match(notRepo.stderr, /Not a Git repository/i);
+
+    const notRepoAbort = await runCli(outside, "story", "--abort");
+    assert.equal(notRepoAbort.code, 1);
+    assert.match(notRepoAbort.stderr, /Not a Git repository/i);
   });
 });

@@ -8,7 +8,6 @@ import {
   parseReviewerVerdict,
   serializeReviewVerdictEvidence,
   validateReviewVerdictEvidence,
-  validateReviewerVerdictBinding,
   type ReviewFinding,
   type ReviewerVerdict,
   type ReviewVerdictEvidence,
@@ -21,9 +20,6 @@ const OTHER_HASH = "fedcba9876543210".repeat(4);
 const RECORDED_AT = "2026-12-29T08:00:00.000Z";
 
 const PASS_VERDICT: ReviewerVerdict = {
-  storyId: 11,
-  round: 1,
-  commit: COMMIT,
   verdict: "PASS",
   findings: [
     {
@@ -36,9 +32,6 @@ const PASS_VERDICT: ReviewerVerdict = {
 };
 
 const BLOCKING_VERDICT: ReviewerVerdict = {
-  storyId: 11,
-  round: 2,
-  commit: COMMIT,
   verdict: "BLOCKING",
   findings: [
     {
@@ -130,30 +123,6 @@ describe("core/evidence reviewer output", () => {
       [parseReviewerVerdict("[]"), /must be a JSON object/i],
       [parseReviewerVerdict("{"), /Invalid JSON/i],
       [parseMutation((raw) => delete raw.verdict), /missing field.*verdict/i],
-      [
-        parseMutation((raw) => {
-          raw.extra = 1;
-        }),
-        /unknown field.*extra/i,
-      ],
-      [
-        parseMutation((raw) => {
-          raw.storyId = 0;
-        }),
-        /storyId must be a positive integer/i,
-      ],
-      [
-        parseMutation((raw) => {
-          raw.round = 1.5;
-        }),
-        /round must be a positive integer/i,
-      ],
-      [
-        parseMutation((raw) => {
-          raw.commit = "ABC";
-        }),
-        /commit must be a lowercase 40-character/i,
-      ],
       [
         parseMutation((raw) => {
           raw.verdict = "OK";
@@ -259,9 +228,6 @@ describe("core/evidence reviewer output", () => {
     for (const category of BLOCKING_CATEGORIES) {
       const parsed = parseReviewerVerdict(
         JSON.stringify({
-          storyId: 11,
-          round: 1,
-          commit: COMMIT,
           verdict: "BLOCKING",
           findings: [{ severity: "blocking", category, summary: "s", citation: "c" }],
         }),
@@ -271,9 +237,6 @@ describe("core/evidence reviewer output", () => {
     for (const category of NON_BLOCKING_CATEGORIES) {
       const parsed = parseReviewerVerdict(
         JSON.stringify({
-          storyId: 11,
-          round: 1,
-          commit: COMMIT,
           verdict: "PASS",
           findings: [{ severity: "non-blocking", category, summary: "s", citation: "c" }],
         }),
@@ -282,37 +245,42 @@ describe("core/evidence reviewer output", () => {
     }
   });
 
-  it("validates story, round, and commit binding", () => {
-    assert.deepEqual(
-      validateReviewerVerdictBinding(PASS_VERDICT, { storyId: 11, round: 1, commit: COMMIT }),
-      { ok: true },
+  it("ignores extra and mistyped binding keys and returns only verdict and findings", () => {
+    const parsed = parseReviewerVerdict(
+      JSON.stringify({
+        storyId: "not-a-number",
+        storyID: 999,
+        round: "two",
+        commit: "not-a-sha",
+        verdict: "PASS",
+        findings: [
+          {
+            severity: "non-blocking",
+            category: "style",
+            summary: "Minor style.",
+            citation: "src/app/review.ts:1",
+          },
+        ],
+      }),
     );
-    const story = validateReviewerVerdictBinding(PASS_VERDICT, {
-      storyId: 12,
-      round: 1,
-      commit: COMMIT,
+    assert.equal(parsed.ok, true);
+    assert.deepEqual(parsed.ok ? parsed.verdict : null, {
+      verdict: "PASS",
+      findings: [
+        {
+          severity: "non-blocking",
+          category: "style",
+          summary: "Minor style.",
+          citation: "src/app/review.ts:1",
+        },
+      ],
     });
-    assert.equal(story.ok, false);
-    assert.equal(story.ok ? "" : story.reason, "story-mismatch");
-    assert.match(story.ok ? "" : story.message, /story 11, expected 12/i);
-
-    const round = validateReviewerVerdictBinding(PASS_VERDICT, {
-      storyId: 11,
-      round: 2,
-      commit: COMMIT,
+    assert.deepEqual(Object.keys(parsed.ok ? parsed.verdict : {}).sort(), ["findings", "verdict"]);
+    const extra = parseMutation((raw) => {
+      raw.extra = 1;
     });
-    assert.equal(round.ok, false);
-    assert.equal(round.ok ? "" : round.reason, "round-mismatch");
-    assert.match(round.ok ? "" : round.message, /round 1, expected 2/i);
-
-    const commit = validateReviewerVerdictBinding(PASS_VERDICT, {
-      storyId: 11,
-      round: 1,
-      commit: OTHER_COMMIT,
-    });
-    assert.equal(commit.ok, false);
-    assert.equal(commit.ok ? "" : commit.reason, "commit-mismatch");
-    assert.match(commit.ok ? "" : commit.message, /commit/i);
+    assert.equal(extra.ok, true);
+    assert.deepEqual(extra.ok ? extra.verdict : null, PASS_VERDICT);
   });
 });
 
