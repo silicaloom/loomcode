@@ -30,9 +30,10 @@ backlog parsing, completion derived from Git trailers, and local state.
 - `commands/story.md` is a thin wrapper and `skills/story/SKILL.md` holds the
   agent procedure. The skill asks the developer for `--version` only when the
   CLI is in a later release cycle without an active release branch, invokes
-  the story CLI, reports the result, and then continues with the story TDD loop
-  (just-in-time design, red-test evidence, green, and mandatory refactor) when
-  a story was started. It never calls approve/release subcommands and never
+  the story CLI, reports the result, and then continues with the autonomous
+  planning pass and story TDD loop (just-in-time design, red-test evidence,
+  green, and mandatory refactor) when a story was started. It never calls
+  approve/release subcommands and never
   writes state, branches, approvals, planning docs, or evidence files directly.
 
 ## Backlog parsing contract
@@ -213,6 +214,54 @@ backlog parsing, completion derived from Git trailers, and local state.
   Story 18 and release remains Stories 19-20 or separate developer steps. See
   `docs/design/review.md`.
 
+## Autonomous planning pass (Story 14)
+
+- The planning pass is prompt-only workflow guidance in
+  `skills/story/SKILL.md`; Story 14 adds no new `src/` module, port, adapter,
+  CLI subcommand, or agent definition (YAGNI). The deterministic core still
+  owns gates, backlog parsing, branch creation, verification, push, PR, and
+  review; the planning pass only inspects the codebase read-only and routes
+  escalation.
+- Placement: after the story CLI starts the `task/*` branch and before
+  just-in-time design or any code change (`### 5.1 Autonomous read-only
+planning pass`); the former TDD sections shift down by one (`5.2`-`5.6`) and
+  section references are updated. The pass invokes Claude Code's built-in
+  read-only `Plan` subagent through the Agent tool with
+  `subagent_type: "Plan"`, providing only story context and asking for the
+  minimal Red/Green/Refactor plan and trigger evidence. When the `Plan`
+  subagent is unavailable or fails to run it falls back to an equivalent
+  in-context read-only pass; neither path may edit files, commit, push, or call
+  developer-only commands.
+- The four escalation triggers map R5.2 directly: an oversized or
+  multi-subsystem story, acceptance-criteria ambiguity or conflict with the
+  locked `docs/requirements.md` / `docs/architecture.md` boundaries, a
+  hard-to-reverse trade-off (public contract, persisted schema, security
+  boundary, external dependency) with no clearly dominant choice, and a
+  greenfield repository with `checks: []` (routed to the existing greenfield
+  scaffolding confirmation, now section 5.3, before any red-test evidence).
+  When none of the four fires there is no plan-approval pause; execution
+  continues autonomously straight into just-in-time design and the TDD loop.
+- When a trigger fires the agent pauses and resolves it with the developer. By
+  default it presents concise options with a recommendation in conversation.
+  Claude Code Plan Mode is reserved for full plan review when warranted (a
+  likely multi-module or multi-contract change, or the developer asks for it),
+  and its plan must contain a self-contained LoomCode execution checklist
+  (story/branch/base, acceptance-criteria mapping, resolved decisions, files
+  and protected paths, red tests, green steps, mandatory refactor,
+  verify/push/pr/review commands, and stop points), because generic Plan Mode
+  output does not know the LoomCode workflow.
+- Oversized-story US-splitting guidance stops the story and asks the developer
+  to manually abort and clean up the active `task/*` branch, because
+  `loomcode story --abort` arrives in Story 17; the skill must not switch or
+  delete Git branches itself. The proposed split is a vertical split
+  (independently deliverable slices that each deliver one observable result)
+  written to `docs/backlog.md` only on a `docs/<name>` branch after the task
+  branch is cleaned up, pushed with `loomcode push`, opened with
+  `loomcode pr --docs`, and left for the developer to merge; editing
+  `docs/backlog.md` does not invalidate approval, and the `task/*` branch never
+  edits `docs/backlog.md`. Story 17 later replaces the manual abort wording
+  with `loomcode story --abort`.
+
 ## Verification
 
 - `test/core/version.test.ts` and `test/core/state.test.ts` cover pure
@@ -232,4 +281,9 @@ backlog parsing, completion derived from Git trailers, and local state.
   tests.
 - `test/plugin/story.test.ts` checks the command/skill/README/design surfaces
   and the deterministic prohibitions (no approve/release CLI calls, no direct
-  state or backlog edits).
+  state or backlog edits). For Story 14 it checks the planning-pass guidance
+  structurally: section ordering, the `Plan` subagent invocation and fallback,
+  the four escalation triggers, the no-pause default, escalation options and
+  the Plan Mode checklist, the US-splitting flow, and this design note. Because
+  skill judgment cannot run under `node:test`, a manual walkthrough covers the
+  no-trigger path, each escalation trigger, and an oversized-story split.
