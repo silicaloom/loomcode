@@ -257,12 +257,12 @@ describe("cli init e2e", () => {
   });
 
   it("updates Claude settings outside the active-story --check skip case", async () => {
-    const cases: Array<[string, boolean, boolean]> = [
-      ["task branch with active story and no --check", true, true],
-      ["feature branch with active story and --check", false, true],
-      ["task branch without active story and --check", true, false],
+    const cases: Array<[string, boolean, boolean, boolean]> = [
+      ["task branch with active story and no --check", true, true, false],
+      ["feature branch with active story and --check", false, true, true],
+      ["task branch without active story and --check", true, false, true],
     ];
-    for (const [label, onTaskBranch, withActiveStory] of cases) {
+    for (const [label, onTaskBranch, withActiveStory, checksProvided] of cases) {
       const dir = await makeRepo();
       if (onTaskBranch) {
         assert.equal((await runGit(["checkout", "-q", "-b", TASK_BRANCH], dir)).code, 0);
@@ -271,10 +271,9 @@ describe("cli init e2e", () => {
       }
       await seedState(dir, withActiveStory);
       await seedPartialSettings(dir);
-      const result =
-        withActiveStory && onTaskBranch
-          ? await runInit(dir)
-          : await runInit(dir, "--check", "test:test=sh scripts/test.sh");
+      const result = checksProvided
+        ? await runInit(dir, "--check", "test:test=sh scripts/test.sh")
+        : await runInit(dir);
       assert.equal(result.code, 0, `${label}: ${result.stderr}`);
       assert.match(result.stdout, /updated \.claude\/settings\.json/, label);
       assert.deepEqual(
