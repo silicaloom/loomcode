@@ -8,7 +8,7 @@ Turn the developer's idea into three draft planning documents under `docs/`: `do
 ## 1. Ensure the LoomCode layout exists
 
 - Work from the target repository root.
-- If `loomcode.config.json` is missing, first run the same init flow as `/loomcode:init` by following the `loomcode:init` skill: inspect the repository for a toolchain, propose checks for developer confirmation when runnable code exists, and record them through `node "${CLAUDE_PLUGIN_ROOT}/src/cli.ts" init ...`. This flow is idempotent; greenfield repositories keep `checks: []`.
+- If `loomcode.config.json` is missing, first run the same init flow as `/loomcode:init` by reading `${CLAUDE_PLUGIN_ROOT}/skills/init/SKILL.md` directly with the Read tool (do not invoke the Skill tool; replace any `CLAUDE_PLUGIN_ROOT` plugin-root placeholder in the raw file with `${CLAUDE_PLUGIN_ROOT}`) and following it: inspect the repository for a toolchain, propose checks for developer confirmation when runnable code exists, and record them through `node "${CLAUDE_PLUGIN_ROOT}/src/cli.ts" init ...`. This flow is idempotent; greenfield repositories keep `checks: []`.
 - If the layout already exists, leave it untouched: preserve existing `loomcode.config.json`, checks, `.gitignore`, and `.loomcode/` evidence. Never overwrite or clear existing non-empty checks.
 - If init fails (not a Git repository, no GitHub remote, invalid config or checks), show the error and stop.
 
@@ -43,9 +43,9 @@ Apply the grill-me clarification method directly through this procedure:
 
 Draft all three documents using the plugin's templates:
 
-- `references/requirements-template.md`
-- `references/architecture-template.md`
-- `references/backlog-template.md`
+- `${CLAUDE_PLUGIN_ROOT}/skills/plan/references/requirements-template.md`
+- `${CLAUDE_PLUGIN_ROOT}/skills/plan/references/architecture-template.md`
+- `${CLAUDE_PLUGIN_ROOT}/skills/plan/references/backlog-template.md`
 
 Keep these rules:
 

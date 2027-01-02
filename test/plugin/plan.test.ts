@@ -62,6 +62,10 @@ describe("plan command and skill", () => {
     assert.match(plan, /idempotent/i);
     assert.match(plan, /loomcode:init/);
     assert.match(plan, /preserv|untouched/i);
+    assert.match(plan, /\$\{CLAUDE_PLUGIN_ROOT\}\/skills\/init\/SKILL\.md/);
+    assert.match(plan, /do not invoke the Skill tool/i);
+    assert.match(plan, /CLAUDE_PLUGIN_ROOT` plugin-root placeholder/i);
+    assert.doesNotMatch(plan, /following the `loomcode:init` skill/i);
 
     const initSkill = await read("skills/init/SKILL.md");
     assert.match(initSkill, /^---\nname: init\ndescription: .+\n---\n/);
@@ -78,7 +82,10 @@ describe("plan command and skill", () => {
       "references/architecture-template.md",
       "references/backlog-template.md",
     ]) {
-      assert.ok(skill.includes(template), `plan skill should reference ${template}`);
+      assert.ok(
+        skill.includes(`\${CLAUDE_PLUGIN_ROOT}/skills/plan/${template}`),
+        `plan skill should reference ${template} under the plugin root`,
+      );
     }
 
     const requirements = await read("skills/plan/references/requirements-template.md");

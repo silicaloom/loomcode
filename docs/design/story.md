@@ -36,7 +36,9 @@ state.
   to identify one repository; the same repository is queried through
   `GitHubPort.listMergedPullRequests`. Other GitHub pull request operations live
   in `app/approve`, `app/pr`, `app/review`, and `app/merge` (Story 18).
-- `commands/story.md` is a thin wrapper and `skills/story/SKILL.md` holds the
+- `commands/story.md` is a thin wrapper directing the agent to read
+  `skills/story/SKILL.md` directly with the Read tool instead of invoking the
+  Skill tool (see `docs/design/init.md`), and `skills/story/SKILL.md` holds the
   agent procedure. The skill asks the developer for `--version` only when the
   CLI is in a later release cycle without an active release branch, invokes
   the story CLI, reports the result, and then continues with the autonomous

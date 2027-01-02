@@ -6,16 +6,18 @@ deterministic changes still belong to the stories that introduce them.
 
 ## Surfaces and shared init procedure
 
-- `commands/plan.md` is a thin human-facing command: it passes the idea to the
-  `loomcode:plan` skill and stops after drafts for developer review.
+- `commands/plan.md` is a thin human-facing command: it tells the agent to
+  read `skills/plan/SKILL.md` directly with the Read tool (not via the Skill
+  tool, see `docs/design/init.md`), applies the `loomcode:plan` procedure to
+  the developer's idea, and stops after drafts for developer review.
 - `skills/plan/SKILL.md` holds the brainstorming, clarification, drafting and
   re-run procedure; `skills/plan/references/` holds the requirements, thin
   architecture and vertical backlog templates.
 - The existing init procedure moved from `commands/init.md` into
   `skills/init/SKILL.md` so `/loomcode:init` and `/loomcode:plan` share one
   check-inspection and confirmation procedure instead of duplicating it.
-  `commands/init.md` is now a thin wrapper referencing that skill. The
-  packaging tests read the skill for the detailed init behavior.
+  `commands/init.md` is now a thin wrapper referencing that skill file
+  directly. The packaging tests read the skill for the detailed init behavior.
 - `/loomcode:init` stays a standalone command. `/loomcode:plan` runs the same
   idempotent init flow only when `loomcode.config.json` is missing; an
   existing layout, checks and evidence are preserved untouched and the CLI
