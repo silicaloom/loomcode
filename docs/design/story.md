@@ -33,8 +33,12 @@ backlog parsing, completion derived from Git trailers, and local state.
   the story CLI, reports the result, and then continues with the autonomous
   planning pass and story TDD loop (just-in-time design, red-test evidence,
   green, and mandatory refactor) when a story was started. It never calls
-  approve/release subcommands and never
+  approve/release subcommands and, during the `task/*` story workflow, never
   writes state, branches, approvals, planning docs, or evidence files directly.
+  The only exception is the Story 14 vertical split on a dedicated `docs/*`
+  branch after the developer cleans up the task branch: the skill creates the
+  docs branch, edits only `docs/backlog.md`, pushes through `loomcode push`,
+  and opens the PR with `loomcode pr --docs` for the developer to merge.
 
 ## Backlog parsing contract
 
@@ -284,9 +288,12 @@ planning pass`); the former TDD sections shift down by one (`5.2`-`5.6`) and
   tests.
 - `test/plugin/story.test.ts` checks the command/skill/README/design surfaces
   and the deterministic prohibitions (no approve/release CLI calls, no direct
-  state or backlog edits). For Story 14 it checks the planning-pass guidance
-  structurally: section ordering, the `Plan` subagent invocation and fallback,
-  the four escalation triggers, the no-pause default, escalation options and
-  the Plan Mode checklist, the US-splitting flow, and this design note. Because
-  skill judgment cannot run under `node:test`, a manual walkthrough covers the
-  no-trigger path, each escalation trigger, and an oversized-story split.
+  state edits and no backlog edits on `task/*` branches, with the Story 14
+  `docs/*` split flow as the only backlog-edit path). For Story 14 it checks
+  the planning-pass guidance structurally: section ordering, the `Plan`
+  subagent invocation and fallback, the four escalation triggers, the no-pause
+  default, escalation options and the Plan Mode checklist, the US-splitting
+  flow, and this design note. Because skill judgment cannot run under
+  `node:test`, these structural assertions are the automated limit; a manual
+  walkthrough should cover the no-trigger path, each escalation trigger, and an
+  oversized-story split.

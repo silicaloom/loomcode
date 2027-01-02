@@ -80,6 +80,7 @@ describe("story command and skill", () => {
     assert.doesNotMatch(command, /stop after reporting the started story/i);
     assert.match(command, /continue with the story TDD loop after starting a story/i);
     assert.match(command, /just-in-time design, red-test evidence, green, and mandatory refactor/i);
+    assert.match(command, /autonomous read-only planning pass/i);
 
     const design = await read("docs/design/story.md");
     const flatDesign = flatten(design);
@@ -93,6 +94,7 @@ describe("story command and skill", () => {
   it("documents /loomcode:story as available in README", async () => {
     const readme = await read("README.md");
     assert.match(readme, /\|\s*`\/loomcode:story`\s*\|\s*Available\s*\|/);
+    assert.match(readme, /autonomous read-only planning pass/i);
   });
 
   it("records the non-obvious story decisions in docs/design/story.md", async () => {
@@ -219,7 +221,7 @@ describe("story skill autonomous planning pass", () => {
     assert.match(note, /manual abort/i);
     assert.match(note, /clear `activeStory` and `reviewRound`/i);
     assert.match(flatDesign, /structural/i);
-    assert.match(flatDesign, /manual walkthrough/i);
+    assert.match(flatDesign, /manual walkthrough should cover/i);
   });
 });
 
