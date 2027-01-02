@@ -34,13 +34,13 @@ claude --plugin-dir .
 
 ## Commands
 
-| Command             | Status             | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| ------------------- | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/loomcode:init`    | Available          | Create `loomcode.config.json` and `.loomcode/`, update `.gitignore` idempotently, scaffold or merge tracked `.claude/settings.json` with default `permissions.ask` rules, and record developer-confirmed project checks (greenfield repositories keep `checks: []`).                                                                                                                                                                                                                                |
-| `/loomcode:plan`    | Available          | Brainstorm and clarify an idea, ensure the layout is initialized idempotently, and draft `docs/requirements.md`, `docs/architecture.md`, and `docs/backlog.md` without approving them.                                                                                                                                                                                                                                                                                                              |
-| `/loomcode:approve` | Available          | Developer-only: record content-hash approval of `docs/requirements.md`, `docs/architecture.md`, and `loomcode.config.json` in `loomcode.approvals.json` through a pull request merged into the active base branch, bundling pending allowlisted local planning/init edits (including `docs/backlog.md`, `.gitignore`, and `.claude/settings.json`) when present, and invalidate approval on drift. `docs/backlog.md` is not approval-locked.                                                        |
-| `/loomcode:story`   | Available          | Start the next uncompleted backlog story on a `task/<id>-<slug>` branch targeting `release/vX.Y.Z`, deriving completion from Git trailers, run its autonomous read-only planning pass (four escalation triggers; no plan-approval pause when none fires), then run the story TDD loop (just-in-time design, red-test evidence, green, mandatory refactor) and the multi-round review loop (PR comments, prior-round findings, three-round limit, PASS ends the loop, and `story --abort` recovery). |
-| `/loomcode:release` | Planned for v0.1.0 | Developer-only: verify all stories merged and release `vX.Y.Z`.                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Command             | Status             | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/loomcode:init`    | Available          | Create `loomcode.config.json` and `.loomcode/`, update `.gitignore` idempotently, scaffold or merge tracked `.claude/settings.json` with default `permissions.ask` rules, and record developer-confirmed project checks (greenfield repositories keep `checks: []`).                                                                                                                                                                                                                                                                                                                     |
+| `/loomcode:plan`    | Available          | Brainstorm and clarify an idea, ensure the layout is initialized idempotently, and draft `docs/requirements.md`, `docs/architecture.md`, and `docs/backlog.md` without approving them.                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `/loomcode:approve` | Available          | Developer-only: record content-hash approval of `docs/requirements.md`, `docs/architecture.md`, and `loomcode.config.json` in `loomcode.approvals.json` through a pull request merged into the active base branch, bundling pending allowlisted local planning/init edits (including `docs/backlog.md`, `.gitignore`, and `.claude/settings.json`) when present, and invalidate approval on drift. `docs/backlog.md` is not approval-locked.                                                                                                                                             |
+| `/loomcode:story`   | Available          | Start the next uncompleted backlog story on a `task/<id>-<slug>` branch targeting `release/vX.Y.Z`, deriving completion from merged GitHub story pull requests, run its autonomous read-only planning pass (four escalation triggers; no plan-approval pause when none fires), then run the story TDD loop (just-in-time design, red-test evidence, green, mandatory refactor), the multi-round review loop (PR comments, prior-round findings, three-round limit, PASS ends the loop, and `story --abort` recovery), and `loomcode merge` after PASS, stopping after each merged story. |
+| `/loomcode:release` | Planned for v0.1.0 | Developer-only: verify all stories merged and release `vX.Y.Z`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 
 `/loomcode:approve` accepts a clean working tree or local uncommitted/untracked
 changes strictly within the planning/init allowlist (`docs/requirements.md`,
@@ -73,6 +73,21 @@ node "${CLAUDE_PLUGIN_ROOT}/src/cli.ts" story --abort
 `loomcode story --abort` is mutually exclusive with `--version`, fails closed
 on a dirty tree or missing GitHub remote, preserves `.loomcode/evidence/`, and
 is idempotent on retry after a partial failure.
+
+Story completion is derived from merged pull request metadata in GitHub, never
+from local `.loomcode/` state or commit-message trailers: the CLI queries
+same-repository merged pull requests whose head branch matches `task/<id>-*` and
+whose base is the active base branch (`release/vX.Y.Z` when present, otherwise
+`main`), using the repository slug of the selected GitHub remote. Results must
+be complete (an explicit limit of 1000; a full result is treated as truncated)
+and well formed (valid repository URL and number, non-null merge commit,
+`isCrossRepository: false`, matching base), failing closed on GitHub errors,
+truncated, malformed, or cross-repository results. Merge commits count only
+when reachable from the synced base branch since the highest-semver remote
+`vX.Y.Z` tag reachable from that branch (or all reachable history when no
+remote `vX.Y.Z` tag exists); with no release branch the scope is evaluated
+against synced `main`. Multiple merged pull requests for the same story ID are
+deduplicated.
 
 ## `loomcode verify` CLI
 
@@ -344,8 +359,10 @@ and requires a new round. After three recorded review rounds without a valid
 `PASS` for the current PR head, the skill stops for the developer to decide
 (for example split the story or run `loomcode story --abort` on a clean working
 tree, which aborts the active story, deletes the task branches, and clears
-state while preserving evidence). Merge belongs to Story 18 and release to
-Stories 19-20; both remain separate developer steps.
+state while preserving evidence). After `PASS`, the skill runs `loomcode merge`
+(Story 18) to merge the story PR with exact-SHA matching, sync the release
+branch, clean up task branches and state, and then stops after each merged
+story; release remains Stories 19-20 and a separate developer step.
 
 Report the recorded result with:
 
@@ -361,8 +378,54 @@ active story, current `HEAD`, or current config; it fails closed on any
 Git or filesystem error. A recorded verdict (PASS or BLOCKING) exits 0 and
 prints the round, commit, config hash, agent ID and type, evidence path, and
 every finding with severity, category, summary, and citation. `loomcode review`
-accepts only `--status`; unknown or duplicate options fail closed. Merge
-remains a separate step.
+accepts only `--status`; unknown or duplicate options fail closed. Merge is
+performed by `loomcode merge` after a PASS verdict.
+
+## `loomcode merge` CLI
+
+After a recorded `PASS` review verdict, merge the active story pull request:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/src/cli.ts" merge
+```
+
+`loomcode merge` accepts no options; unknown options fail closed with usage.
+Before contacting GitHub or mutating anything, it requires an active story on
+its checked-out `task/*` branch, a clean working tree, a recorded
+`release/vX.Y.Z` branch, no in-progress release run, valid config with
+configured checks, valid verification evidence bound to the current HEAD and
+config hash, valid red-test evidence for `behavior` stories, no open review
+round, and a latest recorded review verdict that strictly parses, is bound to
+the active story, current HEAD commit, and config hash, and is `PASS` with zero
+blocking findings. Non-blocking findings with `PASS` are advisory and never
+block the merge. It resolves the single GitHub remote and repository, fetches
+the remote, requires the remote task branch tip to equal HEAD, verifies the
+release base ref and non-empty changed path list, and applies the same shared
+protected-path diff guard as `loomcode pr` and `loomcode review` (refusing
+changes to `docs/backlog.md`, planning docs, approvals, settings, `.loomcode/`,
+or `loomcode.config.json` outside the greenfield transition). An open story PR
+must match the repository, task head branch, release base branch, HEAD SHA,
+number, and URL.
+
+The merge uses an explicit merge commit with exact-SHA matching
+(`gh pr merge --merge --match-head-commit <sha>`); LoomCode never squashes. If
+repository settings disallow merge commits, the command reports that the
+repository settings must allow merge commits and stops without changing the PR
+or state. After merging, it fetches the remote again, switches to and syncs
+`release/vX.Y.Z`, confirms the PR is merged into the expected base with a
+non-null merge commit reachable from the synced release branch, confirms story
+completion from merged pull request metadata (never the merge commit message),
+deletes the local and remote `task/*` branches when present, and clears
+`activeStory` and `reviewRound` in `.loomcode/state.json` while preserving the
+release branch record, release run, and `.loomcode/evidence/`. Failures after
+the GitHub merge report the merged PR number and URL, the merge commit SHA, and
+the remaining steps that failed.
+
+The CLI reports the story, PR number and URL, merge commit, synced release
+branch commit, branch deletions, state clearing, and where to inspect
+(`.loomcode/evidence/<story-id>/` and the PR review comment). After each merged
+story the workflow stops so the developer can inspect and verify the result
+before starting the next story; release remains a separate developer step.
 
 ## Recommended Claude Code permission rules
 

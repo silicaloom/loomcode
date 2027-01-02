@@ -22,8 +22,10 @@ before(async () => {
 afterEach(async () => {
   delete process.env.FAKE_GH_FAIL;
   delete process.env.FAKE_GH_FAIL_MODE;
+  delete process.env.FAKE_GH_FAIL_MESSAGE;
   delete process.env.FAKE_GH_LIST_STDOUT;
   delete process.env.FAKE_GH_CREATE_STDOUT;
+  delete process.env.FAKE_GH_VIEW_STDOUT;
   delete process.env.FAKE_GH_LOG;
   await Promise.all(dirs.splice(0).map(removeTempDir));
 });
@@ -437,6 +439,268 @@ describe("adapters/gh-cli", () => {
         }),
       /gh pr merge 4 failed: fake gh simulated merge failure/,
     );
+  });
+
+  it("views pull request details and rejects invalid or mismatched responses", async () => {
+    const { dir, headSha } = await setupRepo();
+    const logPath = join(dir, "gh.log");
+    process.env.FAKE_GH_LOG = logPath;
+    const gh = new GhCli();
+    const created = await gh.createPullRequest(dir, {
+      repository: REPOSITORY,
+      head: "loomcode/approval",
+      base: "main",
+      title: "chore: record LoomCode approval",
+      body: "body\n",
+    });
+    assert.deepEqual(
+      await gh.getPullRequest(dir, { repository: REPOSITORY, number: created.number }),
+      {
+        number: created.number,
+        url: created.url,
+        state: "OPEN",
+        headRefName: "loomcode/approval",
+        baseRefName: "main",
+        headRefOid: headSha,
+        isCrossRepository: false,
+        mergeCommitOid: null,
+      },
+    );
+
+    await gh.mergePullRequest(dir, {
+      repository: REPOSITORY,
+      number: created.number,
+      expectedHeadOid: headSha,
+    });
+    const merged = await gh.getPullRequest(dir, { repository: REPOSITORY, number: 1 });
+    assert.equal(merged.state, "MERGED");
+    assert.equal(merged.headRefOid, headSha);
+    assert.match(merged.mergeCommitOid ?? "", /^[0-9a-f]{40}$/);
+
+    process.env.FAKE_GH_VIEW_STDOUT = "not json";
+    await assert.rejects(
+      () => gh.getPullRequest(dir, { repository: REPOSITORY, number: 1 }),
+      /gh pr view 1 returned invalid JSON/,
+    );
+    process.env.FAKE_GH_VIEW_STDOUT = "[]";
+    await assert.rejects(
+      () => gh.getPullRequest(dir, { repository: REPOSITORY, number: 1 }),
+      /gh pr view 1 returned an unexpected payload/,
+    );
+    process.env.FAKE_GH_VIEW_STDOUT = "{}";
+    await assert.rejects(
+      () => gh.getPullRequest(dir, { repository: REPOSITORY, number: 1 }),
+      /unexpected pull request shape/,
+    );
+    const baseDetails = {
+      number: 1,
+      url: "https://github.com/acme/loomcode/pull/1",
+      state: "OPEN",
+      headRefName: "loomcode/approval",
+      baseRefName: "main",
+      headRefOid: headSha,
+      mergeCommit: null,
+      isCrossRepository: false,
+    };
+    for (const [override, expected] of [
+      [{ ...baseDetails, state: "BOGUS" }, /unexpected pull request shape/],
+      [{ ...baseDetails, headRefName: "" }, /unexpected pull request shape/],
+      [{ ...baseDetails, baseRefName: "" }, /unexpected pull request shape/],
+      [{ ...baseDetails, headRefOid: "abc" }, /unexpected pull request shape/],
+      [{ ...baseDetails, isCrossRepository: true }, /unexpected pull request shape/],
+      [{ ...baseDetails, isCrossRepository: "false" }, /unexpected pull request shape/],
+      [{ ...baseDetails, mergeCommit: { oid: "abc" } }, /merge commit/i],
+      [{ ...baseDetails, mergeCommit: "abc" }, /merge commit/i],
+      [{ ...baseDetails, number: 2 }, /does not match/],
+    ] as Array<[Record<string, unknown>, RegExp]>) {
+      process.env.FAKE_GH_VIEW_STDOUT = JSON.stringify(override);
+      await assert.rejects(
+        () => gh.getPullRequest(dir, { repository: REPOSITORY, number: 1 }),
+        expected,
+      );
+    }
+    process.env.FAKE_GH_VIEW_STDOUT = JSON.stringify({ ...baseDetails, number: 4 });
+    await assert.rejects(
+      () => gh.getPullRequest(dir, { repository: REPOSITORY, number: 1 }),
+      /number/,
+    );
+    delete process.env.FAKE_GH_VIEW_STDOUT;
+    process.env.FAKE_GH_FAIL = "view";
+    await assert.rejects(
+      () => gh.getPullRequest(dir, { repository: REPOSITORY, number: 1 }),
+      /gh pr view 1 failed: fake gh simulated view failure/,
+    );
+    delete process.env.FAKE_GH_FAIL;
+
+    const calls = await readLog(logPath);
+    assert.deepEqual(
+      calls.filter((call) => call.args[1] === "view").map((call) => call.args),
+      [
+        [
+          "pr",
+          "view",
+          "1",
+          "--repo",
+          REPOSITORY,
+          "--json",
+          "number,url,state,headRefName,baseRefName,headRefOid,mergeCommit,isCrossRepository",
+        ],
+        [
+          "pr",
+          "view",
+          "1",
+          "--repo",
+          REPOSITORY,
+          "--json",
+          "number,url,state,headRefName,baseRefName,headRefOid,mergeCommit,isCrossRepository",
+        ],
+        [
+          "pr",
+          "view",
+          "1",
+          "--repo",
+          REPOSITORY,
+          "--json",
+          "number,url,state,headRefName,baseRefName,headRefOid,mergeCommit,isCrossRepository",
+        ],
+      ],
+    );
+  });
+
+  it("lists merged pull requests for a base branch and fails closed", async () => {
+    const { dir, headSha } = await setupRepo();
+    const logPath = join(dir, "gh.log");
+    process.env.FAKE_GH_LOG = logPath;
+    const gh = new GhCli();
+    const created = await gh.createPullRequest(dir, {
+      repository: REPOSITORY,
+      head: "loomcode/approval",
+      base: "main",
+      title: "chore: record LoomCode approval",
+      body: "body\n",
+    });
+    assert.deepEqual(
+      await gh.listMergedPullRequests(dir, { repository: REPOSITORY, base: "main" }),
+      [],
+    );
+    await gh.mergePullRequest(dir, {
+      repository: REPOSITORY,
+      number: created.number,
+      expectedHeadOid: headSha,
+    });
+    const merged = await gh.listMergedPullRequests(dir, { repository: REPOSITORY, base: "main" });
+    assert.equal(merged.length, 1);
+    assert.equal(merged[0]?.number, created.number);
+    assert.equal(merged[0]?.url, created.url);
+    assert.equal(merged[0]?.headRefName, "loomcode/approval");
+    assert.equal(merged[0]?.baseRefName, "main");
+    assert.equal(merged[0]?.isCrossRepository, false);
+    assert.match(merged[0]?.mergeCommitOid ?? "", /^[0-9a-f]{40}$/);
+    assert.deepEqual(
+      await gh.listMergedPullRequests(dir, { repository: REPOSITORY, base: "release/v0.1.0" }),
+      [],
+    );
+
+    const mergedEntry = {
+      number: 7,
+      url: "https://github.com/acme/loomcode/pull/7",
+      state: "MERGED",
+      headRefName: "task/1-example",
+      baseRefName: "main",
+      isCrossRepository: false,
+      mergeCommit: { oid: "1234567890123456789012345678901234567890" },
+    };
+    process.env.FAKE_GH_LIST_STDOUT = "not json";
+    await assert.rejects(
+      () => gh.listMergedPullRequests(dir, { repository: REPOSITORY, base: "main" }),
+      /gh pr list returned invalid JSON/,
+    );
+    process.env.FAKE_GH_LIST_STDOUT = "{}";
+    await assert.rejects(
+      () => gh.listMergedPullRequests(dir, { repository: REPOSITORY, base: "main" }),
+      /unexpected payload/,
+    );
+    process.env.FAKE_GH_LIST_STDOUT = '["bad"]';
+    await assert.rejects(
+      () => gh.listMergedPullRequests(dir, { repository: REPOSITORY, base: "main" }),
+      /unexpected pull request shape/,
+    );
+    for (const [override, expected] of [
+      [{ ...mergedEntry, state: "OPEN" }, /merged/i],
+      [{ ...mergedEntry, state: undefined }, /unexpected pull request shape|merged/i],
+      [{ ...mergedEntry, baseRefName: "release/v0.1.0" }, /base branch/i],
+      [{ ...mergedEntry, isCrossRepository: true }, /cross-repository/i],
+      [
+        { ...mergedEntry, isCrossRepository: undefined },
+        /unexpected pull request shape|cross-repository/i,
+      ],
+      [{ ...mergedEntry, mergeCommit: null }, /merge commit/i],
+      [{ ...mergedEntry, mergeCommit: { oid: "abc" } }, /merge commit/i],
+      [{ ...mergedEntry, mergeCommit: { oid: "ABC" } }, /merge commit/i],
+      [{ ...mergedEntry, mergeCommit: {} }, /merge commit/i],
+      [{ ...mergedEntry, headRefName: "" }, /unexpected pull request shape|head branch/i],
+      [{ ...mergedEntry, url: "https://github.com/other/repo/pull/7" }, /outside acme\/loomcode/],
+      [
+        { ...mergedEntry, number: 8, url: "https://github.com/acme/loomcode/pull/7" },
+        /does not match/,
+      ],
+    ] as Array<[Record<string, unknown>, RegExp]>) {
+      process.env.FAKE_GH_LIST_STDOUT = JSON.stringify([override]);
+      await assert.rejects(
+        () => gh.listMergedPullRequests(dir, { repository: REPOSITORY, base: "main" }),
+        expected,
+      );
+    }
+    process.env.FAKE_GH_LIST_STDOUT = JSON.stringify([mergedEntry]);
+    assert.deepEqual(
+      await gh.listMergedPullRequests(dir, { repository: REPOSITORY, base: "main" }),
+      [
+        {
+          number: 7,
+          url: "https://github.com/acme/loomcode/pull/7",
+          headRefName: "task/1-example",
+          baseRefName: "main",
+          isCrossRepository: false,
+          mergeCommitOid: "1234567890123456789012345678901234567890",
+        },
+      ],
+    );
+
+    const truncated = Array.from({ length: 1000 }, (_, index) => ({
+      ...mergedEntry,
+      number: index + 1,
+      url: `https://github.com/acme/loomcode/pull/${index + 1}`,
+    }));
+    process.env.FAKE_GH_LIST_STDOUT = JSON.stringify(truncated);
+    await assert.rejects(
+      () => gh.listMergedPullRequests(dir, { repository: REPOSITORY, base: "main" }),
+      /limit|truncated|incomplete/i,
+    );
+    delete process.env.FAKE_GH_LIST_STDOUT;
+    process.env.FAKE_GH_FAIL = "list";
+    await assert.rejects(
+      () => gh.listMergedPullRequests(dir, { repository: REPOSITORY, base: "main" }),
+      /gh pr list failed: fake gh simulated list failure/,
+    );
+    delete process.env.FAKE_GH_FAIL;
+
+    const listCalls = (await readLog(logPath))
+      .filter((call) => call.args[1] === "list")
+      .map((call) => call.args);
+    assert.deepEqual(listCalls[0], [
+      "pr",
+      "list",
+      "--repo",
+      REPOSITORY,
+      "--base",
+      "main",
+      "--state",
+      "merged",
+      "--json",
+      "number,url,state,headRefName,baseRefName,isCrossRepository,mergeCommit",
+      "--limit",
+      "1000",
+    ]);
   });
 
   it("rejects when the gh executable cannot be started", async () => {

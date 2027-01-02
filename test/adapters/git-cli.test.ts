@@ -480,7 +480,7 @@ describe("adapters/git-cli", () => {
     );
   });
 
-  it("resolves refs, tests ancestry, and reads first-parent history", async () => {
+  it("resolves refs and tests ancestry", async () => {
     const dir = await makeCommittedRepo();
     const base = (await runGit(["rev-parse", "HEAD"], dir)).stdout.trim();
     assert.equal((await runGit(["tag", "-a", "-m", "v0.1.0", "v0.1.0"], dir)).code, 0);
@@ -490,12 +490,7 @@ describe("adapters/git-cli", () => {
     assert.equal((await runGit(["commit", "-q", "-m", "feature work"], dir)).code, 0);
     assert.equal((await runGit(["checkout", "-q", "main"], dir)).code, 0);
     assert.equal(
-      (
-        await runGit(
-          ["merge", "--no-ff", "-q", "-m", "Merge feature\n\nLoomCode-Story: 2", "feature"],
-          dir,
-        )
-      ).code,
+      (await runGit(["merge", "--no-ff", "-q", "-m", "Merge feature", "feature"], dir)).code,
       0,
     );
     const merge = (await runGit(["rev-parse", "HEAD"], dir)).stdout.trim();
@@ -516,21 +511,10 @@ describe("adapters/git-cli", () => {
     assert.equal(await git.isAncestor(dir, base, later), true);
     assert.equal(await git.isAncestor(dir, later, base), false);
     assert.equal(await git.isAncestor(dir, sibling, later), false);
+    assert.equal(await git.isAncestor(dir, merge, later), true);
+    assert.equal(await git.isAncestor(dir, later, merge), false);
+    assert.equal(await git.isAncestor(dir, later, later), true);
     await assert.rejects(git.isAncestor(dir, "not-a-ref", later));
-
-    const recent = await git.getFirstParentCommits(dir, "main", "v0.1.0");
-    assert.deepEqual(
-      recent.map((commit) => commit.sha),
-      [later, merge],
-    );
-    assert.deepEqual(recent.find((commit) => commit.sha === merge)?.parents.length, 2);
-    assert.match(recent.find((commit) => commit.sha === merge)?.message ?? "", /LoomCode-Story: 2/);
-    const all = await git.getFirstParentCommits(dir, "main");
-    assert.equal(all.at(-1)?.sha, base);
-    assert.equal(
-      all.some((commit) => commit.sha === sibling),
-      false,
-    );
   });
 
   it("returns the zero-context diff between a base and a branch head", async () => {
@@ -610,19 +594,6 @@ describe("adapters/git-cli", () => {
     assert.equal(changed.includes("file.txt"), false);
     assert.deepEqual(await git.getChangedPaths(dir, base, base), []);
     await assert.rejects(git.getChangedPaths(dir, "missing-ref", later), /git diff/);
-  });
-
-  it("reads first-parent history larger than the default execFile buffer", async () => {
-    const dir = await makeCommittedRepo();
-    const messagePath = join(dir, "message.txt");
-    await writeFile(messagePath, `large message\n\n${"x".repeat(1_200_000)}\n`);
-    const committed = await runGit(["commit", "-q", "--allow-empty", "-F", messagePath], dir);
-    assert.equal(committed.code, 0, committed.stderr);
-
-    const git = new GitCli();
-    const commits = await git.getFirstParentCommits(dir, "main");
-    assert.equal(commits.length, 2);
-    assert.ok((commits[0]?.message.length ?? 0) > 1_100_000);
   });
 
   it("fetches remote tags without pruning local-only tags", async () => {

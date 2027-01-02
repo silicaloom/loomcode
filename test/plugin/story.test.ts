@@ -66,7 +66,9 @@ describe("story command and skill", () => {
     assert.match(skill, /docs\/backlog\.md/);
     assert.match(skill, /exactly one GitHub remote/i);
     assert.match(skill, /at most one `release\/vX\.Y\.Z` branch/i);
-    assert.match(skill, /LoomCode-Story: <id>/);
+    assert.match(skill, /merged GitHub story pull requests/i);
+    assert.match(skill, /task\/<id>-\*/);
+    assert.doesNotMatch(skill, /LoomCode-Story:/);
     assert.match(skill, /never from local|never reuse local/i);
     assert.match(skill, /never call or invoke the developer-only approve or release/i);
     assert.doesNotMatch(skill, /src\/cli\.ts"?\s+(?:approve|release)\b/);
@@ -110,12 +112,13 @@ describe("story command and skill", () => {
     assert.match(design, /fail(s)? closed/i);
     assert.match(design, /highest-semver `vX\.Y\.Z` tag on that remote reachable/i);
     assert.match(design, /none is reachable/i);
-    assert.match(design, /first-parent/i);
-    assert.match(design, /two parents|two or more parents/i);
-    assert.match(design, /paragraph-scoped/i);
-    assert.match(design, /trailer block/i);
-    assert.match(design, /multiple\s+trailers/i);
-    assert.match(design, /Story 3/);
+    assert.match(design, /listMergedPullRequests/);
+    assert.match(design, /task\/<id>-\*/);
+    assert.match(design, /cross-repository/i);
+    assert.match(design, /merge commit/i);
+    assert.match(design, /truncat|incomplete/i);
+    assert.match(design, /trailer parser/i);
+    assert.match(design, /Story 18/);
     assert.match(design, /initialVersion/);
     assert.match(design, /strictly greater/i);
     assert.match(design, /fast-forward only/i);
@@ -234,6 +237,31 @@ describe("story skill autonomous planning pass", () => {
     assert.match(abortNote, /activeStory: null/);
     assert.match(abortNote, /reviewRound: null/);
     assert.match(abortNote, /mutually exclusive/i);
+  });
+
+  it("documents the merge command, exact-SHA merge, cleanup, and stop after each merged story", async () => {
+    const skill = await read("skills/story/SKILL.md");
+    assert.match(skill, /cli\.ts"\s+merge/);
+    assert.match(skill, /--merge --match-head-commit <sha>/);
+    assert.match(skill, /never squashes/i);
+    assert.match(skill, /repository settings must allow merge commits/i);
+    assert.match(skill, /merged pull request/i);
+    assert.match(skill, /merge commit/i);
+    assert.match(skill, /after each merged story/i);
+    assert.match(skill, /review comment/i);
+    assert.match(skill, /evidence/i);
+
+    const mergeDesign = await read("docs/design/merge.md");
+    assert.match(mergeDesign, /app\/merge/);
+    assert.match(mergeDesign, /app\/story-completion/);
+    assert.match(mergeDesign, /--match-head-commit/);
+    assert.match(mergeDesign, /--merge/);
+    assert.match(mergeDesign, /never squashes/);
+    assert.match(mergeDesign, /cross-repository/i);
+    assert.match(mergeDesign, /not transactional/i);
+    assert.match(mergeDesign, /never starts the next story automatically/i);
+    assert.match(mergeDesign, /loadRecordedReviews/);
+    assert.match(mergeDesign, /non-blocking/i);
   });
 });
 

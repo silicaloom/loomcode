@@ -25,6 +25,11 @@ export interface FakeGhState {
     head: string;
     base: string;
     repository: string;
+    title?: string;
+    body?: string;
+    state?: "open" | "merged" | "closed";
+    headOid?: string;
+    mergeCommit?: { oid: string } | null;
   }>;
   comments: FakeGhComment[];
 }

@@ -3,6 +3,8 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 
+type FakePullRequestState = "open" | "merged" | "closed";
+
 interface FakePullRequest {
   number: number;
   url: string;
@@ -12,6 +14,8 @@ interface FakePullRequest {
   headOid: string;
   title: string;
   body: string;
+  state: FakePullRequestState;
+  mergeCommit: { oid: string } | null;
 }
 
 interface FakeState {
@@ -69,7 +73,11 @@ function loadState(cwd: string): FakeState {
   const parsed = JSON.parse(readFileSync(path, "utf8")) as Partial<FakeState>;
   return {
     nextNumber: parsed.nextNumber ?? 1,
-    pullRequests: parsed.pullRequests ?? [],
+    pullRequests: (parsed.pullRequests ?? []).map((pr) => ({
+      ...pr,
+      state: pr.state ?? "open",
+      mergeCommit: pr.mergeCommit ?? null,
+    })),
     comments: parsed.comments ?? [],
   };
 }
@@ -228,22 +236,63 @@ function listPullRequests(args: string[]): void {
   }
   const head = option(args, "--head");
   const base = option(args, "--base");
-  const requestedState = option(args, "--state");
-  if (requestedState !== null && requestedState !== "open" && requestedState !== "all") {
+  const requestedState = option(args, "--state") ?? "open";
+  if (!["open", "merged", "closed", "all"].includes(requestedState)) {
     process.stdout.write("[]\n");
     return;
   }
   const state = loadState(process.cwd());
   const matches = state.pullRequests
-    .filter((pr) => (head === null || pr.head === head) && (base === null || pr.base === base))
+    .filter(
+      (pr) =>
+        (requestedState === "all" || pr.state === requestedState) &&
+        (head === null || pr.head === head) &&
+        (base === null || pr.base === base),
+    )
     .map((pr) => ({
       number: pr.number,
       url: pr.url,
+      state: pr.state.toUpperCase(),
       headRefName: pr.head,
       baseRefName: pr.base,
       isCrossRepository: false,
+      mergeCommit: pr.mergeCommit ?? null,
     }));
   process.stdout.write(`${JSON.stringify(matches)}\n`);
+}
+
+function viewPullRequest(args: string[]): void {
+  const override = process.env.FAKE_GH_VIEW_STDOUT;
+  if (override !== undefined) {
+    process.stdout.write(override);
+    return;
+  }
+  const cwd = process.cwd();
+  const repository = requireRepository(cwd, args);
+  const number = Number(args[0]);
+  if (!Number.isInteger(number) || number <= 0) {
+    fail("fake gh pr view: missing pull request number");
+  }
+  const state = loadState(cwd);
+  const pr = state.pullRequests.find((candidate) => candidate.number === number);
+  if (pr === undefined) {
+    fail(`fake gh pr view: no pull request #${number}`);
+  }
+  if (repository !== null && pr.repository.toLowerCase() !== repository.toLowerCase()) {
+    fail(`fake gh pr view: pull request #${number} belongs to ${pr.repository}, not ${repository}`);
+  }
+  process.stdout.write(
+    `${JSON.stringify({
+      number: pr.number,
+      url: pr.url,
+      state: pr.state.toUpperCase(),
+      headRefName: pr.head,
+      baseRefName: pr.base,
+      headRefOid: pr.headOid,
+      mergeCommit: pr.mergeCommit ?? null,
+      isCrossRepository: false,
+    })}\n`,
+  );
 }
 
 function createPullRequest(args: string[]): void {
@@ -272,7 +321,12 @@ function createPullRequest(args: string[]): void {
     fail(`fake gh pr create: head branch ${head} has no new commits relative to ${base}`);
   }
   const state = loadState(cwd);
-  if (state.pullRequests.some((candidate) => candidate.head === head && candidate.base === base)) {
+  if (
+    state.pullRequests.some(
+      (candidate) =>
+        candidate.state === "open" && candidate.head === head && candidate.base === base,
+    )
+  ) {
     fail(`fake gh pr create: a pull request for ${head} -> ${base} already exists`);
   }
   const number = state.nextNumber;
@@ -289,6 +343,8 @@ function createPullRequest(args: string[]): void {
     headOid,
     title,
     body,
+    state: "open",
+    mergeCommit: null,
   });
   saveState(cwd, state);
   process.stdout.write(`${url}\n`);
@@ -308,7 +364,7 @@ function editPullRequest(args: string[]): void {
   }
   const state = loadState(cwd);
   const pr = state.pullRequests.find((candidate) => candidate.number === number);
-  if (pr === undefined) {
+  if (pr === undefined || pr.state !== "open") {
     fail(`fake gh pr edit: no open pull request #${number}`);
   }
   if (repository !== null && pr.repository.toLowerCase() !== repository.toLowerCase()) {
@@ -333,7 +389,7 @@ function addPullRequestComment(args: string[]): void {
   }
   const state = loadState(cwd);
   const pr = state.pullRequests.find((candidate) => candidate.number === number);
-  if (pr === undefined) {
+  if (pr === undefined || pr.state !== "open") {
     fail(`fake gh pr comment: no open pull request #${number}`);
   }
   if (repository !== null && pr.repository.toLowerCase() !== repository.toLowerCase()) {
@@ -360,7 +416,7 @@ function mergePullRequest(args: string[]): void {
   }
   const state = loadState(cwd);
   const pr = state.pullRequests.find((candidate) => candidate.number === number);
-  if (pr === undefined) {
+  if (pr === undefined || pr.state !== "open") {
     fail(`fake gh pr merge: no open pull request #${number}`);
   }
   if (repository !== null && pr.repository.toLowerCase() !== repository.toLowerCase()) {
@@ -399,7 +455,9 @@ function mergePullRequest(args: string[]): void {
     cwd,
   );
   git(["push", "-q", remote, `${mergeOid}:refs/heads/${pr.base}`], cwd);
-  state.pullRequests = state.pullRequests.filter((candidate) => candidate.number !== number);
+  pr.headOid = headNow;
+  pr.state = "merged";
+  pr.mergeCommit = { oid: mergeOid };
   saveState(cwd, state);
   process.stdout.write(`Merged pull request #${number}\n`);
 }
@@ -415,17 +473,22 @@ function main(argv: string[]): void {
   }
   if (process.env.FAKE_GH_FAIL === subcommand) {
     const mode = process.env.FAKE_GH_FAIL_MODE;
+    const message = process.env.FAKE_GH_FAIL_MESSAGE ?? `fake gh simulated ${subcommand} failure`;
     if (mode === "silent") {
       process.exit(1);
     }
     if (mode === "stdout") {
-      process.stdout.write(`fake gh simulated ${subcommand} failure\n`);
+      process.stdout.write(`${message}\n`);
       process.exit(1);
     }
-    fail(`fake gh simulated ${subcommand} failure`);
+    fail(message);
   }
   if (subcommand === "list") {
     listPullRequests(rest);
+    return;
+  }
+  if (subcommand === "view") {
+    viewPullRequest(rest);
     return;
   }
   if (subcommand === "create") {
