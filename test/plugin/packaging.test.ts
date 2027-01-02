@@ -42,6 +42,28 @@ describe("plugin packaging", () => {
     assert.match(skill, /\binit\b/);
   });
 
+  it("directs thin command wrappers to read their skill file directly", async () => {
+    for (const name of ["init", "plan", "story"]) {
+      const command = await read(`commands/${name}.md`);
+      assert.match(
+        command,
+        new RegExp(`\\$\\{CLAUDE_PLUGIN_ROOT\\}/skills/${name}/SKILL\\.md`),
+        `commands/${name}.md should point at its skill file`,
+      );
+      assert.match(command, /Read tool/, `commands/${name}.md should ask for a direct Read`);
+      assert.match(
+        command,
+        /do not invoke the Skill tool/i,
+        `commands/${name}.md should not rely on the Skill tool`,
+      );
+      assert.doesNotMatch(
+        command,
+        new RegExp(`Follow the \`loomcode:${name}\` skill`, "i"),
+        `commands/${name}.md must not ask to follow the same-named skill via the Skill tool`,
+      );
+    }
+  });
+
   it("guides init through repository inspection and developer confirmation", async () => {
     const skill = await read("skills/init/SKILL.md");
     assert.match(skill, /--check/);

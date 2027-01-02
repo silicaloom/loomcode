@@ -127,6 +127,14 @@ state-writing story).
   `skills/init/SKILL.md`; `commands/init.md` is now a thin wrapper pointing to
   the skill, and `/loomcode:plan` reuses the same procedure when
   `loomcode.config.json` is missing (see `docs/design/plan.md`).
+- Thin slash-command wrappers (`commands/init.md`, `commands/plan.md`,
+  `commands/story.md`) read their `${CLAUDE_PLUGIN_ROOT}/skills/<name>/SKILL.md`
+  file directly with the Read tool and tell the agent not to invoke the Skill
+  tool. Claude Code 2.1.356 treated the same-named `/loomcode:init` command
+  invocation as the skill already being loaded and skipped injecting the
+  SKILL.md body, leaving the agent without the procedure. Direct reads sidestep
+  that launcher deduplication; `test/plugin/packaging.test.ts` guards the
+  wrapper contract.
 - The skill instructs the agent to inspect manifests, task runners, CI
   workflows and source layout, propose concrete checks with one recommendation
   per item, and wait for explicit developer confirmation before calling the

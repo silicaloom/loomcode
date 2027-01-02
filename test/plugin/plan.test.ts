@@ -62,6 +62,8 @@ describe("plan command and skill", () => {
     assert.match(plan, /idempotent/i);
     assert.match(plan, /loomcode:init/);
     assert.match(plan, /preserv|untouched/i);
+    assert.match(plan, /\$\{CLAUDE_PLUGIN_ROOT\}\/skills\/init\/SKILL\.md/);
+    assert.doesNotMatch(plan, /following the `loomcode:init` skill/i);
 
     const initSkill = await read("skills/init/SKILL.md");
     assert.match(initSkill, /^---\nname: init\ndescription: .+\n---\n/);
