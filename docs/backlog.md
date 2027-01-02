@@ -12,7 +12,7 @@ LoomCode itself, target = any project LoomCode is used on).
 | 2 | `/loomcode:init`: language-agnostic confirmed checks and secret-scan default | behavior | `[target]` | R2.2–R2.4, R2.5, R5.7 |
 | 3 | `/loomcode:plan`: clarified requirements, thin architecture, and vertical backlog | behavior | `[target]` | R2.2, R3.1–R3.4 |
 | 4 | `/loomcode:approve`: content-hash approval and drift invalidation | behavior | `[target]` | R4.1–R4.3, R8.1, R8.4 |
-| 5 | `/loomcode:story`: `task/*` branch lifecycle, clean-tree gate, and Git-derived progress | behavior | `[target]` | R5.1, R7.4, R8.2 |
+| 5 | `/loomcode:story`: `task/*` branch lifecycle, clean-tree gate, and merged-PR-derived progress | behavior | `[target]` | R5.1, R7.4, R8.2 |
 | 6 | Plugin verification (`loomcode verify`) and SHA/config-hash evidence | behavior | `[target]` | R5.6, R8.2, R8.3 |
 | 7 | Story TDD loop: red-test evidence, just-in-time design, and mandatory refactor | behavior | `[target]` | R2.2, R5.2–R5.5, R8.3 |
 | 8 | Pre-push secret scan (`loomcode push`) | behavior | `[target]` | R5.7 |
@@ -25,7 +25,7 @@ LoomCode itself, target = any project LoomCode is used on).
 | 15 | Default `.claude/settings.json` `permissions.ask` in `/loomcode:init` and `PreToolUse` guard | behavior | `[target]` | R2.1, R2.4, R8.4 |
 | 16 | One-step `/loomcode:approve` bundling allowlisted planning/config changes into a single PR | behavior | `[target]` | R3.4, R4.1–R4.3, R8.1 |
 | 17 | PR review comments, multi-round review loop, and story abort/recovery | behavior | `[target]` | R5.1, R6.3–R6.5, R8.2 |
-| 18 | Exact-SHA story merge, cleanup, release-branch sync, and per-story stop | behavior | `[target]` | R5.8, R6.4–R6.6, R8.2, R8.3 |
+| 18 | Exact-SHA story merge, merged-PR completion, cleanup, release-branch sync, and per-story stop | behavior | `[target]` | R5.1, R5.8, R6.4–R6.6, R8.2, R8.3 |
 | 19 | `/loomcode:release`: readiness gate, changelog, `versionFiles`, and release PR | behavior | `[target]` | R7.1–R7.3, R8.2, R8.4 |
 | 20 | `/loomcode:release`: merge to `main`, tag verification, `main` sync, branch cleanup, and idempotent retry | behavior | `[target]` | R7.2–R7.5, R8.2 |
 
@@ -206,16 +206,21 @@ targeting `release/vX.Y.Z`, and only one story runs at a time.
   changes, a story is already in progress, an incomplete release run is present
   in `.loomcode/state.json`, or `docs/backlog.md` cannot be parsed.
 - Records the active story and branch in `.loomcode/` state. Story completion
-  is derived from `LoomCode-Story: <id>` trailers on merged story PR merge
-  commits in Git history after syncing/fetching remote tags, since the
-  highest-semver `vX.Y.Z` tag reachable from the release branch (scanning all
-  history on the release branch only when no `vX.Y.Z` tag exists at all, and
-  failing closed per R8.2 if one or more `vX.Y.Z` tags exist on `main`/remote
-  but none is reachable from the release branch), so story IDs in a later
-  release cycle do not collide with prior release history on `main`, never from
-  local `.loomcode/` alone and never by editing the approval-locked
-  `docs/backlog.md`. Commands resolve the repository root via Git and read
-  `.loomcode/`, `loomcode.config.json`, and `loomcode.approvals.json` there.
+  is derived from merged story pull requests in GitHub whose head branch
+  matches `task/<id>-*` and whose base is the active base branch
+  (`release/vX.Y.Z` when present, otherwise `main`), after syncing/fetching
+  remote tags, scoped to merged PRs whose merge commit is reachable from the
+  release branch since the highest-semver `vX.Y.Z` tag reachable from the
+  release branch (scanning all history on the release branch only when no
+  `vX.Y.Z` tag exists at all, and failing closed per R8.2 if one or more
+  `vX.Y.Z` tags exist on `main`/remote but none is reachable from the release
+  branch), so story IDs in a later release cycle do not collide with prior
+  release history on `main`; multiple merged PRs for the same story ID are
+  deduplicated, GitHub query failures fail closed per R8.2, and completion
+  never comes from local `.loomcode/` alone, commit-message trailers, or
+  editing the approval-locked `docs/backlog.md`. Commands resolve the
+  repository root via Git and read `.loomcode/`, `loomcode.config.json`, and
+  `loomcode.approvals.json` there.
 
 ## Story 6 — Plugin verification (`loomcode verify`) and SHA/config-hash evidence
 
@@ -580,9 +585,22 @@ developer can inspect the result.
   case-insensitively with normalized separators.
 - Verifies zero blocking findings and verdict SHA == verification SHA == PR
   head SHA, and merges into `release/vX.Y.Z` via
-  `gh pr merge --merge --match-head-commit <sha>` carrying a
-  `LoomCode-Story: <id>` trailer (reporting repository settings instead of
-  squashing if merge commits are disallowed).
+  `gh pr merge --merge --match-head-commit <sha>` (reporting repository
+  settings instead of squashing if merge commits are disallowed). After the
+  merge, confirms the PR is merged into the expected base branch and its merge
+  commit is reachable from the synced release branch; merge commit message
+  text is not used for story completion.
+- Replaces trailer-based completion derivation with merged story PR metadata:
+  shared completion logic (`core/state`, `app/story`, `app/merge`, and
+  `GitHubPort`/`gh-cli` adapter) queries merged PRs whose head branch matches
+  `task/<id>-*` and whose base is the active base branch (`release/vX.Y.Z`
+  when present, otherwise `main`), scoped to merge commits reachable from the
+  release branch since the highest-semver `vX.Y.Z` tag reachable from it;
+  multiple merged PRs for the same story ID are deduplicated and GitHub query
+  failures fail closed per R8.2. Removes trailer parsing and trailer-based
+  recovery instructions, and updates `skills/story/SKILL.md`,
+  `docs/design/story.md`, `README.md`, and tests while keeping
+  `docs/backlog.md` protected from `task/*` edits.
 - Switches back to and syncs `release/vX.Y.Z`, deletes the `task/*` branch
   (remote and local), and clears active story state.
 - After each merged story the workflow stops and reports where to inspect.
@@ -596,15 +614,18 @@ updates the release PR targeting `main`.
 
 **Acceptance criteria:**
 
-- Release is refused while any backlog story is unmerged (derived from
-  `LoomCode-Story: <id>` trailers in Git history after syncing/fetching remote
-  tags, since the highest-semver `vX.Y.Z` tag reachable from the release branch;
-  scanning all history on the release branch only when no `vX.Y.Z` tag exists
-  at all, and failing closed per R8.2 if one or more `vX.Y.Z` tags exist on
-  `main`/remote but none is reachable from the release branch). An idempotent
-  retry bound to a persisted release run in `.loomcode/state.json` continues
-  that run rather than re-running the story-completion readiness gate against
-  the newly pushed `vX.Y.Z` tag.
+- Release is refused while any backlog story is unmerged (derived from merged
+  story pull requests in GitHub whose head branch matches `task/<id>-*` and
+  whose base is the active base branch (`release/vX.Y.Z` when present,
+  otherwise `main`), after syncing/fetching remote tags, scoped to merged PRs
+  whose merge commit is reachable from the release branch since the
+  highest-semver `vX.Y.Z` tag reachable from the release branch; scanning all
+  history on the release branch only when no `vX.Y.Z` tag exists at all, and
+  failing closed per R8.2 if one or more `vX.Y.Z` tags exist on `main`/remote
+  but none is reachable from the release branch). An idempotent retry bound to
+  a persisted release run in `.loomcode/state.json` continues that run rather
+  than re-running the story-completion readiness gate against the newly pushed
+  `vX.Y.Z` tag.
 - Release is developer-only (`disable-model-invocation: true`) so the model
   cannot trigger it during an autonomous turn; its CLI subcommand follows R8.4.
 - `app/release` deterministically updates `CHANGELOG.md` / release notes and

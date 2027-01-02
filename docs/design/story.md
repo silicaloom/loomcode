@@ -62,6 +62,11 @@ backlog parsing, completion derived from Git trailers, and local state.
 
 ## Story completion from Git history
 
+> Story 18 replaces this trailer-based completion mechanism with merged story
+> PR metadata queried from GitHub by `task/<id>-*` head branch. The trailer
+> parser described below remains the current implementation until Story 18
+> lands.
+
 - After fetching the selected remote (branches and tags), the completion base
   is the highest-semver `vX.Y.Z` tag on that remote reachable from the release
   branch commit, checked with `git merge-base --is-ancestor` (equality

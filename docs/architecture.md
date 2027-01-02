@@ -123,12 +123,12 @@ listed are chosen by the story that first needs them.
 | --- | --- | --- |
 | `core/config` | Core | Parse and validate `loomcode.config.json`; compute config hash. |
 | `core/approval` | Core | Approval record model for the three locked files (`docs/requirements.md`, `docs/architecture.md`, `loomcode.config.json`); compare content hashes; decide validity. |
-| `core/state` | Core | Derive story/release state from backlog, Git refs/history and evidence; next-story selection. |
+| `core/state` | Core | Derive story/release state from backlog, Git refs/tags, merged GitHub PR metadata, and evidence; next-story selection. |
 | `core/evidence` | Core | Evidence record schemas (TDD, verification, review verdict), SHA/config binding and validation. |
 | `core/secret-scan` | Core | Pattern matching on added diff lines with safe reporting. |
 | `core/version` | Core | `vX.Y.Z` parsing, comparison and release-branch naming. |
 | `ports/git` | Ports | Branch, status, commit, merge, tag, push, ref queries. |
-| `ports/github` | Ports | PR open/update, review comment posting, merge confirmation, release, branch deletion. |
+| `ports/github` | Ports | PR open/update, merged PR queries, review comment posting, merge confirmation, release, branch deletion. |
 | `ports/fs` | Ports | Read/write/exists/remove files. |
 | `ports/process` | Ports | Run configured check commands and external CLIs; capture exit code and output. |
 | `ports/clock` | Ports | Timestamps for evidence and records. |
@@ -139,12 +139,12 @@ listed are chosen by the story that first needs them.
 | `adapters/clock-system` | Adapters | `ClockPort`. |
 | `app/init` | App | Initialize layout, validate and record confirmed checks and defaults. |
 | `app/approve` | App | One-step approval: compute content hashes, bundle allowlisted local planning/config/init changes (when present) together with `loomcode.approvals.json` on `loomcode/approval`, and open/merge a single approval pull request into the active base branch. |
-| `app/story` | App | Start a story: gates, clean-tree check, branch, state; cleanly abort an active story (`loomcode story --abort`). |
+| `app/story` | App | Start a story: gates, clean-tree check, branch, state, merged-PR completion derivation; cleanly abort an active story (`loomcode story --abort`). |
 | `app/verify` | App | Run checks on a clean working tree and record SHA-bound verification and red-test (TDD) evidence. |
 | `app/push` | App | Run pre-push secret scan and push active `task/*` story branches and `docs/*` branches via `GitPort`. |
 | `app/pr` | App | Idempotent story PR open/update with inlined evidence summaries (enforcing the shared `task/*` protected-path diff guard), and `docs/*` PR open/update via `loomcode pr --docs`. |
 | `app/review` | App | Enforce the shared `task/*` protected-path diff guard, materialize/snapshot `docs/backlog.md`, `docs/requirements.md`, and `docs/architecture.md` from `refs/remotes/<remote>/<releaseBranch>` into `.loomcode/evidence/<story-id>/review/round-<round>/` for `packetFiles`, build the fixed review packet, open a review round bound to the reviewed commit SHA; record, validate, and post a reviewer verdict to the story PR. |
-| `app/merge` | App | Verify the shared `task/*` protected-path diff guard, exact-SHA merge (explicit merge commit with `LoomCode-Story` trailer), verify the verdict and zero blocking findings, cleanup, release-branch sync, per-story stop. |
+| `app/merge` | App | Verify the shared `task/*` protected-path diff guard, exact-SHA merge, verify the verdict and zero blocking findings, confirm merged PR metadata, cleanup, release-branch sync, per-story stop. |
 | `app/release` | App | Changelog, merge to `main`, tag, delete release branch, idempotent retry. |
 | `hosts/claude-code` | Hosts | Claude Code host-boundary helpers (such as idempotent `.claude/settings.json` creation and merging), importable only by entrypoints. |
 | `hooks/claude-code` | Entrypoint | Claude Code hook stdin/stdout mapping, simple path-based `PreToolUse` guard against AI tool writes to approval/state/evidence and Claude settings paths (no shell parsing), and verdict capture at `SubagentStop`. |
@@ -251,20 +251,24 @@ loomcode.approvals.json     tracked approval record: content hashes of the
   deterministic release version bumping of supported formats (JSON top-level
   `"version"`, TOML `[package]`/`[project]` `version = "..."`, or plain
   single-line version text files; unsupported or ambiguous files fail closed).
-- **Story completion is derived from Git history** on the release branch after
-  syncing/fetching remote tags, scoped to commits since the highest-semver
-  `vX.Y.Z` tag reachable from the release branch (scanning all history on the
-  release branch only when no `vX.Y.Z` tag exists at all, and failing closed
-  per R8.2 if one or more `vX.Y.Z` tags exist on `main`/remote but none is
-  reachable from the release branch), so story IDs in a later release cycle do
-  not collide with prior release history on `main`: each story PR's merge
-  commit carries a `LoomCode-Story: <id>` trailer, so "next uncompleted story"
-  and the release gate recompute from `git log` and never depend on local
-  `.loomcode/`. An idempotent `/loomcode:release` retry bound to a persisted
-  release run in `.loomcode/state.json` continues that run rather than
-  re-checking completion against the newly pushed `vX.Y.Z` tag. `.loomcode/` is
-  only a working cache (evidence, active review round); if it is missing,
-  current story evidence must be re-recorded and nothing is treated as passed.
+- **Story completion is derived from merged story PR metadata in GitHub** after
+  syncing/fetching remote tags, scoped to merged PRs whose base is the active
+  base branch (`release/vX.Y.Z` when present, otherwise `main`) and whose head
+  branch matches `task/<id>-*`, with merge commits reachable from the release
+  branch since the highest-semver `vX.Y.Z` tag reachable from the release
+  branch (scanning all history on the release branch only when no `vX.Y.Z` tag
+  exists at all, and failing closed per R8.2 if one or more `vX.Y.Z` tags exist
+  on `main`/remote but none is reachable from the release branch), so story IDs
+  in a later release cycle do not collide with prior release history on `main`:
+  multiple merged PRs for the same story ID are deduplicated, GitHub query
+  failures fail closed per R8.2, and "next uncompleted story" and the release
+  gate recompute from merged PR metadata and never depend on local
+  `.loomcode/` or commit-message trailers. An idempotent `/loomcode:release`
+  retry bound to a persisted release run in `.loomcode/state.json` continues
+  that run rather than re-checking completion against the newly pushed
+  `vX.Y.Z` tag. `.loomcode/` is only a working cache (evidence, active review
+  round); if it is missing, current story evidence must be re-recorded and
+  nothing is treated as passed.
   Never edit `docs/backlog.md` inside `task/*` story branches
   (deterministically enforced by `app/pr`, `app/review`, and `app/merge`);
   refine it via developer-merged `docs/*` PRs (or one-step `/loomcode:approve`
@@ -392,9 +396,9 @@ loomcode.approvals.json     tracked approval record: content hashes of the
   `task/<story-id>-<slug>` in the main working copy → `src/cli.ts push`
   (secret scan) → `src/cli.ts pr` (PR with inlined evidence summary) →
   independent review (verdict recorded locally and posted as a PR comment) →
-  exact-SHA merge (`--merge --match-head-commit <sha>`, merge commit carries
-  `LoomCode-Story: <id>`) → switch to and sync `release/vX.Y.Z` → delete
-  `task/*` branch → stop for developer.
+  exact-SHA merge (`--merge --match-head-commit <sha>`) → confirm merged PR
+  metadata → switch to and sync `release/vX.Y.Z` → delete `task/*` branch →
+  stop for developer.
 - Documentation-only changes do not use the story loop (R5.9): a `docs/*` branch
   is pushed through `src/cli.ts push` and its PR is opened via
   `src/cli.ts pr --docs`, targeting `main` when no release branch is active,

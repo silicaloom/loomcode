@@ -219,15 +219,20 @@ whatever its configured check commands are (R2.2).
 
 ## 5. Story loop (`/loomcode:story`)
 
-- **R5.1** [target] The next uncompleted backlog story — derived from the
-  `LoomCode-Story: <id>` trailers on merged story PR merge commits in Git
-  history after syncing/fetching remote tags, since the highest-semver `vX.Y.Z`
-  tag reachable from the release branch (scanning all history on the release
-  branch only when no `vX.Y.Z` tag exists at all, and failing closed per R8.2
-  if one or more `vX.Y.Z` tags exist on `main`/remote but none is reachable
-  from the release branch), so story IDs in a later release cycle do not
-  collide with prior release history on `main`, never from local `.loomcode/`
-  alone — runs serially directly in the repository's main working copy on its
+- **R5.1** [target] The next uncompleted backlog story — derived from merged
+  story pull requests in GitHub whose head branch matches `task/<id>-*` and
+  whose base is the active base branch (`release/vX.Y.Z` when present,
+  otherwise `main`), after syncing/fetching remote tags, scoped to merged PRs
+  whose merge commit is reachable from the release branch since the
+  highest-semver `vX.Y.Z` tag reachable from the release branch (scanning all
+  history on the release branch only when no `vX.Y.Z` tag exists at all, and
+  failing closed per R8.2 if one or more `vX.Y.Z` tags exist on `main`/remote
+  but none is reachable from the release branch), so story IDs in a later
+  release cycle do not collide with prior release history on `main`; multiple
+  merged PRs for the same story ID are deduplicated, GitHub query failures
+  fail closed per R8.2, and completion never comes from local `.loomcode/`
+  alone or commit-message trailers — runs serially directly in the
+  repository's main working copy on its
   own `task/*` branch targeting `release/vX.Y.Z`. Starting a story requires a
   clean working tree, and only one story is in progress at a time. An active
   story can be cleanly aborted via `loomcode story --abort` on a clean working
@@ -376,10 +381,12 @@ whatever its configured check commands are (R2.2).
   every recorded review round. A review round with zero blocking findings ends
   the review loop and proceeds directly to `app/merge`, where the plugin merges
   with exact-SHA matching, using an explicit merge commit
-  (`--merge --match-head-commit <sha>`) whose message carries a
-  `LoomCode-Story: <id>` trailer, switches back to and syncs `release/vX.Y.Z`,
-  and deletes the `task/*` branch. If the repository's merge settings disallow
-  merge commits, the command reports it instead of squashing. Before merging,
+  (`--merge --match-head-commit <sha>`), confirms the PR is merged into the
+  expected base branch, switches back to and syncs `release/vX.Y.Z`, and
+  deletes the `task/*` branch. Story completion is confirmed from merged PR
+  metadata (R5.1), never from the merge commit message. If the repository's
+  merge settings disallow merge commits, the command reports it instead of
+  squashing. Before merging,
   `app/merge` also verifies that the `task/*` diff does not modify the
   protected planning, backlog, approval, or settings paths listed in R5.8. Any
   commit after a PASS verdict invalidates that verdict (it is bound to the
@@ -402,15 +409,18 @@ whatever its configured check commands are (R2.2).
 ## 7. Accept and release (`/loomcode:release`)
 
 - **R7.1** [target] Release is available only when every backlog story has
-  merged, derived from `LoomCode-Story: <id>` trailers in Git history after
-  syncing/fetching remote tags, since the highest-semver `vX.Y.Z` tag reachable
-  from the release branch (scanning all history on the release branch only when
-  no `vX.Y.Z` tag exists at all, and failing closed per R8.2 if one or more
+  merged, derived from merged story pull requests in GitHub whose head branch
+  matches `task/<id>-*` and whose base is the active base branch
+  (`release/vX.Y.Z` when present, otherwise `main`), after syncing/fetching
+  remote tags, scoped to merged PRs whose merge commit is reachable from the
+  release branch since the highest-semver `vX.Y.Z` tag reachable from the
+  release branch (scanning all history on the release branch only when no
+  `vX.Y.Z` tag exists at all, and failing closed per R8.2 if one or more
   `vX.Y.Z` tags exist on `main`/remote but none is reachable from the release
-  branch), rather than from local `.loomcode/`. An idempotent retry bound to a
-  persisted release run in `.loomcode/state.json` (R7.2) continues that run
-  rather than re-running the story-completion readiness gate against the newly
-  pushed `vX.Y.Z` tag.
+  branch), rather than from local `.loomcode/` or commit-message trailers. An
+  idempotent retry bound to a persisted release run in `.loomcode/state.json`
+  (R7.2) continues that run rather than re-running the story-completion
+  readiness gate against the newly pushed `vX.Y.Z` tag.
 - **R7.2** [target] `/loomcode:release` is developer-only
   (`disable-model-invocation: true`) so the model cannot trigger it during an
   autonomous turn; R8.4 applies to its CLI subcommand. `app/release` persists
