@@ -1,9 +1,8 @@
 {
   "schemaVersion": 1,
   "files": {
-    "docs/requirements.md": "655caf6d54da6629c4ced519f774fe5cf1f2ff6d3eb81424bcd10d9371676067",
-    "docs/architecture.md": "f8219f932f7fe08d7712018ea76f1d2a463726a00fc33703be9d4eeab7b3b98b",
-    "docs/backlog.md": "bc8153950b0e25a9f5191192f54f14a7da3b93f6338d9bc9a89b5c068a975f91",
+    "docs/requirements.md": "81c812a454145c5cecc5d46f6d8438c8eec04348ca6ffe711944314b357e171a",
+    "docs/architecture.md": "212e6f619162232b1c87c99f012e7a588a696bde741de8f8bdd93f538c73f2d0",
     "loomcode.config.json": "de5deefab25863d78bb1d8903197f6d0034779b4eab02688d4f12cd337e26d0c"
   }
 }
