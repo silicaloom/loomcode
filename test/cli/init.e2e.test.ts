@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
-import { cp, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, readFile, stat, symlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { initGitRepo, makeTempDir, removeTempDir, runGit, runProcess } from "../helpers/temp.ts";
 
@@ -42,6 +42,44 @@ async function assertLayoutAbsent(dir: string): Promise<void> {
   await assert.rejects(stat(join(dir, "loomcode.config.json")));
   await assert.rejects(stat(join(dir, ".loomcode")));
   await assert.rejects(stat(join(dir, ".gitignore")));
+}
+
+const DEFAULT_ASK_RULES = [
+  "Bash(node *src/cli.ts*approve*)",
+  "Bash(node *src/cli.ts*release*)",
+  "Bash(git push*)",
+  "Bash(gh pr merge*)",
+];
+const TASK_BRANCH = "task/6-plugin-verification";
+
+async function readSettings(dir: string): Promise<unknown> {
+  return JSON.parse(await readFile(join(dir, ".claude", "settings.json"), "utf8"));
+}
+
+async function seedState(dir: string, hasActiveStory: boolean): Promise<void> {
+  await mkdir(join(dir, ".loomcode"), { recursive: true });
+  const state = {
+    schemaVersion: 1,
+    releaseBranch: "release/v0.1.0",
+    activeStory: hasActiveStory
+      ? {
+          id: 6,
+          title: "Plugin verification",
+          type: "behavior",
+          branch: TASK_BRANCH,
+        }
+      : null,
+    releaseRun: null,
+    reviewRound: null,
+  };
+  await writeFile(join(dir, ".loomcode", "state.json"), `${JSON.stringify(state, null, 2)}\n`);
+}
+
+async function seedPartialSettings(dir: string): Promise<string> {
+  const text = '{ "permissions": { "ask": ["Bash(git push*)"] }, "keep": true }\n';
+  await mkdir(join(dir, ".claude"), { recursive: true });
+  await writeFile(join(dir, ".claude", "settings.json"), text);
+  return text;
 }
 
 describe("cli init e2e", () => {
@@ -97,6 +135,175 @@ describe("cli init e2e", () => {
     assert.equal(await readFile(evidenceFile, "utf8"), "kept\n");
     const gitignore = await readFile(join(dir, ".gitignore"), "utf8");
     assert.equal(gitignore.split("\n").filter((line) => line === ".loomcode/").length, 1);
+  });
+
+  it("creates tracked .claude/settings.json with the four default ask rules", async () => {
+    const dir = await makeRepo();
+    const result = await runInit(dir);
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stdout, /created \.claude\/settings\.json/);
+    assert.deepEqual(await readSettings(dir), { permissions: { ask: DEFAULT_ASK_RULES } });
+    assert.equal((await runGit(["check-ignore", "-q", ".claude/settings.json"], dir)).code, 1);
+
+    const before = await readFile(join(dir, ".claude", "settings.json"), "utf8");
+    const rerun = await runInit(dir);
+    assert.equal(rerun.code, 0, rerun.stderr);
+    assert.match(rerun.stdout, /preserved \.claude\/settings\.json/);
+    assert.equal(await readFile(join(dir, ".claude", "settings.json"), "utf8"), before);
+  });
+
+  it("merges missing defaults into existing Claude settings preserving fields", async () => {
+    const dir = await makeRepo();
+    const existing = {
+      model: "opus",
+      permissions: {
+        allow: ["Bash(ls)"],
+        ask: ["Bash(git push*)", "Bash(custom*)"],
+      },
+    };
+    await mkdir(join(dir, ".claude"), { recursive: true });
+    await writeFile(
+      join(dir, ".claude", "settings.json"),
+      `${JSON.stringify(existing, null, 2)}\n`,
+    );
+    const result = await runInit(dir);
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stdout, /updated \.claude\/settings\.json/);
+    assert.deepEqual(await readSettings(dir), {
+      model: "opus",
+      permissions: {
+        allow: ["Bash(ls)"],
+        ask: [
+          "Bash(git push*)",
+          "Bash(custom*)",
+          "Bash(node *src/cli.ts*approve*)",
+          "Bash(node *src/cli.ts*release*)",
+          "Bash(gh pr merge*)",
+        ],
+      },
+    });
+    const merged = await readFile(join(dir, ".claude", "settings.json"), "utf8");
+    const rerun = await runInit(dir);
+    assert.equal(rerun.code, 0, rerun.stderr);
+    assert.match(rerun.stdout, /preserved \.claude\/settings\.json/);
+    assert.equal(await readFile(join(dir, ".claude", "settings.json"), "utf8"), merged);
+  });
+
+  it("fails closed on invalid or symlinked Claude settings without overwriting", async () => {
+    const invalidJson = await makeRepo();
+    await mkdir(join(invalidJson, ".claude"), { recursive: true });
+    await writeFile(join(invalidJson, ".claude", "settings.json"), "{not json\n");
+    const invalidJsonResult = await runInit(invalidJson);
+    assert.equal(invalidJsonResult.code, 1);
+    assert.match(invalidJsonResult.stderr, /invalid JSON/i);
+    assert.equal(
+      await readFile(join(invalidJson, ".claude", "settings.json"), "utf8"),
+      "{not json\n",
+    );
+
+    const invalidSchema = await makeRepo();
+    await mkdir(join(invalidSchema, ".claude"), { recursive: true });
+    await writeFile(
+      join(invalidSchema, ".claude", "settings.json"),
+      '{"permissions":{"ask":"Bash(x)"}}\n',
+    );
+    const invalidSchemaResult = await runInit(invalidSchema);
+    assert.equal(invalidSchemaResult.code, 1);
+    assert.match(invalidSchemaResult.stderr, /permissions\.ask/);
+    assert.equal(
+      await readFile(join(invalidSchema, ".claude", "settings.json"), "utf8"),
+      '{"permissions":{"ask":"Bash(x)"}}\n',
+    );
+
+    const symlinkedFile = await makeRepo();
+    const outside = await makeTempDir();
+    dirs.push(outside);
+    const outsideSettings = join(outside, "settings.json");
+    await writeFile(outsideSettings, '{"keep":true}\n');
+    await mkdir(join(symlinkedFile, ".claude"), { recursive: true });
+    await symlink(outsideSettings, join(symlinkedFile, ".claude", "settings.json"));
+    const symlinkedFileResult = await runInit(symlinkedFile);
+    assert.equal(symlinkedFileResult.code, 1);
+    assert.match(symlinkedFileResult.stderr, /expected a regular file/i);
+    assert.equal(await readFile(outsideSettings, "utf8"), '{"keep":true}\n');
+    assert.equal(
+      (await lstat(join(symlinkedFile, ".claude", "settings.json"))).isSymbolicLink(),
+      true,
+    );
+
+    const symlinkedDir = await makeRepo();
+    const outsideDir = join(outside, "claude-dir");
+    await mkdir(outsideDir);
+    await symlink(outsideDir, join(symlinkedDir, ".claude"));
+    const symlinkedDirResult = await runInit(symlinkedDir);
+    assert.equal(symlinkedDirResult.code, 1);
+    assert.match(symlinkedDirResult.stderr, /expected a directory/i);
+    await assert.rejects(stat(join(outsideDir, "settings.json")));
+  });
+
+  it("skips modifying Claude settings for --check during an active story on a task branch", async () => {
+    const dir = await makeRepo();
+    assert.equal((await runGit(["checkout", "-q", "-b", TASK_BRANCH], dir)).code, 0);
+    await seedState(dir, true);
+    const settingsText = await seedPartialSettings(dir);
+    const result = await runInit(dir, "--check", "test:test=sh scripts/test.sh");
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stdout, /preserved \.claude\/settings\.json/);
+    assert.match(result.stdout, /skipped/);
+    assert.equal(await readFile(join(dir, ".claude", "settings.json"), "utf8"), settingsText);
+    assert.deepEqual((await readConfig(dir)).checks, [
+      { name: "test", kind: "test", command: "sh scripts/test.sh" },
+    ]);
+  });
+
+  it("updates Claude settings outside the active-story --check skip case", async () => {
+    const cases: Array<[string, boolean, boolean, boolean]> = [
+      ["task branch with active story and no --check", true, true, false],
+      ["feature branch with active story and --check", false, true, true],
+      ["task branch without active story and --check", true, false, true],
+    ];
+    for (const [label, onTaskBranch, withActiveStory, checksProvided] of cases) {
+      const dir = await makeRepo();
+      if (onTaskBranch) {
+        assert.equal((await runGit(["checkout", "-q", "-b", TASK_BRANCH], dir)).code, 0);
+      } else {
+        assert.equal((await runGit(["checkout", "-q", "-b", "feature/work"], dir)).code, 0);
+      }
+      await seedState(dir, withActiveStory);
+      await seedPartialSettings(dir);
+      const result = checksProvided
+        ? await runInit(dir, "--check", "test:test=sh scripts/test.sh")
+        : await runInit(dir);
+      assert.equal(result.code, 0, `${label}: ${result.stderr}`);
+      assert.match(result.stdout, /updated \.claude\/settings\.json/, label);
+      assert.deepEqual(
+        await readSettings(dir),
+        {
+          keep: true,
+          permissions: {
+            ask: [
+              "Bash(git push*)",
+              "Bash(node *src/cli.ts*approve*)",
+              "Bash(node *src/cli.ts*release*)",
+              "Bash(gh pr merge*)",
+            ],
+          },
+        },
+        label,
+      );
+    }
+  });
+
+  it("fails closed on invalid state while deciding the task-branch skip", async () => {
+    const dir = await makeRepo();
+    assert.equal((await runGit(["checkout", "-q", "-b", TASK_BRANCH], dir)).code, 0);
+    await mkdir(join(dir, ".loomcode"), { recursive: true });
+    await writeFile(join(dir, ".loomcode", "state.json"), "{bad\n");
+    const settingsText = await seedPartialSettings(dir);
+    const result = await runInit(dir, "--check", "test:test=sh scripts/test.sh");
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /Invalid \.loomcode\/state\.json/);
+    assert.equal(await readFile(join(dir, ".claude", "settings.json"), "utf8"), settingsText);
   });
 
   it("fails clearly outside a Git repository without creating files", async () => {

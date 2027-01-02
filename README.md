@@ -36,7 +36,7 @@ claude --plugin-dir .
 
 | Command             | Status             | Purpose                                                                                                                                                                                                                                                                                                                                                                               |
 | ------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/loomcode:init`    | Available          | Create `loomcode.config.json` and `.loomcode/`, update `.gitignore` idempotently, and record developer-confirmed project checks (greenfield repositories keep `checks: []`).                                                                                                                                                                                                          |
+| `/loomcode:init`    | Available          | Create `loomcode.config.json` and `.loomcode/`, update `.gitignore` idempotently, scaffold or merge tracked `.claude/settings.json` with default `permissions.ask` rules, and record developer-confirmed project checks (greenfield repositories keep `checks: []`).                                                                                                                  |
 | `/loomcode:plan`    | Available          | Brainstorm and clarify an idea, ensure the layout is initialized idempotently, and draft `docs/requirements.md`, `docs/architecture.md`, and `docs/backlog.md` without approving them.                                                                                                                                                                                                |
 | `/loomcode:approve` | Available          | Developer-only: record content-hash approval of `docs/requirements.md`, `docs/architecture.md`, and `loomcode.config.json` in `loomcode.approvals.json` through a pull request merged into the active base branch, and invalidate approval on drift. `docs/backlog.md` is not approval-locked.                                                                                        |
 | `/loomcode:story`   | Available          | Start the next uncompleted backlog story on a `task/<id>-<slug>` branch targeting `release/vX.Y.Z`, deriving completion from Git trailers, run its autonomous read-only planning pass (four escalation triggers; no plan-approval pause when none fires), then run the story TDD loop (just-in-time design, red-test evidence, green, mandatory refactor) and one local review round. |
@@ -313,28 +313,45 @@ comments, and merge remains a separate step.
 
 LoomCode keeps its developer-only CLI subcommands out of autonomous AI turns
 while leaving the developer-invoked `/loomcode:approve` and `/loomcode:release`
-commands usable. Add explicit confirmation (`ask`) rules for their Bash
-invocations to your Claude Code `settings.json`:
+commands usable. `/loomcode:init` idempotently creates or merges tracked
+`.claude/settings.json` with these default `permissions.ask` rules:
 
 ```json
 {
   "permissions": {
-    "ask": ["Bash(node *src/cli.ts*approve*)", "Bash(node *src/cli.ts*release*)"]
+    "ask": [
+      "Bash(node *src/cli.ts*approve*)",
+      "Bash(node *src/cli.ts*release*)",
+      "Bash(git push*)",
+      "Bash(gh pr merge*)"
+    ]
   }
 }
 ```
 
+Re-running init preserves all existing fields and rules and appends only
+missing `permissions.ask` entries (deduplicated). Invalid JSON or schema
+shapes, symlinked or non-regular settings files, and symlinked or
+non-directory `.claude/` entries fail closed without overwriting them. When
+`loomcode init --check` runs during an active story on a `task/*` branch
+(greenfield Walking Skeleton check provisioning), init skips modifying
+`.claude/settings.json` so it does not trigger the `task/*` protected-path
+diff guard.
+
 The wildcards absorb the plugin install path and shell quoting because
 `${CLAUDE_PLUGIN_ROOT}` is not expanded in `settings.json` permission rules.
 These rules prompt for confirmation before an autonomous turn can invoke the
-developer-only subcommands and also prompt once when the developer-invoked
-command runs the CLI; the read-only `approval-status` check does not match
-these rules and remains usable for validation. LoomCode also registers a
-path-based `PreToolUse` hook that blocks AI file-tool writes to
-`loomcode.approvals.json` and `.loomcode/` without inspecting shell commands,
-and a `SubagentStop` hook for `loomcode:reviewer` that records valid review
-verdicts and always exits 0; shell-level protection remains delegated to Claude
-Code permissions and sandboxing.
+developer-only subcommands, push directly, or self-merge pull requests, and
+also prompt once when the developer-invoked command runs the CLI; the read-only
+`approval-status` check does not match these rules and remains usable for
+validation. They work out of the box even on GitHub Free private repositories
+without server-side branch protection. LoomCode also registers a path-based
+`PreToolUse` hook that blocks AI file-tool writes to `loomcode.approvals.json`,
+`.loomcode/`, `.claude/settings.json`, and `.claude/settings.local.json`
+without inspecting shell commands, and a `SubagentStop` hook for
+`loomcode:reviewer` that records valid review verdicts and always exits 0;
+shell-level protection remains delegated to Claude Code permissions and
+sandboxing.
 
 ## Development
 

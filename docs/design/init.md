@@ -115,6 +115,11 @@ state-writing story).
   `CheckInput` data.
 - The CLI reports `recorded check <name> (<kind>): <command>` lines alongside
   the layout labels.
+- `.claude/settings.json` scaffolding and merging are owned by
+  `src/hosts/claude-code/settings.ts` and invoked by `src/cli.ts init` after
+  `initProject` succeeds; `src/app/init.ts` stays host-agnostic. See
+  `docs/design/claude-settings.md` for the merge/fail-closed rules and the
+  active-story `--check` skip on `task/*` branches.
 
 ## Agent procedure (`skills/init/SKILL.md`)
 

@@ -9,10 +9,18 @@ import { initProject } from "./app/init.ts";
 import { openDocsPullRequest, openStoryPullRequest } from "./app/pr.ts";
 import { pushBranch } from "./app/push.ts";
 import { getReviewStatus, openReviewRound } from "./app/review.ts";
+import { readState } from "./app/state-file.ts";
 import { startStory, type StoryOptions } from "./app/story.ts";
 import { verifyRedStory, verifyStory } from "./app/verify.ts";
 import type { CheckInput } from "./core/config.ts";
 import { formatCheckStatus } from "./core/evidence.ts";
+import { ensureClaudeSettings, shouldSkipClaudeSettings } from "./hosts/claude-code/settings.ts";
+import type { FsPort } from "./ports/fs.ts";
+import type { GitPort } from "./ports/git.ts";
+
+function errorDetail(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
 
 const USAGE = [
   "Usage: loomcode <command> [options]",
@@ -107,6 +115,40 @@ function rejectOptions(args: string[]): string | null {
   return null;
 }
 
+type SettingsSkipDecision = { ok: true; skip: boolean } | { ok: false; message: string };
+
+async function resolveSettingsSkip(
+  fs: FsPort,
+  git: GitPort,
+  root: string,
+  checksProvided: boolean,
+): Promise<SettingsSkipDecision> {
+  if (!checksProvided) {
+    return { ok: true, skip: false };
+  }
+  let currentBranch: string | null;
+  try {
+    currentBranch = await git.getCurrentBranch(root);
+  } catch (error) {
+    return { ok: false, message: `Cannot determine current branch: ${errorDetail(error)}` };
+  }
+  if (currentBranch === null || !currentBranch.startsWith("task/")) {
+    return { ok: true, skip: false };
+  }
+  const stateResult = await readState(fs, root);
+  if (!stateResult.ok) {
+    return { ok: false, message: stateResult.message };
+  }
+  return {
+    ok: true,
+    skip: shouldSkipClaudeSettings({
+      checksProvided,
+      currentBranch,
+      hasActiveStory: stateResult.state.activeStory !== null,
+    }),
+  };
+}
+
 async function runInit(args: string[]): Promise<number> {
   const parsedArgs = parseInitArgs(args);
   if (!parsedArgs.ok) {
@@ -114,12 +156,37 @@ async function runInit(args: string[]): Promise<number> {
     return 1;
   }
 
-  const result = await initProject({ fs: new FsNode(), git: new GitCli() }, process.cwd(), {
+  const fs = new FsNode();
+  const git = new GitCli();
+  const result = await initProject({ fs, git }, process.cwd(), {
     checks: parsedArgs.checks,
   });
   if (!result.ok) {
     process.stderr.write(`Error: ${result.message}\n`);
     return 1;
+  }
+
+  const skipDecision = await resolveSettingsSkip(
+    fs,
+    git,
+    result.root,
+    parsedArgs.checks.length > 0,
+  );
+  if (!skipDecision.ok) {
+    process.stderr.write(`Error: ${skipDecision.message}\n`);
+    return 1;
+  }
+
+  let settingsLine: string;
+  if (skipDecision.skip) {
+    settingsLine = "  preserved .claude/settings.json (skipped: active story on task branch)";
+  } else {
+    const settings = await ensureClaudeSettings(fs, result.root);
+    if (!settings.ok) {
+      process.stderr.write(`Error: ${settings.message}\n`);
+      return 1;
+    }
+    settingsLine = `  ${settings.status} ${settings.path}`;
   }
 
   const lines = [`Initialized LoomCode at ${result.root}`];
@@ -132,6 +199,7 @@ async function runInit(args: string[]): Promise<number> {
   for (const path of result.updated) {
     lines.push(`  updated ${path}`);
   }
+  lines.push(settingsLine);
   for (const check of result.recordedChecks) {
     lines.push(`  recorded check ${check.name} (${check.kind}): ${check.command}`);
   }
@@ -436,8 +504,9 @@ async function runPr(args: string[]): Promise<number> {
   try {
     notes = await readNotes(parsedArgs.notesFile);
   } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    process.stderr.write(`Error: Cannot read notes from ${parsedArgs.notesFile}: ${detail}\n`);
+    process.stderr.write(
+      `Error: Cannot read notes from ${parsedArgs.notesFile}: ${errorDetail(error)}\n`,
+    );
     return 1;
   }
 
@@ -572,7 +641,6 @@ async function main(argv: string[]): Promise<number> {
 try {
   process.exitCode = await main(process.argv.slice(2));
 } catch (error) {
-  const detail = error instanceof Error ? error.message : String(error);
-  process.stderr.write(`Error: ${detail}\n`);
+  process.stderr.write(`Error: ${errorDetail(error)}\n`);
   process.exitCode = 1;
 }
