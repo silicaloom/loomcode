@@ -48,9 +48,9 @@ changes strictly within the planning/init allowlist (`docs/requirements.md`,
 `.gitignore`, `.claude/settings.json`). It bundles those allowlisted edits with
 `loomcode.approvals.json` into one `loomcode/approval` pull request, updates an
 existing open approval pull request before merging, rolls local changes back if
-a pre-push step fails, and fails closed on any change outside the allowlist or
-on new local edits alongside a pending approval branch. `docs/backlog.md` is
-not approval-locked.
+any step before the push completes fails, and fails closed on any change
+outside the allowlist or on new local edits alongside a pending approval
+branch. `docs/backlog.md` is not approval-locked.
 
 ## `loomcode verify` CLI
 

@@ -15,7 +15,7 @@ export interface GitCommit {
   message: string;
 }
 
-export type WorkingTreeChangeKind = "modified" | "deleted" | "untracked" | "conflicted";
+export type WorkingTreeChangeKind = "modified" | "deleted" | "untracked" | "added" | "conflicted";
 
 export interface WorkingTreeChange {
   path: string;

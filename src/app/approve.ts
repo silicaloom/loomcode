@@ -65,6 +65,7 @@ export type ApproveResult = ApproveSuccess | ApprovalFailure;
 export const APPROVAL_BRANCH = "loomcode/approval";
 
 const CONFIG_FILE = "loomcode.config.json";
+const APPROVAL_TARGET_PATHS = new Set<string>(APPROVAL_TARGETS);
 const APPROVAL_COMMIT_MESSAGE = "chore: record LoomCode approval";
 const APPROVAL_PR_TITLE = "chore: record LoomCode approval";
 const APPROVAL_PR_BODY =
@@ -479,6 +480,7 @@ type ReconciledApprovalBranch =
       status: "ready";
       createdLocalApprovalBranch: boolean;
       reusedPendingBranch: boolean;
+      changedPaths: string[];
       warnings: string[];
     };
 
@@ -621,6 +623,7 @@ async function reconcileApprovalBranch(
     status: "ready",
     createdLocalApprovalBranch: prepared.createdLocalApprovalBranch,
     reusedPendingBranch: prepared.reusedPendingBranch,
+    changedPaths: prepared.changedPaths,
     warnings,
   };
 }
@@ -634,32 +637,41 @@ async function preparePendingApprovalBranch(
   pendingLocalBranch: string | null,
   pendingRemoteBranch: string | null,
 ): Promise<
-  { ok: true; createdLocalApprovalBranch: boolean; reusedPendingBranch: boolean } | ApprovalFailure
+  | {
+      ok: true;
+      createdLocalApprovalBranch: boolean;
+      reusedPendingBranch: boolean;
+      changedPaths: string[];
+    }
+  | ApprovalFailure
 > {
   let createdLocalApprovalBranch = false;
   let reusedPendingBranch = false;
+  let changedPaths: string[] = [];
   try {
     if (pendingLocalBranch !== null && pendingRemoteBranch !== null) {
       if (pendingLocalBranch === pendingRemoteBranch) {
-        const invalid = await inspectPendingApprovalBranch(
+        const inspection = await inspectPendingApprovalBranch(
           git,
           root,
           baseHead,
           pendingLocalBranch,
           `local branch '${APPROVAL_BRANCH}'`,
         );
-        if (invalid !== null) return { ok: false, message: invalid };
+        if (!inspection.ok) return { ok: false, message: inspection.message };
+        changedPaths = inspection.changedPaths;
         await git.switchBranch(root, APPROVAL_BRANCH);
         reusedPendingBranch = true;
       } else if (await git.isAncestor(root, pendingLocalBranch, pendingRemoteBranch)) {
-        const invalid = await inspectPendingApprovalBranch(
+        const inspection = await inspectPendingApprovalBranch(
           git,
           root,
           baseHead,
           pendingRemoteBranch,
           `remote branch '${remoteName}/${APPROVAL_BRANCH}'`,
         );
-        if (invalid !== null) return { ok: false, message: invalid };
+        if (!inspection.ok) return { ok: false, message: inspection.message };
+        changedPaths = inspection.changedPaths;
         try {
           await git.deleteLocalBranch(root, APPROVAL_BRANCH);
         } catch (error) {
@@ -697,14 +709,15 @@ async function preparePendingApprovalBranch(
         createdLocalApprovalBranch = true;
         reusedPendingBranch = true;
       } else if (await git.isAncestor(root, pendingRemoteBranch, pendingLocalBranch)) {
-        const invalid = await inspectPendingApprovalBranch(
+        const inspection = await inspectPendingApprovalBranch(
           git,
           root,
           baseHead,
           pendingLocalBranch,
           `local branch '${APPROVAL_BRANCH}'`,
         );
-        if (invalid !== null) return { ok: false, message: invalid };
+        if (!inspection.ok) return { ok: false, message: inspection.message };
+        changedPaths = inspection.changedPaths;
         await git.switchBranch(root, APPROVAL_BRANCH);
         reusedPendingBranch = true;
       } else {
@@ -716,25 +729,27 @@ async function preparePendingApprovalBranch(
         };
       }
     } else if (pendingLocalBranch !== null) {
-      const invalid = await inspectPendingApprovalBranch(
+      const inspection = await inspectPendingApprovalBranch(
         git,
         root,
         baseHead,
         pendingLocalBranch,
         `local branch '${APPROVAL_BRANCH}'`,
       );
-      if (invalid !== null) return { ok: false, message: invalid };
+      if (!inspection.ok) return { ok: false, message: inspection.message };
+      changedPaths = inspection.changedPaths;
       await git.switchBranch(root, APPROVAL_BRANCH);
       reusedPendingBranch = true;
     } else if (pendingRemoteBranch !== null) {
-      const invalid = await inspectPendingApprovalBranch(
+      const inspection = await inspectPendingApprovalBranch(
         git,
         root,
         baseHead,
         pendingRemoteBranch,
         `remote branch '${remoteName}/${APPROVAL_BRANCH}'`,
       );
-      if (invalid !== null) return { ok: false, message: invalid };
+      if (!inspection.ok) return { ok: false, message: inspection.message };
+      changedPaths = inspection.changedPaths;
       await git.createAndSwitchBranch(
         root,
         APPROVAL_BRANCH,
@@ -752,7 +767,7 @@ async function preparePendingApprovalBranch(
       message: `Failed to prepare approval branch '${APPROVAL_BRANCH}': ${errorDetail(error)}`,
     };
   }
-  return { ok: true, createdLocalApprovalBranch, reusedPendingBranch };
+  return { ok: true, createdLocalApprovalBranch, reusedPendingBranch, changedPaths };
 }
 
 interface CommitApprovalInput {
@@ -1185,20 +1200,31 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
     };
   }
 
-  if (branchState.reusedPendingBranch) {
+  if (
+    branchState.reusedPendingBranch &&
+    branchState.changedPaths.some((path) => APPROVAL_TARGET_PATHS.has(path))
+  ) {
     const recomputed = await prepareApprovalRecord(fs, git, root, {
       allowLocalChanges: false,
       changedPaths: new Set<string>(),
     });
     if (!recomputed.ok) {
+      const problems: string[] = [];
       const switchBackError = await returnToBaseBranch(git, root, baseBranch);
+      if (switchBackError !== null) {
+        problems.push(`returning to ${baseBranch} failed: ${switchBackError}`);
+      } else if (branchState.createdLocalApprovalBranch) {
+        try {
+          await git.deleteLocalBranch(root, APPROVAL_BRANCH);
+        } catch (error) {
+          problems.push(`deleting local ${APPROVAL_BRANCH} failed: ${errorDetail(error)}`);
+        }
+      }
       return {
         ok: false,
         message:
           recomputed.message +
-          (switchBackError === null
-            ? ""
-            : ` Returning to ${baseBranch} failed: ${switchBackError}.`),
+          (problems.length === 0 ? "" : ` Cleanup issues: ${problems.join("; ")}.`),
       };
     }
     record = recomputed.record;
@@ -1317,27 +1343,39 @@ async function inspectLandedApproval(
   }
 }
 
+type PendingBranchInspection =
+  { ok: true; changedPaths: string[] } | { ok: false; message: string };
+
 async function inspectPendingApprovalBranch(
   git: GitPort,
   root: string,
   baseHead: string,
   headSha: string,
   label: string,
-): Promise<string | null> {
+): Promise<PendingBranchInspection> {
   let paths: string[];
   try {
     paths = await git.getChangedPaths(root, baseHead, headSha);
   } catch (error) {
-    return `Cannot inspect pending ${label} before merging: ${errorDetail(error)}`;
+    return {
+      ok: false,
+      message: `Cannot inspect pending ${label} before merging: ${errorDetail(error)}`,
+    };
   }
   const validation = validatePendingApprovalPaths(paths);
   if (!validation.ok) {
     if (validation.reason === "empty") {
-      return `Refusing to merge pending ${label}: it does not change any allowlisted path or ${APPROVAL_FILE}. Delete the pending approval branch and re-run /loomcode:approve.`;
+      return {
+        ok: false,
+        message: `Refusing to merge pending ${label}: it does not change any allowlisted path or ${APPROVAL_FILE}. Delete the pending approval branch and re-run /loomcode:approve.`,
+      };
     }
-    return `Refusing to merge pending ${label}: it contains changes outside the approval allowlist (${validation.paths.join(", ")}). Delete the pending approval branch or restore it to allowlisted changes and ${APPROVAL_FILE}, then re-run /loomcode:approve.`;
+    return {
+      ok: false,
+      message: `Refusing to merge pending ${label}: it contains changes outside the approval allowlist (${validation.paths.join(", ")}). Delete the pending approval branch or restore it to allowlisted changes and ${APPROVAL_FILE}, then re-run /loomcode:approve.`,
+    };
   }
-  return null;
+  return { ok: true, changedPaths: paths };
 }
 
 async function restoreLocalBranch(

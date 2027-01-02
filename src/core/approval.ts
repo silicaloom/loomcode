@@ -17,7 +17,6 @@ export const APPROVAL_BUNDLE_PATHS = [
 ] as const;
 
 export type ApprovalTarget = (typeof APPROVAL_TARGETS)[number];
-export type ApprovalBundlePath = (typeof APPROVAL_BUNDLE_PATHS)[number];
 export type ApprovalStatus = "draft" | "approved" | "stale";
 export type ApprovalContents = Record<ApprovalTarget, string | null>;
 export type PendingApprovalPathsValidation =

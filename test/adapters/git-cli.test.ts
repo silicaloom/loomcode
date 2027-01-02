@@ -169,6 +169,9 @@ describe("adapters/git-cli", () => {
     await writeFile(join(dir, "tracked.txt"), "modified\n");
     await writeFile(join(dir, "staged.txt"), "staged\n");
     assert.equal((await runGit(["add", "staged.txt"], dir)).code, 0);
+    await writeFile(join(dir, "staged-deleted.txt"), "gone\n");
+    assert.equal((await runGit(["add", "staged-deleted.txt"], dir)).code, 0);
+    await rm(join(dir, "staged-deleted.txt"));
     await rm(join(dir, "deleted.txt"));
     await writeFile(join(dir, "untracked.txt"), "untracked\n");
     await writeFile(join(dir, "a b.txt"), "spaced\n");
@@ -177,7 +180,8 @@ describe("adapters/git-cli", () => {
     const changes = await git.getWorkingTreeChanges(dir);
     const byPath = new Map(changes.map((change) => [change.path, change.kind]));
     assert.equal(byPath.get("tracked.txt"), "modified");
-    assert.equal(byPath.get("staged.txt"), "untracked");
+    assert.equal(byPath.get("staged.txt"), "added");
+    assert.equal(byPath.get("staged-deleted.txt"), "added");
     assert.equal(byPath.get("deleted.txt"), "deleted");
     assert.equal(byPath.get("untracked.txt"), "untracked");
     assert.equal(byPath.get("a b.txt"), "untracked");

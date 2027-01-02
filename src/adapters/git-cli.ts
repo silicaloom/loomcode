@@ -87,8 +87,11 @@ function classifyWorkingTreeCode(code: string): WorkingTreeChangeKind {
   if (CONFLICT_CODES.has(code)) {
     return "conflicted";
   }
-  if (code === "??" || code[0] === "A") {
+  if (code === "??") {
     return "untracked";
+  }
+  if (code[0] === "A") {
+    return "added";
   }
   if (code[0] === "D" || code[1] === "D") {
     return "deleted";

@@ -96,9 +96,16 @@ one-step approval bundling of allowlisted local planning/config/init changes.
   `GitHubPort.updatePullRequest` with the same deterministic title and body
   before merging with `--merge --match-head-commit`. When a pending branch is
   reused without local edits, the approval record is recomputed from the
-  checked-out pending branch content before the commit stage, so retrying a
-  bundled approval PR keeps the draft content and its matching 3-key record
-  instead of hashing the older base-branch files.
+  checked-out pending branch content before the commit stage only when the
+  pending branch changed an approval target, so retrying a bundled approval PR
+  keeps the draft content and its matching 3-key record instead of hashing the
+  older base-branch files. A pending branch that changed only non-target
+  allowlisted files or `loomcode.approvals.json` keeps the record prepared from
+  current base-branch content, so a concurrent base advance on a locked target
+  does not become a post-merge stale approval. If that recomputation fails
+  after switching to a newly created local copy of a remote-only pending
+  branch, approve returns to the base branch, deletes the new local branch,
+  and reports cleanup problems.
 - `inspectPendingApprovalBranch` uses `validatePendingApprovalPaths` before
   reusing or merging a pending local or remote branch, refusing extra paths
   and empty diffs.
@@ -371,8 +378,9 @@ approval`), and merges it with an explicit merge commit matched to the exact
   verify `gh` command arguments, output parsing, repository URL matching,
   cross-repository filtering, duplicate rejection, exact NUL-delimited
   `getChangedPaths` including whitespace paths and submodule changes under
-  diff config, NUL-delimited `getWorkingTreeChanges` kinds including conflicts,
-  multi-path `commitPaths`, `forceSwitchBranch`, repository slug parsing, and
+  diff config, NUL-delimited `getWorkingTreeChanges` kinds including staged
+  additions, deletions, and conflicts, multi-path `commitPaths`,
+  `forceSwitchBranch`, repository slug parsing, and
   failure handling. Hook tests
   invoke the entrypoint as a subprocess
   with stdin JSON plus pure guard tests covering case variants, multiple path

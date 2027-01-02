@@ -907,6 +907,68 @@ describe("app/approve", () => {
     assert.equal(git.refs.has(`refs/remotes/origin/${APPROVAL_BRANCH}`), false);
   });
 
+  it("keeps current base approval hashes when a reused pending branch did not change locked targets", async () => {
+    const { fs, git, github, deps } = setup({
+      contents: { "docs/requirements.md": "# Requirements current\n" },
+      refs: { "refs/remotes/origin/loomcode/approval": "pending-sha" },
+      changedPaths: { "base-sha...pending-sha": [APPROVAL_FILE] },
+    });
+    const createAndSwitch = git.createAndSwitchBranch.bind(git);
+    git.createAndSwitchBranch = async (cwd, branch, startRef) => {
+      await createAndSwitch(cwd, branch, startRef);
+      fs.seedFile(`${ROOT}/docs/requirements.md`, "# Requirements old\n");
+    };
+    const merge = github.mergePullRequest.bind(github);
+    github.mergePullRequest = async (cwd, input) => {
+      await merge(cwd, input);
+      fs.seedFile(`${ROOT}/docs/requirements.md`, "# Requirements current\n");
+    };
+
+    const result = await approveProject(deps, ROOT);
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    assert.equal(result.merged, true);
+    assert.equal(
+      fs.file(`${ROOT}/${APPROVAL_FILE}`),
+      expectedRecordText({ "docs/requirements.md": "# Requirements current\n" }),
+    );
+  });
+
+  it("cleans up a newly created local branch when pending record recomputation fails", async () => {
+    const makeFixture = () => {
+      const fixture = setup({
+        refs: { "refs/remotes/origin/loomcode/approval": "pending-sha" },
+        changedPaths: { "base-sha...pending-sha": [APPROVAL_FILE, "docs/requirements.md"] },
+      });
+      const createAndSwitch = fixture.git.createAndSwitchBranch.bind(fixture.git);
+      fixture.git.createAndSwitchBranch = async (cwd, branch, startRef) => {
+        await createAndSwitch(cwd, branch, startRef);
+        fixture.fs.removeFile(`${ROOT}/docs/requirements.md`);
+      };
+      return fixture;
+    };
+
+    const clean = makeFixture();
+    const result = await approveProject(clean.deps, ROOT);
+    assert.equal(result.ok, false);
+    if (result.ok) return;
+    assert.match(result.message, /Cannot approve: missing required file docs\/requirements\.md/);
+    assert.equal(result.message.includes("Cleanup issues"), false);
+    assert.equal(clean.git.currentBranch, "release/v0.1.0");
+    assert.equal(clean.git.refs.has(`refs/heads/${APPROVAL_BRANCH}`), false);
+    assert.deepEqual(clean.git.calls.deleteLocalBranch, [{ cwd: ROOT, branch: APPROVAL_BRANCH }]);
+
+    const blocked = makeFixture();
+    blocked.git.deleteBranchError = "branch locked";
+    const blockedResult = await approveProject(blocked.deps, ROOT);
+    assert.equal(blockedResult.ok, false);
+    if (blockedResult.ok) return;
+    assert.match(
+      blockedResult.message,
+      /Cleanup issues: deleting local loomcode\/approval failed: branch locked\./,
+    );
+  });
+
   it("fails cleanly when the approval branch cannot be prepared or returned from", async () => {
     const prepare = setup();
     prepare.git.createAndSwitchError = "branch lock";
