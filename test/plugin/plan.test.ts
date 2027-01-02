@@ -82,7 +82,10 @@ describe("plan command and skill", () => {
       "references/architecture-template.md",
       "references/backlog-template.md",
     ]) {
-      assert.ok(skill.includes(template), `plan skill should reference ${template}`);
+      assert.ok(
+        skill.includes(`\${CLAUDE_PLUGIN_ROOT}/skills/plan/${template}`),
+        `plan skill should reference ${template} under the plugin root`,
+      );
     }
 
     const requirements = await read("skills/plan/references/requirements-template.md");
