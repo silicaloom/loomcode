@@ -1,15 +1,17 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
-  completedStoryIds,
+  completedStoryIdsFromMergedPullRequests,
   createEmptyState,
   parseBacklog,
   parseState,
-  parseStoryTrailers,
   selectCompletionBaseTag,
   selectNextStory,
   serializeState,
+  storyIdFromTaskBranch,
   storyTaskBranchName,
+  validateMergedPullRequests,
+  type MergedPullRequestRecord,
 } from "../../src/core/state.ts";
 
 const TABLE_5 = `# Backlog
@@ -126,77 +128,110 @@ describe("core/state parseBacklog", () => {
   });
 });
 
-describe("core/state story progress", () => {
-  it("parses single and multiple LoomCode-Story trailers", () => {
-    assert.deepEqual(
-      parseStoryTrailers(
-        "feat: merge story\n\nLoomCode-Story: 5\n\nCo-Authored-By: X <x@example.com>",
-      ),
-      { ok: true, storyIds: [5] },
+describe("core/state merged pull request completion", () => {
+  const MERGE_SHA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const MERGE2_SHA = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+  const MERGE3_SHA = "cccccccccccccccccccccccccccccccccccccccc";
+
+  function record(overrides: Partial<MergedPullRequestRecord> = {}): MergedPullRequestRecord {
+    return {
+      number: 1,
+      url: "https://github.com/acme/loomcode/pull/1",
+      headRefName: "task/1-walking-skeleton",
+      baseRefName: "release/v0.1.0",
+      isCrossRepository: false,
+      mergeCommitOid: MERGE_SHA,
+      ...overrides,
+    };
+  }
+
+  it("extracts story IDs from task branches only", () => {
+    assert.equal(storyIdFromTaskBranch("task/1-walking-skeleton"), 1);
+    assert.equal(storyIdFromTaskBranch("task/18-exact-sha-merge"), 18);
+    assert.equal(storyIdFromTaskBranch("task/9007199254740991-slug"), 9007199254740991);
+    assert.equal(storyIdFromTaskBranch("task/0-slug"), null);
+    assert.equal(storyIdFromTaskBranch("task/01-slug"), null);
+    assert.equal(storyIdFromTaskBranch("task/x-slug"), null);
+    assert.equal(storyIdFromTaskBranch("task/-slug"), null);
+    assert.equal(storyIdFromTaskBranch("feature/1-slug"), null);
+    assert.equal(storyIdFromTaskBranch("task/9007199254740992-slug"), null);
+    assert.equal(storyIdFromTaskBranch("main"), null);
+  });
+
+  it("validates merged pull request records and ignores non-task heads", () => {
+    const validated = validateMergedPullRequests(
+      [
+        record(),
+        record({
+          number: 2,
+          url: "https://github.com/acme/loomcode/pull/2",
+          headRefName: "task/1-walking-skeleton-follow-up",
+          mergeCommitOid: MERGE2_SHA,
+        }),
+        record({
+          number: 3,
+          url: "https://github.com/acme/loomcode/pull/3",
+          headRefName: "docs/release-notes",
+          mergeCommitOid: MERGE3_SHA,
+        }),
+      ],
+      "release/v0.1.0",
     );
-    assert.deepEqual(
-      parseStoryTrailers(
-        "Merge pull request #9\n\nLoomCode-Story: 5\nloomcode-story: 3\nCo-Authored-By: X <x@example.com>",
-      ),
-      { ok: true, storyIds: [5, 3] },
-    );
-    assert.deepEqual(parseStoryTrailers("feat: no trailer\n\nLoomCode-Story: 5 extra"), {
-      ok: false,
-      error: "Invalid LoomCode-Story trailer value '5 extra'.",
-    });
-    assert.deepEqual(parseStoryTrailers("feat: no trailer"), { ok: true, storyIds: [] });
-    assert.deepEqual(
-      parseStoryTrailers(
-        "Merge pull request #12\n\nThe PR body quotes LoomCode-Story: nope in prose.\nLoomCode-Story: 9 is also prose.",
-      ),
-      { ok: true, storyIds: [] },
-    );
-    assert.deepEqual(
-      parseStoryTrailers(
-        "Merge pull request #13\n\nTrailer paragraph follows.\n\nLoomCode-Story: 4\nCo-Authored-By: X <x@example.com>",
-      ),
-      { ok: true, storyIds: [4] },
-    );
-    assert.deepEqual(parseStoryTrailers("Merge pull request #14\n\nExample:\nLoomCode-Story: 7"), {
+    assert.deepEqual(validated, {
       ok: true,
-      storyIds: [],
-    });
-    assert.deepEqual(
-      parseStoryTrailers("Merge pull request #15\n\nLoomCode-Story: 5\nChange-Id: I123\nFixes: #7"),
-      { ok: true, storyIds: [5] },
-    );
-    assert.deepEqual(parseStoryTrailers("Merge\n\nLoomCode-Story: 5\n  continued"), {
-      ok: false,
-      error: "Invalid LoomCode-Story trailer value '5 continued'.",
+      candidates: [
+        { storyId: 1, mergeCommitOid: MERGE_SHA },
+        { storyId: 1, mergeCommitOid: MERGE2_SHA },
+      ],
     });
   });
 
-  it("derives completed stories only from merge commits", () => {
-    const commits = [
-      { sha: "a", parents: ["r"], message: "feat: direct\n\nLoomCode-Story: 1" },
-      {
-        sha: "b",
-        parents: ["a", "x"],
-        message: "Merge story 2\n\nLoomCode-Story: 2",
-      },
-      {
-        sha: "c",
-        parents: ["b", "y"],
-        message: "Merge stories 5 and 3\n\nLoomCode-Story: 5\nLoomCode-Story: 3",
-      },
-      {
-        sha: "d",
-        parents: ["c", "z"],
-        message: "Merge story 2 again\n\nLoomCode-Story: 2",
-      },
+  it("fails closed on malformed, cross-repository, wrong-base, and missing merge commit records", () => {
+    const cases: Array<[unknown, RegExp]> = [
+      [null, /object/i],
+      [record({ number: 0 }), /number/i],
+      [record({ number: 1.5 }), /number/i],
+      [record({ url: "" }), /url/i],
+      [record({ headRefName: "" }), /head branch/i],
+      [record({ baseRefName: "" }), /base branch/i],
+      [record({ isCrossRepository: true }), /cross-repository/i],
+      [record({ isCrossRepository: "false" as unknown as boolean }), /cross-repository/i],
+      [record({ baseRefName: "main" }), /base branch.*main.*release\/v0\.1\.0/i],
+      [record({ mergeCommitOid: null }), /merge commit/i],
+      [record({ mergeCommitOid: "abc" }), /merge commit/i],
+      [record({ mergeCommitOid: MERGE_SHA.toUpperCase() }), /merge commit/i],
+      [
+        record({
+          number: 1,
+          headRefName: "not-a-task-branch",
+          isCrossRepository: true,
+        }),
+        /cross-repository/i,
+      ],
     ];
-    assert.deepEqual(completedStoryIds(commits), { ok: true, completedIds: [2, 3, 5] });
+    for (const [input, expected] of cases) {
+      const validated = validateMergedPullRequests(
+        [input as MergedPullRequestRecord],
+        "release/v0.1.0",
+      );
+      assert.equal(validated.ok, false, String(expected));
+      assert.match(validated.ok ? "" : validated.error, expected);
+    }
+  });
 
-    const invalid = completedStoryIds([
-      { sha: "deadbeef", parents: ["a", "b"], message: "Merge\n\nLoomCode-Story: nope" },
-    ]);
-    assert.equal(invalid.ok, false);
-    assert.match(invalid.ok ? "" : invalid.error, /deadbeef.*invalid LoomCode-Story trailer/i);
+  it("deduplicates and sorts completed story IDs from eligible merge commits", () => {
+    const candidates = [
+      { storyId: 5, mergeCommitOid: MERGE_SHA },
+      { storyId: 2, mergeCommitOid: MERGE2_SHA },
+      { storyId: 5, mergeCommitOid: MERGE3_SHA },
+      { storyId: 3, mergeCommitOid: MERGE_SHA },
+    ];
+    assert.deepEqual(
+      completedStoryIdsFromMergedPullRequests(candidates, [MERGE_SHA, MERGE2_SHA]),
+      [2, 3, 5],
+    );
+    assert.deepEqual(completedStoryIdsFromMergedPullRequests(candidates, []), []);
+    assert.deepEqual(completedStoryIdsFromMergedPullRequests([], [MERGE_SHA]), []);
   });
 
   it("selects the completion base tag fail-closed", () => {

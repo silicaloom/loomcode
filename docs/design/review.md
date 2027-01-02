@@ -19,8 +19,13 @@ round as a story PR comment, and running the bounded multi-round review loop.
   through `GitHubPort` (`addPullRequestComment`), failing closed on GitHub
   errors; the reviewer output contract narrows to `verdict` and `findings`; the
   three-round limit, PASS-ends-loop rule, and prior-round findings in later
-  packets are enforced; and `loomcode story --abort` provides recovery. Merge
-  remains Story 18 and release remains Stories 19-20.
+  packets are enforced; and `loomcode story --abort` provides recovery.
+  Story 18 implements `app/merge` (`loomcode merge`), which consumes the latest
+  recorded review verdict through the shared `validateReviewVerdictEvidence`
+  rule, requires zero blocking findings with a PASS verdict bound to the
+  current HEAD and config hash, requires verification and PR head SHA to equal
+  that reviewed commit, and merges with explicit exact-SHA matching; release
+  remains Stories 19-20.
 - Story 12 owns the shared protected-path diff guard and the release-base
   planning context snapshots (see "Protected diff guard and release-base
   context" below).
@@ -28,7 +33,9 @@ round as a story PR comment, and running the bounded multi-round review loop.
   round, invoke `loomcode:reviewer` with a neutral prompt pointing only at the
   fixed packet files, then report the recorded verdict and findings via
   `loomcode review --status`. The skill never writes `.loomcode/` itself and
-  never fabricates a verdict when the hook did not record one.
+  never fabricates a verdict when the hook did not record one. A PASS verdict
+  hands off to `loomcode merge`; merge requires zero blocking findings and
+  verdict == verification == PR head SHA.
 - Self-hosting bootstrap: Story 11 introduces `loomcode:reviewer` and the
   `SubagentStop` hook, so its own review round cannot be captured by the new
   hook before the plugin is reloaded. Per R9.1 its own review evidence is
@@ -236,11 +243,18 @@ verify`, `loomcode push`, `loomcode pr`, and the next `loomcode review`
   PASS for the current PR head, the skill stops for the developer to decide
   (for example abort with `loomcode story --abort`). If no valid verdict was
   recorded it shows the error and stops rather than retrying, guessing, or
-  editing evidence. Merge and release remain later steps.
+  editing evidence. The PASS verdict hands off to `loomcode merge` (Story 18);
+  release remains Stories 19-20 or a separate developer step.
+- `app/review` exports `loadRecordedReviews` so `app/merge` strictly loads and
+  validates every recorded review evidence file with the same directory,
+  parsing, story, and round checks as review status, and then binds the latest
+  verdict to the current HEAD and config hash with
+  `validateReviewVerdictEvidence`.
 - Docs updated with the behavior: this note, `docs/design/evidence.md` (review
   verdict schema is now implemented here), `docs/design/story.md` (skill flow
-  continues to the review loop and `loomcode story --abort`), `README.md`, and
-  `.claude/CLAUDE.md` (hook entrypoint list).
+  continues to the review loop, `loomcode merge`, and `loomcode story --abort`),
+  `docs/design/merge.md`, `README.md`, and `.claude/CLAUDE.md` (hook entrypoint
+  list).
 
 ## CLI and tests
 

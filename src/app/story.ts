@@ -1,8 +1,6 @@
 import type { LoomCodeConfig } from "../core/config.ts";
 import {
-  completedStoryIds,
   parseBacklog,
-  selectCompletionBaseTag,
   selectNextStory,
   storyTaskBranchName,
   type ActiveStoryState,
@@ -18,19 +16,22 @@ import {
 } from "../core/version.ts";
 import type { FsPort } from "../ports/fs.ts";
 import type { GitPort, GitTag } from "../ports/git.ts";
+import type { GitHubPort } from "../ports/github.ts";
 import { checkApproval } from "./approve.ts";
 import { errorDetail } from "./errors.ts";
-import { selectGitHubRemote } from "./github-remote.ts";
+import { resolveGitHubRepository, selectGitHubRemote } from "./github-remote.ts";
 import {
   readRequiredFile,
   readState as readStateFile,
   writeState as writeStateFile,
 } from "./state-file.ts";
+import { deriveCompletedStories } from "./story-completion.ts";
 import { loadProjectConfig } from "./story-gate.ts";
 
 export interface StoryDeps {
   fs: FsPort;
   git: GitPort;
+  github: GitHubPort;
 }
 
 export interface StoryOptions {
@@ -142,55 +143,26 @@ async function loadTargetInputs(
 }
 
 async function findNextStory(
-  git: GitPort,
+  deps: StoryDeps,
   root: string,
+  remote: string,
+  repository: string,
+  baseBranch: string,
   releaseHead: string,
   tags: GitTag[],
   stories: BacklogStory[],
-  versionTagNames: string[],
 ): Promise<{ ok: true; result: NextStoryResult } | StoryFailure> {
-  const tagCommits = new Map(tags.map((tag) => [tag.name, tag.commit]));
-  const reachableVersionTags: string[] = [];
-  for (const tag of tags) {
-    if (!isVersionTag(tag.name)) continue;
-    if (tag.commit === releaseHead) {
-      reachableVersionTags.push(tag.name);
-      continue;
-    }
-    let reachable: boolean;
-    try {
-      reachable = await git.isAncestor(root, tag.commit, releaseHead);
-    } catch (error) {
-      return fail(`Cannot check whether tag ${tag.name} is reachable: ${errorDetail(error)}`);
-    }
-    if (reachable) {
-      reachableVersionTags.push(tag.name);
-    }
+  const derived = await deriveCompletedStories(
+    { git: deps.git, github: deps.github },
+    { root, remote, repository, baseBranch, baseHead: releaseHead, tags },
+  );
+  if (!derived.ok) {
+    return fail(`Cannot derive story progress: ${derived.message}`);
   }
-  const baseSelection = selectCompletionBaseTag(versionTagNames, reachableVersionTags);
-  if (!baseSelection.ok) {
-    return fail(`Cannot derive story progress: ${baseSelection.error}`);
-  }
-  const baseCommit =
-    baseSelection.baseTag === null ? undefined : tagCommits.get(baseSelection.baseTag);
-  if (baseSelection.baseTag !== null && baseCommit === undefined) {
-    return fail(`Cannot resolve commit for tag ${baseSelection.baseTag}.`);
-  }
-
-  let commits;
-  try {
-    commits = await git.getFirstParentCommits(root, releaseHead, baseCommit);
-  } catch (error) {
-    return fail(`Cannot derive story progress from Git history: ${errorDetail(error)}`);
-  }
-  const completed = completedStoryIds(commits);
-  if (!completed.ok) {
-    return fail(`Cannot derive story progress from Git history: ${completed.error}`);
-  }
-  const nextStory = selectNextStory(stories, completed.completedIds);
+  const nextStory = selectNextStory(stories, derived.completedIds);
   return {
     ok: true,
-    result: { nextStory, completedStoryIds: completed.completedIds },
+    result: { nextStory, completedStoryIds: derived.completedIds },
   };
 }
 
@@ -390,11 +362,12 @@ export async function startStory(
   } catch (error) {
     return fail(`Cannot read Git remotes: ${errorDetail(error)}`);
   }
-  const selectedRemote = selectGitHubRemote(remotes);
+  const selectedRemote = resolveGitHubRepository(remotes);
   if (!selectedRemote.ok) {
-    return selectedRemote;
+    return fail(selectedRemote.message);
   }
   const remoteName = selectedRemote.remote.name;
+  const repository = selectedRemote.repository;
 
   try {
     await git.fetchRemote(root, remoteName);
@@ -492,12 +465,14 @@ export async function startStory(
   }
 
   const derived = await findNextStory(
-    git,
+    deps,
     root,
+    remoteName,
+    repository,
+    baseBranch,
     releaseHead,
     tags,
     loaded.inputs.stories,
-    versionTagNames,
   );
   if (!derived.ok) {
     return failAfterRestore(git, root, previousBranch, currentBranch, derived.message);

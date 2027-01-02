@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { after, afterEach, before, describe, it } from "node:test";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import {
@@ -9,10 +9,12 @@ import {
   type ApprovalTarget,
 } from "../../src/core/approval.ts";
 import { createDefaultConfig, serializeConfig } from "../../src/core/config.ts";
+import { installFakeGh } from "../helpers/fake-gh-install.ts";
 import { makeTempDir, removeTempDir, runGit, runProcess } from "../helpers/temp.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../..");
 const cliPath = join(repoRoot, "src/cli.ts");
+const fakeGhScript = join(repoRoot, "test/helpers/fake-gh.ts");
 const GITHUB_REMOTE = "https://github.com/acme/loomcode.git";
 
 const DEFAULT_BACKLOG = `# Backlog
@@ -25,8 +27,41 @@ const DEFAULT_BACKLOG = `# Backlog
 `;
 
 const dirs: string[] = [];
+let fakeGhBinDir: string | null = null;
+let originalPath: string | undefined;
+
+before(async () => {
+  originalPath = process.env.PATH;
+  const fakeGh = await installFakeGh();
+  fakeGhBinDir = fakeGh.binDir;
+  process.env.PATH = fakeGh.env.PATH;
+});
+
 afterEach(async () => {
+  delete process.env.FAKE_GH_FAIL;
+  delete process.env.FAKE_GH_FAIL_MODE;
+  delete process.env.FAKE_GH_FAIL_MESSAGE;
+  delete process.env.FAKE_GH_LIST_STDOUT;
+  delete process.env.FAKE_GH_VIEW_STDOUT;
+  delete process.env.FAKE_GH_CREATE_STDOUT;
   await Promise.all(dirs.splice(0).map(removeTempDir));
+});
+
+after(async () => {
+  delete process.env.FAKE_GH_FAIL;
+  delete process.env.FAKE_GH_FAIL_MODE;
+  delete process.env.FAKE_GH_FAIL_MESSAGE;
+  delete process.env.FAKE_GH_LIST_STDOUT;
+  delete process.env.FAKE_GH_VIEW_STDOUT;
+  delete process.env.FAKE_GH_CREATE_STDOUT;
+  if (originalPath === undefined) {
+    delete process.env.PATH;
+  } else {
+    process.env.PATH = originalPath;
+  }
+  if (fakeGhBinDir !== null) {
+    await removeTempDir(fakeGhBinDir);
+  }
 });
 
 async function configureIdentity(dir: string): Promise<void> {
@@ -86,23 +121,73 @@ async function pushReleaseBranch(dir: string, branch = "release/v0.1.0"): Promis
   assert.equal((await runGit(["push", "-q", "origin", branch], dir)).code, 0);
 }
 
-async function mergeStoryWithTrailers(
+async function mergeStoryPullRequest(
   dir: string,
-  branch: string,
-  trailers: string[],
-  extraText = "",
+  storyId: number,
+  baseBranch: string,
+  options: { message?: string } = {},
 ): Promise<void> {
-  assert.equal((await runGit(["checkout", "-q", branch], dir)).code, 0);
-  const feature = `feature-${trailers.join("-")}-${Date.now()}`;
-  assert.equal((await runGit(["checkout", "-q", "-b", feature], dir)).code, 0);
-  await writeFile(join(dir, `${feature}.txt`), `${feature}\n`);
+  const branch = `task/${storyId}-story-${storyId}`;
+  assert.equal((await runGit(["checkout", "-q", baseBranch], dir)).code, 0);
+  assert.equal((await runGit(["checkout", "-q", "-b", branch], dir)).code, 0);
+  await writeFile(join(dir, `story-${storyId}.txt`), `story ${storyId}\n`);
   assert.equal((await runGit(["add", "."], dir)).code, 0);
-  assert.equal((await runGit(["commit", "-q", "-m", `work on ${feature}`], dir)).code, 0);
-  assert.equal((await runGit(["checkout", "-q", branch], dir)).code, 0);
-  const message = `Merge pull request\n\n${trailers.map((id) => `LoomCode-Story: ${id}`).join("\n")}${extraText}`;
-  assert.equal((await runGit(["merge", "--no-ff", "-q", "-m", message, feature], dir)).code, 0);
-  assert.equal((await runGit(["push", "-q", "origin", branch], dir)).code, 0);
-  assert.equal((await runGit(["branch", "-D", feature], dir)).code, 0);
+  assert.equal(
+    (await runGit(["commit", "-q", "-m", options.message ?? `story ${storyId} work`], dir)).code,
+    0,
+  );
+  const head = (await runGit(["rev-parse", "HEAD"], dir)).stdout.trim();
+  assert.equal((await runGit(["push", "-q", "-u", "origin", branch], dir)).code, 0);
+
+  const created = await runProcess(
+    process.execPath,
+    [
+      fakeGhScript,
+      "pr",
+      "create",
+      "--repo",
+      "acme/loomcode",
+      "--base",
+      baseBranch,
+      "--head",
+      branch,
+      "--title",
+      `Story ${storyId}`,
+      "--body",
+      `Story ${storyId} PR body\n`,
+    ],
+    dir,
+  );
+  assert.equal(created.code, 0, created.stderr);
+  const url = created.stdout
+    .trim()
+    .split(/\s+/)
+    .find((token) => token.includes("/pull/"));
+  assert.ok(url !== undefined, `created PR URL in stdout: ${created.stdout}`);
+  const number = /\/(\d+)$/.exec(url)?.[1];
+  assert.ok(number !== undefined, `PR number in URL: ${url}`);
+
+  const merged = await runProcess(
+    process.execPath,
+    [
+      fakeGhScript,
+      "pr",
+      "merge",
+      number,
+      "--repo",
+      "acme/loomcode",
+      "--merge",
+      "--match-head-commit",
+      head,
+    ],
+    dir,
+  );
+  assert.equal(merged.code, 0, merged.stderr);
+
+  assert.equal((await runGit(["checkout", "-q", baseBranch], dir)).code, 0);
+  assert.equal((await runGit(["fetch", "-q", "origin"], dir)).code, 0);
+  assert.equal((await runGit(["merge", "-q", "--ff-only", `origin/${baseBranch}`], dir)).code, 0);
+  assert.equal((await runGit(["branch", "-D", branch], dir)).code, 0);
 }
 
 async function cloneOrigin(origin: string, branch: string): Promise<string> {
@@ -170,10 +255,11 @@ describe("cli story e2e", () => {
     assert.match(result.stdout, /Started story 1: Walking skeleton refined/);
   });
 
-  it("derives completion from merged trailer commits and clears a completed release run", async () => {
+  it("derives completion from merged story pull requests and clears a completed release run", async () => {
     const { dir } = await setupRepo();
     await pushReleaseBranch(dir);
-    await mergeStoryWithTrailers(dir, "release/v0.1.0", ["1", "2"]);
+    await mergeStoryPullRequest(dir, 1, "release/v0.1.0");
+    await mergeStoryPullRequest(dir, 2, "release/v0.1.0");
     const stateDir = join(dir, ".loomcode");
     await mkdir(stateDir, { recursive: true });
     await writeFile(
@@ -201,7 +287,7 @@ describe("cli story e2e", () => {
     assert.equal(state.activeStory.id, 3);
   });
 
-  it("ignores trailers on non-merge commits and reports all-complete", async () => {
+  it("ignores commit message trailers and reports all-complete", async () => {
     const { dir } = await setupRepo();
     await pushReleaseBranch(dir);
     assert.equal((await runGit(["checkout", "-q", "release/v0.1.0"], dir)).code, 0);
@@ -211,9 +297,9 @@ describe("cli story e2e", () => {
       (await runGit(["commit", "-q", "-m", "direct commit\n\nLoomCode-Story: 1"], dir)).code,
       0,
     );
-    await mergeStoryWithTrailers(dir, "release/v0.1.0", ["1"]);
-    await mergeStoryWithTrailers(dir, "release/v0.1.0", ["2"]);
-    await mergeStoryWithTrailers(dir, "release/v0.1.0", ["3"]);
+    await mergeStoryPullRequest(dir, 1, "release/v0.1.0");
+    await mergeStoryPullRequest(dir, 2, "release/v0.1.0");
+    await mergeStoryPullRequest(dir, 3, "release/v0.1.0");
 
     const result = await runCli(dir, "story");
     assert.equal(result.code, 0, result.stderr);
@@ -223,6 +309,116 @@ describe("cli story e2e", () => {
     );
     const branch = await runGit(["branch", "--show-current"], dir);
     assert.equal(branch.stdout.trim(), "release/v0.1.0");
+  });
+
+  it("ignores commit-message trailers when no merged pull requests exist", async () => {
+    const { dir } = await setupRepo();
+    await pushReleaseBranch(dir);
+    assert.equal((await runGit(["checkout", "-q", "release/v0.1.0"], dir)).code, 0);
+    assert.equal((await runGit(["checkout", "-q", "-b", "feature-trailer"], dir)).code, 0);
+    await writeFile(join(dir, "feature.txt"), "feature\n");
+    assert.equal((await runGit(["add", "."], dir)).code, 0);
+    assert.equal((await runGit(["commit", "-q", "-m", "feature work"], dir)).code, 0);
+    assert.equal((await runGit(["checkout", "-q", "release/v0.1.0"], dir)).code, 0);
+    assert.equal(
+      (
+        await runGit(
+          ["merge", "--no-ff", "-q", "-m", "Merge feature\n\nLoomCode-Story: 1", "feature-trailer"],
+          dir,
+        )
+      ).code,
+      0,
+    );
+    assert.equal((await runGit(["push", "-q", "origin", "release/v0.1.0"], dir)).code, 0);
+    assert.equal((await runGit(["branch", "-D", "feature-trailer"], dir)).code, 0);
+
+    const result = await runCli(dir, "story");
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stdout, /Started story 1: Walking skeleton/);
+    assert.match(result.stdout, /branch task\/1-walking-skeleton/);
+  });
+
+  it("fails closed when merged pull request listing fails or returns malformed records", async () => {
+    const githubDown = await setupRepo();
+    await pushReleaseBranch(githubDown.dir);
+    process.env.FAKE_GH_FAIL = "list";
+    const downResult = await runCli(githubDown.dir, "story");
+    assert.equal(downResult.code, 1);
+    assert.match(
+      downResult.stderr,
+      /cannot derive story progress.*fake gh simulated list failure/i,
+    );
+    assert.equal((await runGit(["branch", "--list", "task/*"], githubDown.dir)).stdout.trim(), "");
+    delete process.env.FAKE_GH_FAIL;
+
+    const nullMergeCommit = await setupRepo();
+    await pushReleaseBranch(nullMergeCommit.dir);
+    process.env.FAKE_GH_LIST_STDOUT = JSON.stringify([
+      {
+        number: 1,
+        url: "https://github.com/acme/loomcode/pull/1",
+        state: "MERGED",
+        headRefName: "task/1-walking-skeleton",
+        baseRefName: "release/v0.1.0",
+        isCrossRepository: false,
+        mergeCommit: null,
+      },
+    ]);
+    const nullResult = await runCli(nullMergeCommit.dir, "story");
+    assert.equal(nullResult.code, 1);
+    assert.match(nullResult.stderr, /merge commit/i);
+    assert.equal(
+      (await runGit(["branch", "--list", "task/*"], nullMergeCommit.dir)).stdout.trim(),
+      "",
+    );
+  });
+
+  it("fails closed on cross-repository completion data", async () => {
+    const { dir } = await setupRepo();
+    await pushReleaseBranch(dir);
+    process.env.FAKE_GH_LIST_STDOUT = JSON.stringify([
+      {
+        number: 1,
+        url: "https://github.com/acme/loomcode/pull/1",
+        state: "MERGED",
+        headRefName: "task/1-walking-skeleton",
+        baseRefName: "release/v0.1.0",
+        isCrossRepository: true,
+        mergeCommit: { oid: "a".repeat(40) },
+      },
+    ]);
+    const result = await runCli(dir, "story");
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /cross-repository/i);
+    assert.equal((await runGit(["branch", "--list", "task/*"], dir)).stdout.trim(), "");
+  });
+
+  it("ignores merged pull requests whose merge commit is not reachable from the release head", async () => {
+    const { dir } = await setupRepo();
+    await pushReleaseBranch(dir);
+    assert.equal((await runGit(["checkout", "-q", "-b", "side", "main"], dir)).code, 0);
+    await writeFile(join(dir, "side.txt"), "side\n");
+    assert.equal((await runGit(["add", "."], dir)).code, 0);
+    assert.equal((await runGit(["commit", "-q", "-m", "side work"], dir)).code, 0);
+    const sideSha = (await runGit(["rev-parse", "HEAD"], dir)).stdout.trim();
+    assert.equal((await runGit(["checkout", "-q", "main"], dir)).code, 0);
+    assert.equal((await runGit(["branch", "-D", "side"], dir)).code, 0);
+    process.env.FAKE_GH_LIST_STDOUT = JSON.stringify([
+      {
+        number: 1,
+        url: "https://github.com/acme/loomcode/pull/1",
+        state: "MERGED",
+        headRefName: "task/1-walking-skeleton",
+        baseRefName: "release/v0.1.0",
+        isCrossRepository: false,
+        mergeCommit: { oid: sideSha },
+      },
+    ]);
+
+    const result = await runCli(dir, "story");
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stdout, /Started story 1: Walking skeleton/);
+    assert.match(result.stdout, /branch task\/1-walking-skeleton/);
   });
 
   it("requires and validates the next version for a later release cycle", async () => {
@@ -267,7 +463,7 @@ describe("cli story e2e", () => {
   it("excludes prior release history before the highest reachable remote tag", async () => {
     const { dir, origin } = await setupRepo();
     await pushReleaseBranch(dir);
-    await mergeStoryWithTrailers(dir, "release/v0.1.0", ["1"]);
+    await mergeStoryPullRequest(dir, 1, "release/v0.1.0");
     assert.equal((await runGit(["tag", "v0.1.0"], dir)).code, 0);
     assert.equal((await runGit(["push", "-q", "origin", "v0.1.0"], dir)).code, 0);
     const remoteTags = await runGit(["ls-remote", "--tags", origin], dir);
@@ -299,7 +495,7 @@ describe("cli story e2e", () => {
   it("does not use local-only version tags as a progress base", async () => {
     const { dir } = await setupRepo();
     await pushReleaseBranch(dir);
-    await mergeStoryWithTrailers(dir, "release/v0.1.0", ["1"]);
+    await mergeStoryPullRequest(dir, 1, "release/v0.1.0");
     assert.equal((await runGit(["tag", "v0.2.0"], dir)).code, 0);
 
     const result = await runCli(dir, "story");
@@ -428,9 +624,9 @@ describe("cli story e2e", () => {
 
   it("reports all-complete without creating a release branch on a new cycle", async () => {
     const { dir, origin } = await setupRepo();
-    await mergeStoryWithTrailers(dir, "main", ["1"]);
-    await mergeStoryWithTrailers(dir, "main", ["2"]);
-    await mergeStoryWithTrailers(dir, "main", ["3"]);
+    await mergeStoryPullRequest(dir, 1, "main");
+    await mergeStoryPullRequest(dir, 2, "main");
+    await mergeStoryPullRequest(dir, 3, "main");
 
     const result = await runCli(dir, "story");
     assert.equal(result.code, 0, result.stderr);

@@ -1,9 +1,8 @@
-# Design: protected `task/*` diff guard (Story 12)
+# Design: protected `task/*` diff guard (Stories 12 and 18)
 
 This note records the non-obvious module-level decisions for guarding `task/*`
 story branch diffs against protected paths and for the shared enforcement used
-by `app/pr` and `app/review`. Later `app/merge` (Story 18) reuses the same guard
-(R5.8, R6.1, R6.4).
+by `app/pr`, `app/review`, and `app/merge` (R5.8, R6.1, R6.4).
 
 ## Module split
 
@@ -12,11 +11,13 @@ by `app/pr` and `app/review`. Later `app/merge` (Story 18) reuses the same guard
   `loomcode.config.json` exception. It has no I/O and only uses the pure config
   parser from `core/config` (and the path rules themselves).
 - `app/task-diff-guard` orchestrates Git reads and calls `core/protected-paths`:
-  both `app/pr` and `app/review` call one shared function with the already
-  resolved remote release base ref (`refs/remotes/<remote>/<releaseBranch>`) and
-  reviewed head SHA. It reads `loomcode.config.json` at the base ref and the
-  head only when a changed path touches the config path; any Git read error,
-  missing base ref, or unreadable config fails closed.
+  `app/pr`, `app/review`, and `app/merge` call one shared function with the
+  already resolved remote release base ref
+  (`refs/remotes/<remote>/<releaseBranch>`) and reviewed head SHA. It reads
+  `loomcode.config.json` at the base ref and the head only when a changed path
+  touches the config path; any Git read error, missing base ref, or unreadable
+  config fails closed. `app/merge` runs the guard before any GitHub PR query or
+  merge mutation.
 - No port or adapter changes are needed: `GitPort.fetchRemote`, `resolveRef`,
   `getChangedPaths`, and `readFileAtRef` already cover the guard.
 

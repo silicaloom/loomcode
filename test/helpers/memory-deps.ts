@@ -3,19 +3,18 @@ import type {
   AddPullRequestCommentInput,
   CreatePullRequestInput,
   FindOpenPullRequestInput,
+  GetPullRequestInput,
   GitHubPort,
+  ListMergedPullRequestsInput,
+  MergedPullRequest,
   MergePullRequestInput,
+  PullRequestDetails,
   PullRequestRef,
+  PullRequestState,
   UpdatePullRequestInput,
 } from "../../src/ports/github.ts";
 import type { ClockPort } from "../../src/ports/clock.ts";
-import type {
-  GitCommit,
-  GitPort,
-  GitRemote,
-  GitTag,
-  WorkingTreeChange,
-} from "../../src/ports/git.ts";
+import type { GitPort, GitRemote, GitTag, WorkingTreeChange } from "../../src/ports/git.ts";
 import type { ProcessPort, ProcessResult } from "../../src/ports/process.ts";
 
 function stripTrailingSlash(path: string): string {
@@ -121,8 +120,8 @@ export interface InMemoryGitOptions {
   trackedFiles?: string[];
   tags?: GitTag[];
   refs?: Record<string, string>;
-  historyCommits?: GitCommit[];
   reachableShas?: string[];
+  ancestry?: Record<string, string[]>;
   changedPaths?: Record<string, string[]>;
   workingTreeChanges?: WorkingTreeChange[];
 }
@@ -146,7 +145,6 @@ export interface InMemoryGitCalls {
   readFileAtRef: Array<{ cwd: string; ref: string; path: string }>;
   resolveRef: Array<{ cwd: string; ref: string }>;
   isAncestor: Array<{ cwd: string; ancestor: string; descendant: string }>;
-  getFirstParentCommits: Array<{ cwd: string; toRef: string; excludeRef: string | null }>;
   getChangedPaths: Array<{ cwd: string; fromRef: string; toRef: string }>;
   getDiff: Array<{ cwd: string; fromRef: string; toRef: string }>;
   createLocalBranch: Array<{ cwd: string; branch: string; startRef: string }>;
@@ -166,8 +164,9 @@ export class InMemoryGit implements GitPort {
   readonly workingTreeChanges: WorkingTreeChange[];
   readonly tags: GitTag[];
   readonly refs = new Map<string, string>();
-  readonly historyCommits: GitCommit[];
   readonly reachableShas: Set<string>;
+  readonly ancestry = new Map<string, string[]>();
+  readonly useAncestryGraph: boolean;
   readonly changedPathsByRange = new Map<string, string[]>();
   readonly diffsByRange = new Map<string, string>();
   readonly filesAtRef = new Map<string, string>();
@@ -194,7 +193,6 @@ export class InMemoryGit implements GitPort {
   readFileAtRefError: string | null = null;
   resolveRefError: string | null = null;
   ancestorError: string | null = null;
-  historyError: string | null = null;
   syncError: string | null = null;
   branchNamesError: string | null = null;
   createBranchError: string | null = null;
@@ -221,7 +219,6 @@ export class InMemoryGit implements GitPort {
     readFileAtRef: [],
     resolveRef: [],
     isAncestor: [],
-    getFirstParentCommits: [],
     getChangedPaths: [],
     getDiff: [],
     createLocalBranch: [],
@@ -248,12 +245,11 @@ export class InMemoryGit implements GitPort {
     this.workingTreeClean = options.workingTreeClean ?? true;
     this.workingTreeChanges = (options.workingTreeChanges ?? []).map((change) => ({ ...change }));
     this.tags = (options.tags ?? []).map((tag) => ({ ...tag }));
-    this.historyCommits = (options.historyCommits ?? []).map((commit) => ({
-      sha: commit.sha,
-      parents: [...commit.parents],
-      message: commit.message,
-    }));
     this.reachableShas = new Set(options.reachableShas ?? []);
+    for (const [descendant, ancestors] of Object.entries(options.ancestry ?? {})) {
+      this.ancestry.set(descendant, [...ancestors]);
+    }
+    this.useAncestryGraph = options.ancestry !== undefined;
     for (const [range, paths] of Object.entries(options.changedPaths ?? {})) {
       this.changedPathsByRange.set(range, [...paths]);
     }
@@ -430,27 +426,13 @@ export class InMemoryGit implements GitPort {
     if (this.ancestorError !== null) {
       throw new Error(this.ancestorError);
     }
-    return ancestor === descendant || this.reachableShas.has(ancestor);
-  }
-
-  async getFirstParentCommits(
-    cwd: string,
-    toRef: string,
-    excludeRef?: string,
-  ): Promise<GitCommit[]> {
-    this.calls.getFirstParentCommits.push({
-      cwd,
-      toRef,
-      excludeRef: excludeRef ?? null,
-    });
-    if (this.historyError !== null) {
-      throw new Error(this.historyError);
+    if (ancestor === descendant) {
+      return true;
     }
-    return this.historyCommits.map((commit) => ({
-      sha: commit.sha,
-      parents: [...commit.parents],
-      message: commit.message,
-    }));
+    if (!this.useAncestryGraph) {
+      return this.reachableShas.has(ancestor);
+    }
+    return this.graphReaches(ancestor, descendant);
   }
 
   async getChangedPaths(cwd: string, fromRef: string, toRef: string): Promise<string[]> {
@@ -551,6 +533,20 @@ export class InMemoryGit implements GitPort {
       this.refs.set(localRef, remoteSha);
       return;
     }
+    if (this.useAncestryGraph) {
+      if (this.graphReaches(localSha, remoteSha)) {
+        this.refs.set(localRef, remoteSha);
+        return;
+      }
+      if (this.graphReaches(remoteSha, localSha)) {
+        throw new Error(
+          `Local branch '${branch}' is ahead of '${remote}/${branch}'; refusing to sync.`,
+        );
+      }
+      throw new Error(
+        `Local branch '${branch}' has diverged from '${remote}/${branch}'; refusing to sync.`,
+      );
+    }
     if (this.reachableShas.has(localSha)) {
       this.refs.set(localRef, remoteSha);
       return;
@@ -564,10 +560,36 @@ export class InMemoryGit implements GitPort {
       `Local branch '${branch}' has diverged from '${remote}/${branch}'; refusing to sync.`,
     );
   }
+
+  private graphReaches(ancestor: string, descendant: string): boolean {
+    if (ancestor === descendant) {
+      return true;
+    }
+    const seen = new Set<string>([descendant]);
+    const queue = [descendant];
+    let index = 0;
+    while (index < queue.length) {
+      const node = queue[index];
+      index += 1;
+      if (node === undefined) continue;
+      for (const parent of this.ancestry.get(node) ?? []) {
+        if (parent === ancestor) {
+          return true;
+        }
+        if (!seen.has(parent)) {
+          seen.add(parent);
+          queue.push(parent);
+        }
+      }
+    }
+    return false;
+  }
 }
 
 export interface InMemoryGitHubCalls {
   findOpenPullRequest: Array<{ cwd: string; input: FindOpenPullRequestInput }>;
+  getPullRequest: Array<{ cwd: string; input: GetPullRequestInput }>;
+  listMergedPullRequests: Array<{ cwd: string; input: ListMergedPullRequestsInput }>;
   createPullRequest: Array<{ cwd: string; input: CreatePullRequestInput }>;
   updatePullRequest: Array<{ cwd: string; input: UpdatePullRequestInput }>;
   mergePullRequest: Array<{ cwd: string; input: MergePullRequestInput }>;
@@ -580,20 +602,44 @@ export interface StoredPullRequest extends PullRequestRef {
   base: string;
   title: string;
   body: string;
+  headOid?: string;
+  state?: PullRequestState;
+  isCrossRepository?: boolean;
+  mergeCommitOid?: string | null;
+}
+
+export interface StoredMergedPullRequest extends PullRequestRef {
+  repository: string;
+  head: string;
+  base: string;
+  title?: string;
+  body?: string;
+  headOid?: string;
+  state?: PullRequestState;
+  isCrossRepository?: boolean;
+  mergeCommitOid: string | null;
 }
 
 export class InMemoryGitHub implements GitHubPort {
   readonly openPullRequests: StoredPullRequest[] = [];
+  readonly mergedPullRequests: StoredMergedPullRequest[] = [];
   readonly comments: AddPullRequestCommentInput[] = [];
   findError: string | null = null;
+  getError: string | null = null;
+  listMergedError: string | null = null;
   createError: string | null = null;
   updateError: string | null = null;
   mergeError: string | null = null;
   commentError: string | null = null;
   nextNumber = 1;
+  nextMergeCommitOid = "f".repeat(40);
   prUrlPrefix = "https://github.com/acme/demo/pull";
+  onMerge: ((input: MergePullRequestInput, mergeCommitOid: string) => void | Promise<void>) | null =
+    null;
   readonly calls: InMemoryGitHubCalls = {
     findOpenPullRequest: [],
+    getPullRequest: [],
+    listMergedPullRequests: [],
     createPullRequest: [],
     updatePullRequest: [],
     mergePullRequest: [],
@@ -615,6 +661,71 @@ export class InMemoryGitHub implements GitHubPort {
         pr.base === input.base,
     );
     return match === undefined ? null : { number: match.number, url: match.url };
+  }
+
+  async getPullRequest(cwd: string, input: GetPullRequestInput): Promise<PullRequestDetails> {
+    this.calls.getPullRequest.push({ cwd, input });
+    if (this.getError !== null) {
+      throw new Error(this.getError);
+    }
+    const open = this.openPullRequests.find(
+      (pr) =>
+        pr.number === input.number &&
+        pr.repository.toLowerCase() === input.repository.toLowerCase(),
+    );
+    if (open !== undefined) {
+      return {
+        number: open.number,
+        url: open.url,
+        state: open.state ?? "OPEN",
+        headRefName: open.head,
+        baseRefName: open.base,
+        headRefOid: open.headOid ?? "",
+        isCrossRepository: open.isCrossRepository ?? false,
+        mergeCommitOid: open.mergeCommitOid ?? null,
+      };
+    }
+    const merged = this.mergedPullRequests.find(
+      (pr) =>
+        pr.number === input.number &&
+        pr.repository.toLowerCase() === input.repository.toLowerCase(),
+    );
+    if (merged === undefined) {
+      throw new Error(`no pull request #${input.number} in ${input.repository}`);
+    }
+    return {
+      number: merged.number,
+      url: merged.url,
+      state: merged.state ?? "MERGED",
+      headRefName: merged.head,
+      baseRefName: merged.base,
+      headRefOid: merged.headOid ?? "",
+      isCrossRepository: merged.isCrossRepository ?? false,
+      mergeCommitOid: merged.mergeCommitOid,
+    };
+  }
+
+  async listMergedPullRequests(
+    cwd: string,
+    input: ListMergedPullRequestsInput,
+  ): Promise<MergedPullRequest[]> {
+    this.calls.listMergedPullRequests.push({ cwd, input });
+    if (this.listMergedError !== null) {
+      throw new Error(this.listMergedError);
+    }
+    return this.mergedPullRequests
+      .filter(
+        (pr) =>
+          pr.repository.toLowerCase() === input.repository.toLowerCase() && pr.base === input.base,
+      )
+      .map((pr) => ({
+        number: pr.number,
+        url: pr.url,
+        headRefName: pr.head,
+        baseRefName: pr.base,
+        isCrossRepository: pr.isCrossRepository ?? false,
+        mergeCommitOid: pr.mergeCommitOid,
+      }));
   }
 
   async createPullRequest(cwd: string, input: CreatePullRequestInput): Promise<PullRequestRef> {
@@ -643,6 +754,7 @@ export class InMemoryGitHub implements GitHubPort {
       base: input.base,
       title: input.title,
       body: input.body,
+      state: "OPEN",
     };
     this.openPullRequests.push(pr);
     return { number, url: pr.url };
@@ -670,9 +782,34 @@ export class InMemoryGitHub implements GitHubPort {
     if (this.mergeError !== null) {
       throw new Error(this.mergeError);
     }
-    const index = this.openPullRequests.findIndex((pr) => pr.number === input.number);
-    if (index !== -1) {
-      this.openPullRequests.splice(index, 1);
+    const index = this.openPullRequests.findIndex(
+      (pr) =>
+        pr.number === input.number &&
+        pr.repository.toLowerCase() === input.repository.toLowerCase(),
+    );
+    if (index === -1) {
+      throw new Error(`no open pull request #${input.number} in ${input.repository}`);
+    }
+    const [pr] = this.openPullRequests.splice(index, 1);
+    if (pr === undefined) {
+      return;
+    }
+    const mergeCommitOid = this.nextMergeCommitOid;
+    this.mergedPullRequests.push({
+      number: pr.number,
+      url: pr.url,
+      repository: pr.repository,
+      head: pr.head,
+      base: pr.base,
+      title: pr.title,
+      body: pr.body,
+      headOid: pr.headOid ?? "",
+      state: "MERGED",
+      isCrossRepository: pr.isCrossRepository ?? false,
+      mergeCommitOid,
+    });
+    if (this.onMerge !== null) {
+      await this.onMerge(input, mergeCommitOid);
     }
   }
 

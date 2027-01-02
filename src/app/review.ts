@@ -245,7 +245,7 @@ async function createDirectories(
   return { ok: true };
 }
 
-interface RecordedReview {
+export interface RecordedReview {
   relativePath: string;
   evidence: ReviewVerdictEvidence;
 }
@@ -298,6 +298,21 @@ async function readRecordedReviews(
     reviews.push({ relativePath, evidence: parsed.evidence });
   }
   return { ok: true, reviews };
+}
+
+export async function loadRecordedReviews(
+  fs: FsPort,
+  root: string,
+  storyId: number,
+): Promise<ReadRecordedReviewsResult> {
+  const inspected = await inspectDirectories(
+    fs,
+    root,
+    [STATE_DIR, EVIDENCE_DIR, `${EVIDENCE_DIR}/${storyId}`],
+    "evidence",
+  );
+  if (!inspected.ok) return inspected;
+  return readRecordedReviews(fs, root, storyId);
 }
 
 export async function openReviewRound(

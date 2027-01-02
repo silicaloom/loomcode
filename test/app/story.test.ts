@@ -9,14 +9,47 @@ import {
   type ApprovalTarget,
 } from "../../src/core/approval.ts";
 import { createDefaultConfig, serializeConfig } from "../../src/core/config.ts";
-import type { GitCommit, GitRemote, GitTag } from "../../src/ports/git.ts";
-import { InMemoryFs, InMemoryGit } from "../helpers/memory-deps.ts";
+import type { GitRemote, GitTag } from "../../src/ports/git.ts";
+import {
+  InMemoryFs,
+  InMemoryGit,
+  InMemoryGitHub,
+  type StoredMergedPullRequest,
+} from "../helpers/memory-deps.ts";
 
 const ROOT = "/repo";
 const GITHUB_URL = "https://github.com/acme/demo.git";
+const REPOSITORY = "acme/demo";
 const RELEASE = "release/v0.1.0";
 const MAIN_SHA = "1111111111111111111111111111111111111111";
-const RELEASE_SHA = "2222222222222222222222222222222222222222";
+const TAG_SHA = "2222222222222222222222222222222222222222";
+const RELEASE_SHA = "3333333333333333333333333333333333333333";
+
+function mergeSha(storyId: number): string {
+  return storyId.toString(16).padStart(40, "0");
+}
+
+function mergedPullRequest(
+  storyId: number,
+  overrides: Partial<StoredMergedPullRequest> = {},
+): StoredMergedPullRequest {
+  const number = overrides.number ?? storyId;
+  const base = overrides.base ?? RELEASE;
+  return {
+    number,
+    url: overrides.url ?? `https://github.com/acme/demo/pull/${number}`,
+    repository: overrides.repository ?? REPOSITORY,
+    head: overrides.head ?? `task/${storyId}-story-${storyId}`,
+    base,
+    mergeCommitOid:
+      overrides.mergeCommitOid === undefined ? mergeSha(storyId) : overrides.mergeCommitOid,
+    ...(overrides.headOid === undefined ? {} : { headOid: overrides.headOid }),
+    ...(overrides.state === undefined ? {} : { state: overrides.state }),
+    ...(overrides.isCrossRepository === undefined
+      ? {}
+      : { isCrossRepository: overrides.isCrossRepository }),
+  };
+}
 
 const BACKLOG = `# Backlog
 
@@ -53,8 +86,9 @@ interface SetupOptions {
   remotes?: GitRemote[];
   refs?: Record<string, string>;
   tags?: GitTag[];
-  historyCommits?: GitCommit[];
   reachableShas?: string[];
+  ancestry?: Record<string, string[]>;
+  mergedPullRequests?: StoredMergedPullRequest[];
   stateText?: string;
   rootError?: string;
   remotesError?: string;
@@ -89,13 +123,17 @@ function setup(options: SetupOptions = {}) {
     trackedFiles: [...APPROVAL_TARGETS, "docs/backlog.md", APPROVAL_FILE],
     refs,
     tags: options.tags ?? [],
-    historyCommits: options.historyCommits ?? [],
     reachableShas: options.reachableShas ?? [],
+    ...(options.ancestry === undefined ? {} : { ancestry: options.ancestry }),
     ...(options.remotes === undefined ? {} : { remotes: options.remotes }),
   });
   if (options.rootError !== undefined) git.rootError = options.rootError;
   if (options.remotesError !== undefined) git.remotesError = options.remotesError;
-  return { fs, git, deps: { fs, git } };
+  const github = new InMemoryGitHub();
+  if (options.mergedPullRequests !== undefined) {
+    github.mergedPullRequests.push(...options.mergedPullRequests);
+  }
+  return { fs, git, github, deps: { fs, git, github } };
 }
 
 function activeState(overrides: Record<string, unknown> = {}): string {
@@ -160,8 +198,8 @@ describe("app/story", () => {
     });
   });
 
-  it("derives progress from merged story trailers on an existing release branch", async () => {
-    const { fs, git, deps } = setup({
+  it("derives progress from merged story pull requests on an existing release branch", async () => {
+    const { fs, git, github, deps } = setup({
       branchNames: ["main", RELEASE],
       currentBranch: "main",
       refs: {
@@ -169,18 +207,8 @@ describe("app/story", () => {
         "refs/remotes/origin/release/v0.1.0": RELEASE_SHA,
       },
       stateText: activeState({ releaseRun: { status: "completed" } }),
-      historyCommits: [
-        {
-          sha: "a",
-          parents: ["b"],
-          message: "feat: story one\n\nLoomCode-Story: 1",
-        },
-        {
-          sha: "c",
-          parents: ["a", "x"],
-          message: "Merge pull request #2\n\nLoomCode-Story: 1",
-        },
-      ],
+      mergedPullRequests: [mergedPullRequest(1)],
+      reachableShas: [mergeSha(1)],
     });
     const result = await startStory(deps, ROOT);
 
@@ -193,37 +221,61 @@ describe("app/story", () => {
     assert.equal(git.calls.syncBranchFromRemote[0]?.branch, RELEASE);
     assert.equal(git.calls.createLocalBranch.length, 0);
     assert.equal(git.calls.pushBranch.length, 0);
-    assert.equal(git.calls.getFirstParentCommits[0]?.excludeRef, null);
+    assert.deepEqual(github.calls.listMergedPullRequests, [
+      { cwd: ROOT, input: { repository: REPOSITORY, base: RELEASE } },
+    ]);
+    assert.equal(
+      git.calls.isAncestor.some(
+        (call) => call.ancestor === mergeSha(1) && call.descendant === RELEASE_SHA,
+      ),
+      true,
+    );
     const state = JSON.parse(fs.file(`${ROOT}/.loomcode/state.json`) ?? "{}");
     assert.equal(state.releaseRun, null);
   });
 
-  it("excludes history before the highest reachable version tag", async () => {
-    const tagSha = "3333333333333333333333333333333333333333";
-    const { git, deps } = setup({
+  it("excludes merged pull requests before the highest reachable version tag", async () => {
+    const oldTagSha = "4444444444444444444444444444444444444444";
+    const mergeCommitSha = mergeSha(1);
+    const unreachableTagSha = "5555555555555555555555555555555555555555";
+    const { git, github, deps } = setup({
       branchNames: ["main", "release/v0.2.0"],
       currentBranch: "main",
       tags: [
-        { name: "v0.1.0", commit: "4444444444444444444444444444444444444444" },
-        { name: "v0.2.0", commit: tagSha },
-        { name: "v0.3.0", commit: "5555555555555555555555555555555555555555" },
+        { name: "v0.1.0", commit: oldTagSha },
+        { name: "v0.2.0", commit: TAG_SHA },
+        { name: "v0.3.0", commit: unreachableTagSha },
       ],
-      reachableShas: ["4444444444444444444444444444444444444444", tagSha],
       refs: {
         "refs/heads/release/v0.2.0": RELEASE_SHA,
         "refs/remotes/origin/release/v0.2.0": RELEASE_SHA,
       },
-      historyCommits: [
-        { sha: "merge", parents: ["tag", "side"], message: "Merge\n\nLoomCode-Story: 1" },
-      ],
+      ancestry: {
+        [RELEASE_SHA]: [mergeCommitSha, TAG_SHA, oldTagSha],
+        [mergeCommitSha]: [TAG_SHA, oldTagSha],
+        [TAG_SHA]: [oldTagSha],
+      },
+      mergedPullRequests: [mergedPullRequest(1, { base: "release/v0.2.0" })],
     });
     const result = await startStory(deps, ROOT, { version: "v0.2.0" });
     assert.equal(result.ok, true);
     if (!result.ok || result.status !== "started") return assert.fail("expected started");
     assert.deepEqual(result.story, { id: 2, title: "Story lifecycle", type: "refactor" });
-    assert.deepEqual(git.calls.getFirstParentCommits, [
-      { cwd: ROOT, toRef: RELEASE_SHA, excludeRef: tagSha },
+    assert.deepEqual(github.calls.listMergedPullRequests, [
+      { cwd: ROOT, input: { repository: REPOSITORY, base: "release/v0.2.0" } },
     ]);
+    assert.equal(
+      git.calls.isAncestor.some(
+        (call) => call.ancestor === mergeCommitSha && call.descendant === RELEASE_SHA,
+      ),
+      true,
+    );
+    assert.equal(
+      git.calls.isAncestor.some(
+        (call) => call.ancestor === mergeCommitSha && call.descendant === TAG_SHA,
+      ),
+      true,
+    );
   });
 
   it("requires and validates a next version when creating a later release branch", async () => {
@@ -316,11 +368,8 @@ describe("app/story", () => {
         "refs/heads/release/v0.1.0": RELEASE_SHA,
         "refs/remotes/origin/release/v0.1.0": RELEASE_SHA,
       },
-      historyCommits: [
-        { sha: "m1", parents: ["a", "b"], message: "Merge\n\nLoomCode-Story: 1" },
-        { sha: "m2", parents: ["c", "d"], message: "Merge\n\nLoomCode-Story: 2" },
-        { sha: "m3", parents: ["e", "f"], message: "Merge\n\nLoomCode-Story: 3" },
-      ],
+      mergedPullRequests: [mergedPullRequest(1), mergedPullRequest(2), mergedPullRequest(3)],
+      reachableShas: [mergeSha(1), mergeSha(2), mergeSha(3)],
     });
     const result = await startStory(deps, ROOT);
     assert.deepEqual(result, {
@@ -453,20 +502,119 @@ describe("app/story", () => {
     assert.equal(await existingTask.git.resolveRef(ROOT, "refs/heads/release/v0.1.0"), null);
 
     const badHistory = setup({
-      historyCommits: [{ sha: "bad", parents: ["a", "b"], message: "Merge\n\nLoomCode-Story: x" }],
+      mergedPullRequests: [mergedPullRequest(1, { mergeCommitOid: null, base: "main" })],
     });
     const badHistoryResult = await startStory(badHistory.deps, ROOT);
     assert.equal(badHistoryResult.ok, false);
     if (badHistoryResult.ok) return;
-    assert.match(badHistoryResult.message, /bad.*invalid LoomCode-Story trailer/i);
+    assert.match(badHistoryResult.message, /merge commit/i);
     assert.equal(badHistory.git.calls.createLocalBranch.length, 0);
     assert.equal(badHistory.git.calls.pushBranch.length, 0);
+
+    const githubDown = setup();
+    githubDown.github.listMergedError = "github down";
+    const githubDownResult = await startStory(githubDown.deps, ROOT);
+    assert.equal(githubDownResult.ok, false);
+    if (githubDownResult.ok) return;
+    assert.match(githubDownResult.message, /cannot derive story progress.*github down/i);
+    assert.equal(githubDown.git.calls.createLocalBranch.length, 0);
+    assert.equal(githubDown.git.calls.pushBranch.length, 0);
+  });
+
+  it("fails closed on cross-repository completion data and remote repository mismatches", async () => {
+    const crossRepo = setup({
+      mergedPullRequests: [mergedPullRequest(1, { isCrossRepository: true, base: "main" })],
+      reachableShas: [mergeSha(1)],
+    });
+    const crossRepoResult = await startStory(crossRepo.deps, ROOT);
+    assert.equal(crossRepoResult.ok, false);
+    if (crossRepoResult.ok) return;
+    assert.match(crossRepoResult.message, /cross-repository/i);
+    assert.equal(crossRepo.git.calls.createLocalBranch.length, 0);
+
+    const wrongBase = setup({
+      branchNames: ["main", RELEASE],
+      refs: {
+        "refs/heads/release/v0.1.0": RELEASE_SHA,
+        "refs/remotes/origin/release/v0.1.0": RELEASE_SHA,
+      },
+      mergedPullRequests: [mergedPullRequest(1, { base: "main" })],
+      reachableShas: [mergeSha(1)],
+    });
+    const wrongBaseResult = await startStory(wrongBase.deps, ROOT);
+    assert.equal(wrongBaseResult.ok, true);
+    if (!wrongBaseResult.ok || wrongBaseResult.status !== "started") {
+      return assert.fail("expected started");
+    }
+    assert.deepEqual(wrongBaseResult.story, {
+      id: 1,
+      title: "Walking skeleton",
+      type: "behavior",
+    });
+
+    const mismatchedRemote = setup({
+      remotes: [
+        {
+          name: "origin",
+          fetchUrls: ["https://github.com/acme/demo.git"],
+          pushUrls: ["https://github.com/acme/other.git"],
+        },
+      ],
+    });
+    const mismatchedResult = await startStory(mismatchedRemote.deps, ROOT);
+    assert.equal(mismatchedResult.ok, false);
+    if (mismatchedResult.ok) return;
+    assert.match(mismatchedResult.message, /does not identify a single github repository/i);
+    assert.equal(mismatchedRemote.git.calls.fetchRemote.length, 0);
+  });
+
+  it("ignores non-task merged pull requests and merge commits not reachable from the base head", async () => {
+    const nonTask = setup({
+      branchNames: ["main", RELEASE],
+      refs: {
+        "refs/heads/release/v0.1.0": RELEASE_SHA,
+        "refs/remotes/origin/release/v0.1.0": RELEASE_SHA,
+      },
+      mergedPullRequests: [
+        mergedPullRequest(1, { head: "feature/one" }),
+        mergedPullRequest(2, { repository: "acme/other" }),
+      ],
+      reachableShas: [mergeSha(1), mergeSha(2)],
+    });
+    const nonTaskResult = await startStory(nonTask.deps, ROOT);
+    assert.equal(nonTaskResult.ok, true);
+    if (!nonTaskResult.ok || nonTaskResult.status !== "started")
+      return assert.fail("expected started");
+    assert.deepEqual(nonTaskResult.story, { id: 1, title: "Walking skeleton", type: "behavior" });
+
+    const unreachable = setup({
+      branchNames: ["main", RELEASE],
+      refs: {
+        "refs/heads/release/v0.1.0": RELEASE_SHA,
+        "refs/remotes/origin/release/v0.1.0": RELEASE_SHA,
+      },
+      mergedPullRequests: [mergedPullRequest(1)],
+      reachableShas: [],
+    });
+    const unreachableResult = await startStory(unreachable.deps, ROOT);
+    assert.equal(unreachableResult.ok, true);
+    if (!unreachableResult.ok || unreachableResult.status !== "started") {
+      return assert.fail("expected started");
+    }
+    assert.deepEqual(unreachableResult.story, {
+      id: 1,
+      title: "Walking skeleton",
+      type: "behavior",
+    });
   });
 
   it("fails on non-repository, missing config, fetch, tag, and resolve errors", async () => {
     const outside = new InMemoryFs();
     const notRepo = new InMemoryGit(null, []);
-    const notRepoResult = await startStory({ fs: outside, git: notRepo }, ROOT);
+    const notRepoResult = await startStory(
+      { fs: outside, git: notRepo, github: new InMemoryGitHub() },
+      ROOT,
+    );
     assert.equal(notRepoResult.ok, false);
     if (notRepoResult.ok) return;
     assert.match(notRepoResult.message, /not a git repository/i);
@@ -573,12 +721,13 @@ describe("app/story", () => {
   });
 
   it("reports all-complete without creating a release branch on a new cycle", async () => {
-    const { fs, git, deps } = setup({
-      historyCommits: [
-        { sha: "m1", parents: ["a", "b"], message: "Merge\n\nLoomCode-Story: 1" },
-        { sha: "m2", parents: ["c", "d"], message: "Merge\n\nLoomCode-Story: 2" },
-        { sha: "m3", parents: ["e", "f"], message: "Merge\n\nLoomCode-Story: 3" },
+    const { fs, git, github, deps } = setup({
+      mergedPullRequests: [
+        mergedPullRequest(1, { base: "main" }),
+        mergedPullRequest(2, { base: "main" }),
+        mergedPullRequest(3, { base: "main" }),
       ],
+      reachableShas: [mergeSha(1), mergeSha(2), mergeSha(3)],
     });
     const result = await startStory(deps, ROOT);
     assert.deepEqual(result, {
@@ -588,11 +737,49 @@ describe("app/story", () => {
       releaseBranch: null,
       completedStoryIds: [1, 2, 3],
     });
+    assert.deepEqual(github.calls.listMergedPullRequests, [
+      { cwd: ROOT, input: { repository: REPOSITORY, base: "main" } },
+    ]);
     assert.equal(git.calls.createLocalBranch.length, 0);
     assert.equal(git.calls.pushBranch.length, 0);
     assert.equal(git.calls.createAndSwitchBranch.length, 0);
     assert.equal(await git.resolveRef(ROOT, `refs/heads/${RELEASE}`), null);
     assert.equal(fs.file(`${ROOT}/.loomcode/state.json`), undefined);
+  });
+
+  it("evaluates tag scope and merged pull requests against main when no release branch exists", async () => {
+    const mergeCommitSha = mergeSha(1);
+    const oldTagSha = "4444444444444444444444444444444444444444";
+    const { deps } = setup({
+      tags: [{ name: "v0.1.0", commit: TAG_SHA }],
+      refs: {
+        "refs/heads/main": MAIN_SHA,
+        "refs/remotes/origin/main": MAIN_SHA,
+      },
+      ancestry: {
+        [MAIN_SHA]: [mergeCommitSha, TAG_SHA, oldTagSha],
+        [mergeCommitSha]: [TAG_SHA, oldTagSha],
+        [TAG_SHA]: [oldTagSha],
+      },
+      mergedPullRequests: [mergedPullRequest(1, { base: "main" })],
+    });
+    const result = await startStory(deps, ROOT, { version: "v0.2.0" });
+    assert.equal(result.ok, true);
+    if (!result.ok || result.status !== "started") return assert.fail("expected started");
+    assert.equal(result.releaseBranch, "release/v0.2.0");
+    assert.deepEqual(result.story, { id: 2, title: "Story lifecycle", type: "refactor" });
+  });
+
+  it("starts story 1 when a merged pull request is not reachable from main", async () => {
+    const { deps } = setup({
+      tags: [{ name: "v0.1.0", commit: TAG_SHA }],
+      reachableShas: [TAG_SHA],
+      mergedPullRequests: [mergedPullRequest(1, { base: "main" })],
+    });
+    const result = await startStory(deps, ROOT, { version: "v0.2.0" });
+    assert.equal(result.ok, true);
+    if (!result.ok || result.status !== "started") return assert.fail("expected started");
+    assert.deepEqual(result.story, { id: 1, title: "Walking skeleton", type: "behavior" });
   });
 
   it("fails an unreachable tag before creating a new release branch", async () => {
@@ -654,7 +841,7 @@ describe("app/story", () => {
     ]);
   });
 
-  it("fails on sync, branch listing, tag reachability, and history errors", async () => {
+  it("fails on sync, branch listing, tag reachability, and GitHub completion errors", async () => {
     const syncFailure = setup();
     syncFailure.git.syncError = "remote rejected";
     const syncResult = await startStory(syncFailure.deps, ROOT);
@@ -684,20 +871,28 @@ describe("app/story", () => {
     assert.match(syncExistingResult.message, /cannot sync release\/v0\.1\.0.*diverged/i);
     assert.equal(syncExisting.git.calls.switchBranch.length, 0);
 
-    const historyFailure = setup({ historyCommits: [] });
-    historyFailure.git.historyError = "log failed";
-    const historyResult = await startStory(historyFailure.deps, ROOT);
-    assert.equal(historyResult.ok, false);
-    if (historyResult.ok) return;
-    assert.match(historyResult.message, /cannot derive story progress.*log failed/i);
+    const githubFailure = setup({ ...existing });
+    githubFailure.github.listMergedError = "github list failed";
+    const githubResult = await startStory(githubFailure.deps, ROOT);
+    assert.equal(githubResult.ok, false);
+    if (githubResult.ok) return;
+    assert.match(githubResult.message, /cannot derive story progress.*github list failed/i);
+
+    const ancestryFailure = setup({
+      ...existing,
+      mergedPullRequests: [mergedPullRequest(1)],
+      reachableShas: [mergeSha(1)],
+    });
+    ancestryFailure.git.ancestorError = "ancestry failed";
+    const ancestryResult = await startStory(ancestryFailure.deps, ROOT);
+    assert.equal(ancestryResult.ok, false);
+    if (ancestryResult.ok) return;
+    assert.match(ancestryResult.message, /cannot derive story progress.*ancestry failed/i);
 
     const existingAllComplete = setup({
       ...existing,
-      historyCommits: [
-        { sha: "m1", parents: ["a", "b"], message: "Merge\n\nLoomCode-Story: 1" },
-        { sha: "m2", parents: ["c", "d"], message: "Merge\n\nLoomCode-Story: 2" },
-        { sha: "m3", parents: ["e", "f"], message: "Merge\n\nLoomCode-Story: 3" },
-      ],
+      mergedPullRequests: [mergedPullRequest(1), mergedPullRequest(2), mergedPullRequest(3)],
+      reachableShas: [mergeSha(1), mergeSha(2), mergeSha(3)],
     });
     const existingAllCompleteResult = await startStory(existingAllComplete.deps, ROOT);
     assert.equal(existingAllCompleteResult.ok, true);
@@ -982,7 +1177,7 @@ describe("app/story abortStory", () => {
     }
 
     const outside = await abortStory(
-      { fs: new InMemoryFs(), git: new InMemoryGit(null, []) },
+      { fs: new InMemoryFs(), git: new InMemoryGit(null, []), github: new InMemoryGitHub() },
       ROOT,
     );
     assert.equal(outside.ok, false);

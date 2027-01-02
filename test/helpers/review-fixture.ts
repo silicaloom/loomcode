@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { hashConfig } from "../../src/core/config.ts";
+import { serializeRedTestEvidence, type RedTestEvidence } from "../../src/core/evidence.ts";
 import { makeTempDir, removeTempDir, runGit, runProcess, runProcessWithInput } from "./temp.ts";
 
 export const repoRoot = resolve(import.meta.dirname, "../..");
@@ -25,6 +27,11 @@ export interface FakeGhState {
     head: string;
     base: string;
     repository: string;
+    title?: string;
+    body?: string;
+    state?: "open" | "merged" | "closed";
+    headOid?: string;
+    mergeCommit?: { oid: string } | null;
   }>;
   comments: FakeGhComment[];
 }
@@ -170,6 +177,30 @@ export async function setupReviewRepo(
 
   await mkdir(join(dir, ".loomcode"), { recursive: true });
   await writeFile(join(dir, ".loomcode/state.json"), stateText(options.storyType ?? "refactor"));
+  if (options.storyType === "behavior" && options.verify !== false) {
+    const redEvidence: RedTestEvidence = {
+      schemaVersion: 1,
+      storyId: REVIEW_STORY_ID,
+      commit: head,
+      configHash: hashConfig(configText()),
+      recordedAt: "2026-12-29T07:00:00.000Z",
+      failedChecks: [
+        {
+          name: "test",
+          kind: "test",
+          command: "test -f changed.txt",
+          exitCode: 1,
+          stdoutDigest: "e".repeat(64),
+          stderrDigest: "f".repeat(64),
+        },
+      ],
+    };
+    await mkdir(join(dir, `.loomcode/evidence/${REVIEW_STORY_ID}`), { recursive: true });
+    await writeFile(
+      join(dir, `.loomcode/evidence/${REVIEW_STORY_ID}/red.json`),
+      serializeRedTestEvidence(redEvidence),
+    );
+  }
 
   if (options.verify !== false) {
     const verified = await runReviewCli(dir, "verify");

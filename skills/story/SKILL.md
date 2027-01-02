@@ -5,7 +5,7 @@ description: Start the next uncompleted backlog story on a `task/<id>-<slug>` br
 
 Start the next uncompleted backlog story in the repository working copy, then run
 the story planning pass and TDD loop below. The deterministic core owns gates,
-backlog parsing, Git-derived completion, branch creation,
+backlog parsing, merged story pull request completion, branch creation,
 `.loomcode/state.json` writes, and evidence recording through `loomcode verify`;
 this skill gathers the one developer decision the CLI requires, invokes the CLI,
 runs the autonomous read-only planning pass, records just-in-time design, and
@@ -16,7 +16,7 @@ reports each result.
 - Work from the target repository root. LoomCode resolves the repository root through Git and reads `loomcode.config.json`, `loomcode.approvals.json`, `docs/backlog.md`, and `.loomcode/` there.
 - Do not edit `docs/backlog.md`, planning documents, `loomcode.approvals.json`, `loomcode.config.json`, `.loomcode/state.json`, or Git branches yourself on a `task/*` branch; the only exception is the vertical split flow on a `docs/*` branch described in section 5.1 (never edit `docs/backlog.md` on the `task/*` branch).
 - Never call or invoke the developer-only approve or release CLI subcommands. If approval is missing or stale, tell the developer to run `/loomcode:approve` and stop.
-- Never reuse local `.loomcode/` state to decide which story is next; story completion is derived by the CLI from `LoomCode-Story: <id>` trailers on merged story PR merge commits in Git history.
+- Never reuse local `.loomcode/` state to decide which story is next; story completion is derived by the CLI from merged GitHub story pull requests in the same repository whose head branch matches `task/<id>-*` and whose base is the active base branch (`release/vX.Y.Z` when present, otherwise `main`). The CLI fails closed on GitHub query errors, truncated or incomplete results, malformed responses, null merge commits, and cross-repository results; never derive completion from commit messages, trailers, or `.loomcode/` yourself.
 
 ## 2. Request the next release version only when needed
 
@@ -46,10 +46,11 @@ The CLI enforces every gate; do not bypass or pre-empt them:
 - the working tree must be clean and on a named branch (not detached HEAD);
 - no story may already be in progress and no incomplete release run may be recorded;
 - `docs/backlog.md` must match the expected story table;
-- exactly one GitHub remote must exist and be fetchable;
+- exactly one GitHub remote must exist, be fetchable, and identify a single GitHub repository;
 - at most one `release/vX.Y.Z` branch may exist;
 - the next `task/<id>-<slug>` branch must not already exist locally or on the remote;
-- at least one remote version tag must be reachable from the release branch when remote version tags exist at all.
+- at least one remote version tag must be reachable from the release branch when remote version tags exist at all;
+- the GitHub merged pull request query must succeed and return complete, well-formed, same-repository results for the active base branch; truncated, incomplete, malformed, or cross-repository results and GitHub errors fail closed.
 
 Only one story runs at a time. The CLI creates or fast-forwards the active release branch from synced `main`/remote, creates and switches to the task branch, and writes `.loomcode/state.json`.
 
@@ -241,8 +242,8 @@ the first required heading, duplicate a section, or leave a fence unclosed.
 Show the created or updated pull request number and URL, the repository,
 branch pair, commit SHA, and config hash. If the CLI exits non-zero, show the
 exact error and stop; otherwise continue to the review loop in section 6.
-Merge and release remain separate developer or later-story steps, not part of
-this skill.
+Release remains a separate developer or later-story step, not part of this
+skill.
 
 ## 6. Review loop
 
@@ -291,10 +292,11 @@ open and no verdict is recorded. Report the recorded verdict (PASS or BLOCKING)
 and every finding with its severity, category, summary, and citation, or state
 that there are no findings.
 
-- **PASS:** a valid PASS verdict ends the review loop immediately.
-  Non-blocking findings are advisory and never require a fix or disposition
-  gate. Stop and report the result; merge and release remain separate developer
-  or later-story steps.
+- **PASS:** a valid PASS verdict bound to the current HEAD commit and config
+  hash ends the review loop immediately. Non-blocking findings are advisory and
+  never require a fix or disposition gate. With a clean working tree, proceed
+  to merge the story pull request in section 6.1; do not open another review
+  round at this commit.
 - **BLOCKING:** fix every blocking finding. Fixing non-blocking findings is
   optional, but any change creates a new commit and therefore requires new
   verification and a new round. Commit the fix, run `loomcode verify`,
@@ -311,3 +313,59 @@ that there are no findings.
 - **Errors:** if `review --status` reports a pending round or any error, show
   the exact error and stop: never write or edit evidence files or state under
   `.loomcode/`, never fabricate a verdict, and do not retry or guess.
+
+### 6.1 Merge the story pull request
+
+After a valid PASS verdict, with the working tree clean, run:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/src/cli.ts" merge
+```
+
+The CLI enforces every merge gate; do not bypass or pre-empt them:
+
+- an active story on its checked-out `task/*` branch, a clean working tree, a
+  recorded `release/vX.Y.Z` branch, valid config with configured checks, and no
+  in-progress release run;
+- valid verification evidence bound to the current HEAD commit and config hash,
+  plus valid red-test evidence for `behavior` stories;
+- no open review round and a latest recorded review verdict that strictly
+  parses, is bound to the active story, current HEAD commit, and config hash,
+  and is `PASS` with zero blocking findings (non-blocking findings with PASS are
+  advisory and never block the merge);
+- a single GitHub remote identifying one repository, a pushed remote task
+  branch whose tip equals HEAD, a resolvable release base ref, and a non-empty
+  changed path list;
+- the shared protected-path diff guard, which refuses changes to
+  `docs/backlog.md`, planning docs, approvals, settings, `.loomcode/`, and
+  `loomcode.config.json` outside the greenfield checks transition before any
+  GitHub query or merge;
+- an open story pull request whose repository, head branch, release base, head
+  SHA, number, and URL all match.
+
+The CLI merges with an explicit merge commit and exact-SHA matching
+(`gh pr merge --merge --match-head-commit <sha>`). LoomCode never squashes. If
+the repository settings disallow merge commits, the command reports that the
+repository settings must allow merge commits and stops; do not change
+repository settings or retry with squash.
+
+After the merge, the CLI switches back to and syncs `release/vX.Y.Z`, confirms
+the pull request merged into the expected base with a merge commit reachable
+from the synced release branch, confirms story completion from merged pull
+request metadata (never from the merge commit message), deletes the local and
+remote `task/*` branches when present, and clears `activeStory` and
+`reviewRound` in `.loomcode/state.json` while preserving the release branch
+record and `.loomcode/evidence/`.
+
+Show the story ID and title, pull request number and URL, merge commit SHA,
+synced release branch commit, which task branches were deleted or absent, that
+state was cleared, and where to inspect the result
+(`.loomcode/evidence/<story-id>/` and the pull request review comment). Then
+stop: after each merged story the workflow stops so the developer can inspect
+and verify the result before starting the next story. Never start the next
+story automatically. Release remains a separate developer or later-story step.
+
+If `loomcode merge` exits non-zero before the merge, show the exact error and
+stop. If it exits non-zero after the pull request was already merged, show the
+merged pull request number and URL, the merge commit SHA, and the remaining
+steps reported by the CLI, then stop and let the developer finish them.

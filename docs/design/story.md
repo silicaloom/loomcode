@@ -1,8 +1,9 @@
-# Design: `/loomcode:story` branch lifecycle and Git-derived progress (Story 5)
+# Design: `/loomcode:story` branch lifecycle and merged-PR progress (Stories 5 and 18)
 
 This note records the non-obvious decisions for starting the next backlog
 story: gates, `release/vX.Y.Z` and `task/*` branch lifecycle, deterministic
-backlog parsing, completion derived from Git trailers, and local state.
+backlog parsing, completion derived from merged story pull requests, and local
+state.
 
 ## Module split and surfaces
 
@@ -12,21 +13,29 @@ backlog parsing, completion derived from Git trailers, and local state.
   `release/vX.Y.Z` parsing/derivation, and next-version validation against
   existing tags. `core/config` reuses the same validator for `initialVersion`
   so config and tag rules cannot diverge. It imports no I/O.
-- `core/state` owns pure story rules: backlog table parsing, `LoomCode-Story`
-  trailer parsing and merge-commit filtering, completion base-tag selection,
-  next-story selection, task branch slugging, and the `.loomcode/state.json`
-  schema with canonical serialization.
-- `app/story` orchestrates `FsPort` and `GitPort`: gates, fetch, branch
-  creation/sync, history scan, state write and rollback. `GitPort` gained only
-  the Git operations this story needs (`getRemoteTags`, `resolveRef`,
-  `isAncestor`, `getFirstParentCommits`, local branch create/switch/delete,
-  remote branch deletion, and `syncBranchFromRemote`), implemented by
-  `GitCli`.
+- `core/state` owns pure story rules: backlog table parsing, merged pull
+  request completion rules (`task/<id>-*` head parsing, validation of merged PR
+  records against the active base branch, non-null merge commit and
+  cross-repository fail-closed checks, deduplication), completion base-tag
+  selection, next-story selection, task branch slugging, and the
+  `.loomcode/state.json` schema with canonical serialization. The former
+  `LoomCode-Story` trailer parser and merge-commit message filtering were
+  removed in Story 18.
+- `app/story` orchestrates `FsPort`, `GitPort`, and `GitHubPort`: gates, fetch,
+  branch creation/sync, merged-PR completion via the shared
+  `app/story-completion` helper, state write and rollback. `GitPort` gained
+  only the Git operations the story lifecycle needs (`getRemoteTags`,
+  `resolveRef`, `isAncestor`, local branch create/switch/delete, remote branch
+  deletion, and `syncBranchFromRemote`), implemented by `GitCli`;
+  `GitPort.getFirstParentCommits` was removed in Story 18 because completion no
+  longer scans commit messages.
 - Remote selection was extracted from `app/approve` into the shared
   `app/github-remote` module so both use the same unique GitHub remote rule.
-  Story 5 uses `git fetch`/`git push` only and does not call `gh` or
-  `GitHubPort` (GitHub pull request operations live in `app/approve` and
-  `app/pr`).
+  `app/story` resolves the remote and repository slug through
+  `resolveGitHubRepository`, requiring the selected remote's fetch and push URLs
+  to identify one repository; the same repository is queried through
+  `GitHubPort.listMergedPullRequests`. Other GitHub pull request operations live
+  in `app/approve`, `app/pr`, `app/review`, and `app/merge` (Story 18).
 - `commands/story.md` is a thin wrapper and `skills/story/SKILL.md` holds the
   agent procedure. The skill asks the developer for `--version` only when the
   CLI is in a later release cycle without an active release branch, invokes
@@ -65,65 +74,63 @@ backlog parsing, completion derived from Git trailers, and local state.
   incompatible template fails as a parse error rather than being guessed at.
   `test/core/state.test.ts` covers the template shapes and error cases.
 
-## Story completion from Git history
-
-> Story 18 replaces this trailer-based completion mechanism with merged story
-> PR metadata queried from GitHub by `task/<id>-*` head branch. The trailer
-> parser described below remains the current implementation until Story 18
-> lands.
+## Story completion from merged story pull requests (Story 18)
 
 - After fetching the selected remote (branches and tags), the completion base
-  is the highest-semver `vX.Y.Z` tag on that remote reachable from the release
-  branch commit, checked with `git merge-base --is-ancestor` (equality
-  short-circuits). Only remote tags count (R5.1/R7.1): local-only tags are
-  preserved locally by fetch but ignored for version selection, fail-closed
-  checks, and base selection, so a stale local tag cannot block a first cycle or
-  hide completed history. If remote version tags exist but none is reachable
-  from the release branch, the command fails closed (R8.2) instead of scanning
-  unrelated history. When no remote `vX.Y.Z` tag exists at all, all
-  first-parent history on the release branch is scanned.
+  is the highest-semver `vX.Y.Z` tag on that remote reachable from the active
+  base branch commit (`release/vX.Y.Z` when an active release branch exists,
+  otherwise synced `main`), checked with `git merge-base --is-ancestor`
+  (equality short-circuits). Only remote tags count (R5.1/R7.1): local-only
+  tags are preserved locally by fetch but ignored for version selection,
+  fail-closed checks, and base selection, so a stale local tag cannot block a
+  first cycle or hide completed history. If remote version tags exist but none is reachable
+  from the active base branch, the command fails closed (R8.2)
+  instead of scanning unrelated history. When no remote `vX.Y.Z` tag exists at
+  all, all merged story PR history on the active base branch is in scope. When
+  no release branch exists, tag and reachability scope is evaluated against
+  synced `main`.
 - `GitCli.getRemoteTags` reads `git ls-remote --tags <remote>` and resolves
   annotated tags to their peeled `^{}` commit while ignoring local refs;
   non-version tags are ignored for base selection. Tag names are parsed from
   the full `refs/tags/` ref so a same-named branch cannot rewrite them.
-- `GitCli.getFirstParentCommits` reads
-  `git log -z --first-parent --format=%H%x00%P%x00%B <base>..<releaseHead> --`
-  (or `<releaseHead> --` with no base) and parses the NUL-separated triplets.
-  `runGit` raises `execFile`'s `maxBuffer` to 64 MiB so a full first-parent
-  history with large commit messages does not fail at Node's 1 MiB default.
-  Only commits with at least two parents (merged story PR merge commits)
-  contribute completed IDs; a `LoomCode-Story` trailer on a normal commit or
-  a feature-branch commit is ignored.
-- Trailer parsing is paragraph-scoped rather than scanning prose: the message
-  is split on blank lines, and a paragraph is a trailer block only when it
-  begins with a recognized trailer line (`LoomCode-Story`, `Co-Authored-By`,
-  `Signed-off-by`, `Reviewed-by`, `Acked-by`, `Tested-by`, `Reported-by`,
-  `Helped-by`, matched case-insensitively), every later line is either a
-  well-formed `Key: value` trailer line or an indented continuation attached to
-  the previous trailer, and the block contains at least one `LoomCode-Story`
-  trailer. Unknown trailer keys after a recognized trailer (for example
-  `Change-Id` or `Fixes`) are ignored so they do not discard a real story
-  trailer. A paragraph that starts with an unrecognized key, such as a prose
-  `Example:` followed by `LoomCode-Story:`, rejects the whole paragraph, so
-  quoted examples do not mark stories complete or fail every future start.
-  Existing Story 1 history (a `LoomCode-Story` paragraph followed by a blank
-  line and a separate `Co-Authored-By` paragraph) remains accepted.
-  Continuation lines are appended to the preceding value; invalid story trailer
-  values fail closed with the commit SHA. A merge commit may carry multiple
-  trailers; IDs are deduplicated and sorted.
-  This also allows the historical Story 3 merge (which lacked its trailer) to
-  be recorded without rewriting Git history by adding both `LoomCode-Story: 3`
-  and another story's trailer to the merge commit message when merged. A
-  merged story PR that missed its trailer (for example Stories 12, 14, and 17) can
-  be recorded the same way with a follow-up merge commit whose message carries
-  `LoomCode-Story: <id>`.
-- Completion is never read from `.loomcode/` and `docs/backlog.md` is never
-  edited to track status. The next story is the first backlog row whose ID is
-  not in the completed set; if none, the CLI reports all-complete with exit 0.
-  All validation and completion checks run before any new branch is created,
-  so an all-complete new cycle creates no release branch; an existing release
-  branch may have been synced from the remote, but the original checkout
-  branch is restored and no task branch or state is written.
+- Completion comes only from GitHub merged pull request metadata for the same
+  repository whose head branch matches `task/<id>-*` and whose base is the
+  active base branch (`release/vX.Y.Z` when present, otherwise `main`),
+  queried through `GitHubPort.listMergedPullRequests`. `app/story` resolves the
+  repository slug through `app/github-remote.resolveGitHubRepository` so the
+  queried repository is consistent with the selected unique GitHub remote.
+  `GhCli.listMergedPullRequests` runs
+  `gh pr list --repo <repository> --base <base> --state merged --json ... --limit 1000`
+  and fails closed when the full 1000-entry explicit limit is returned
+  (truncated/incomplete results), on `gh` errors, invalid JSON, or malformed
+  payloads.
+- Response validation fails closed per R8.2: every returned entry must be an
+  object with a positive integer number, a GitHub URL inside the repository
+  matching that number, `state` `MERGED`, non-empty head and base branch names,
+  boolean `isCrossRepository` set to `false`, and a non-null `mergeCommit`
+  object with a 40-lowercase-hex `oid`. Cross-repository results, base branch
+  mismatches, null or invalid merge commits, and malformed entries fail closed.
+  `core/state` applies the same validation regardless of adapter so malformed
+  port data is rejected before completion is derived.
+- Pure rules in `core/state` extract the story ID from `task/<id>-*` heads
+  (positive safe integers without leading zeros); non-task head branches are
+  ignored. Multiple merged PRs for the same story ID are deduplicated, and
+  completed IDs are sorted.
+- Each candidate merge commit must be reachable from the synced active base
+  branch head (`git.isAncestor`, equality short-circuiting) and, when a
+  completion base tag exists, must not be reachable from the base tag commit.
+  Git ancestry failures fail closed.
+- The shared `app/story-completion.deriveCompletedStories` helper implements
+  this derivation once for `app/story`, `app/merge` (post-merge completion
+  confirmation), and the later Story 19 release readiness check. Completion is
+  never derived from commit messages, trailers, or local `.loomcode/` state,
+  and merge commit message text is not used for completion. The next story is
+  the first backlog row whose ID is not in the completed set; if none, the CLI
+  reports all-complete with exit 0. All validation and completion checks run
+  before any new branch is created, so an all-complete new cycle creates no
+  release branch; an existing release branch may have been synced from the
+  remote, but the original checkout branch is restored and no task branch or
+  state is written.
 
 ## Release branch and version selection
 
@@ -205,7 +212,7 @@ backlog parsing, completion derived from Git trailers, and local state.
   outcomes exit 0 with human-readable stdout; failures print `Error: ...` to
   stderr and exit 1.
 
-## Review round handoff (Stories 11 and 17)
+## Review round handoff (Stories 11, 17, and 18)
 
 - After opening or updating the story PR, the skill enters the review loop
   through `loomcode review`: the CLI writes the fixed deterministic review
@@ -218,8 +225,14 @@ backlog parsing, completion derived from Git trailers, and local state.
   A `PASS` verdict ends the loop immediately; a `BLOCKING` verdict loops back
   through fix, `verify`, `push`, `pr`, and the next round; three recorded rounds
   without a valid PASS bound to the current head stop for the developer to
-  decide. Merge remains Story 18 and release remains Stories 19-20 or separate
-  developer steps. See `docs/design/review.md`.
+  decide. After `PASS`, the skill runs `loomcode merge` (Story 18), which
+  requires zero blocking findings, a latest PASS verdict bound to the current
+  HEAD commit and config hash, a verified HEAD matching the PR head SHA, the
+  shared protected-path guard, exact-SHA merge with an explicit merge commit,
+  release sync and confirmation from merged-PR metadata, branch cleanup, and
+  state clearing; it then stops and reports where to inspect. Release remains
+  Stories 19-20 or separate developer steps. See `docs/design/review.md` and
+  `docs/design/merge.md`.
 
 ## Story abort and recovery (Story 17)
 
@@ -298,18 +311,20 @@ planning pass`); the former TDD sections shift down by one (`5.2`-`5.6`) and
 
 - `test/core/version.test.ts` and `test/core/state.test.ts` cover pure
   parsing (including leading zeros, escaped backslashes, malformed pipe rows,
-  ordered IDs, trailer-block boundaries, and unknown trailers after recognized
-  ones), selection, slug and state rules; `test/adapters/git-cli.test.ts`
-  exercises real Git remote tags (including tag/branch name collisions and
-  exclusion of local-only tags), fetch preserving local-only tags, ancestry,
-  large first-parent logs, remote branch deletion, branch operations and
-  fast-forward sync; `test/app/story.test.ts` uses in-memory ports for every
-  gate, cycle, rollback and failure branch; `test/cli/story.e2e.test.ts` runs
-  the CLI against real temporary repositories and bare remotes, including stale
-  approvals discovered after syncing the target branch, local-only tag
-  ignorance, remote tag history exclusion, fail-closed unreachable tags, and no
-  release branch on an all-complete new cycle. Release-branch rollback cleanup
-  is covered by in-memory app tests and real remote branch deletion in adapter
+  ordered IDs), merged-PR completion rules (task branch ID parsing, base and
+  cross-repository validation, non-null merge commits, deduplication), tag
+  selection, slug and state rules; `test/adapters/git-cli.test.ts` exercises
+  real Git remote tags (including tag/branch name collisions and exclusion of
+  local-only tags), fetch preserving local-only tags, ancestry, remote branch
+  deletion, branch operations and fast-forward sync; `test/app/story.test.ts`
+  uses in-memory ports for every gate, cycle, rollback, merged-PR completion,
+  and failure branch; `test/cli/story.e2e.test.ts` runs the CLI against real
+  temporary repositories and bare remotes with fake `gh` merged PR metadata,
+  including stale approvals discovered after syncing the target branch,
+  local-only tag ignorance, remote tag history exclusion, fail-closed
+  unreachable tags, malformed/cross-repository GitHub results, and no release
+  branch on an all-complete new cycle. Release-branch rollback cleanup is
+  covered by in-memory app tests and real remote branch deletion in adapter
   tests.
 - `test/plugin/story.test.ts` checks the command/skill/README/design surfaces
   and the deterministic prohibitions (no approve/release CLI calls, no direct
