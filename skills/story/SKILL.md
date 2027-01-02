@@ -1,19 +1,20 @@
 ---
 name: story
-description: Start the next uncompleted backlog story on a `task/<id>-<slug>` branch from the active release branch, then run that story's TDD loop (just-in-time design, red-test evidence, green, mandatory refactor).
+description: Start the next uncompleted backlog story on a `task/<id>-<slug>` branch from the active release branch, run its autonomous read-only planning pass, then run the story TDD loop (just-in-time design, red-test evidence, green, mandatory refactor).
 ---
 
 Start the next uncompleted backlog story in the repository working copy, then run
-the story TDD loop below. The deterministic core owns gates, backlog parsing,
-Git-derived completion, branch creation, `.loomcode/state.json` writes, and
-evidence recording through `loomcode verify`; this skill gathers the one
-developer decision the CLI requires, invokes the CLI, records just-in-time
-design, and reports each result.
+the story planning pass and TDD loop below. The deterministic core owns gates,
+backlog parsing, Git-derived completion, branch creation,
+`.loomcode/state.json` writes, and evidence recording through `loomcode verify`;
+this skill gathers the one developer decision the CLI requires, invokes the CLI,
+runs the autonomous read-only planning pass, records just-in-time design, and
+reports each result.
 
 ## 1. Prepare
 
 - Work from the target repository root. LoomCode resolves the repository root through Git and reads `loomcode.config.json`, `loomcode.approvals.json`, `docs/backlog.md`, and `.loomcode/` there.
-- Do not edit `docs/backlog.md`, planning documents, `loomcode.approvals.json`, `loomcode.config.json`, `.loomcode/state.json`, or Git branches yourself.
+- Do not edit `docs/backlog.md`, planning documents, `loomcode.approvals.json`, `loomcode.config.json`, `.loomcode/state.json`, or Git branches yourself on a `task/*` branch; the only exception is the vertical split flow on a `docs/*` branch described in section 5.1 (never edit `docs/backlog.md` on the `task/*` branch).
 - Never call or invoke the developer-only approve or release CLI subcommands. If approval is missing or stale, tell the developer to run `/loomcode:approve` and stop.
 - Never reuse local `.loomcode/` state to decide which story is next; story completion is derived by the CLI from `LoomCode-Story: <id>` trailers on merged story PR merge commits in Git history.
 
@@ -55,23 +56,85 @@ Only one story runs at a time. The CLI creates or fast-forwards the active relea
 ## 4. Report the result
 
 - If the CLI exits non-zero, show the exact error and stop. Explain the remedy only when it is a developer action (for example re-run `/loomcode:approve` after stale approval, commit or stash changes for a dirty tree, clean up an existing task branch, or ask the developer to resolve an incomplete release run or unparseable backlog). Do not edit locked files or Git state to force the command through.
-- If the CLI reports a started story, show the story ID and title, the task branch, the release base branch (and whether it was created from synced `main` or synced from the remote), the selected Git remote, and whether a completed release-run record was cleared. Then continue to the story TDD loop below on the task branch; opening a story PR for this task branch is a separate step.
+- If the CLI reports a started story, show the story ID and title, the task branch, the release base branch (and whether it was created from synced `main` or synced from the remote), the selected Git remote, and whether a completed release-run record was cleared. Then continue to the autonomous planning pass and story TDD loop below on the task branch; opening a story PR for this task branch is a separate step.
 - If the CLI reports that all backlog stories are complete on the release branch, show that result and stop; release is developer-triggered and is not part of this skill.
 
-## 5. Story TDD loop
+## 5. Story planning pass and TDD loop
 
 The deterministic CLI and `app/verify` own evidence recording; this skill owns the
 workflow. Never write evidence files under `.loomcode/` yourself, and never run a
 separate `tdd` CLI command — there is no such command.
 
-### 5.1 Just-in-time design
+### 5.1 Autonomous read-only planning pass
 
-Before writing code for the story, record the non-obvious module-level decisions
-in `docs/design/<module>.md` (create or extend the design note for each module
-the story touches). Record only decisions needed by the current story; do not
-pre-write designs for later stories.
+Before recording design decisions or writing any code on the `task/*` branch, run
+an autonomous read-only planning pass. It inspects the codebase and writes
+nothing.
 
-### 5.2 Greenfield scaffolding (only when no checks are configured)
+- Invoke Claude Code's built-in read-only `Plan` subagent through the Agent tool
+  with `subagent_type: "Plan"`. Give it only read-only context: the active story
+  ID, title, and acceptance criteria from `docs/backlog.md`, the boundaries in
+  `docs/requirements.md` and `docs/architecture.md`, and the repository layout.
+  Ask it to inspect the code and return the minimal Red/Green/Refactor plan, the
+  modules and files involved, and evidence for any escalation trigger.
+- If the built-in `Plan` subagent is unavailable or fails to run, perform the
+  same read-only planning pass in the current context. Never let the planning
+  pass edit files, commit, push, or run developer-only commands.
+- Evaluate the four concrete escalation triggers from R5.2:
+  1. the story is oversized or spans multiple independent scenarios or
+     subsystems and should be split;
+  2. acceptance criteria are ambiguous or conflict with the locked
+     `docs/requirements.md` / `docs/architecture.md` boundaries;
+  3. implementation requires a hard-to-reverse trade-off (public contract,
+     persisted schema, security boundary, or external dependency) with no
+     clearly dominant choice;
+  4. the repository is greenfield with `checks: []` and needs developer
+     confirmation of its initial toolchain and check commands (R2.2).
+- When none of the four triggers fires, do not pause for plan approval: continue
+  autonomously straight into just-in-time design (section 5.2) and the
+  Red/Green/Refactor loop (section 5.4).
+- When any trigger fires, pause and resolve it with the developer before
+  continuing:
+  - **Oversized story (trigger 1):** stop. If a `task/*` branch is already
+    active, ask the developer to manually abort and clean up the story: switch
+    back to the active release branch, delete the local `task/*` branch, and
+    clear `activeStory` and `reviewRound` in `.loomcode/state.json` (or remove
+    the local state file) so no story is in progress; do not switch branches,
+    delete branches, or edit `.loomcode/state.json` yourself. The
+    `loomcode story --abort` command (Story 17) later replaces this manual
+    step. Then propose a vertical split on a `docs/*` branch: with a clean
+    working tree and no story in progress, create `docs/<name>` from the active
+    base branch, edit only `docs/backlog.md` to split the story into vertically
+    sliced, independently deliverable stories with renumbered IDs and
+    acceptance criteria (each split story must remain one observable result),
+    commit the change, push with `loomcode push`, open the PR with
+    `loomcode pr --docs`, and stop for the developer to merge. Editing
+    `docs/backlog.md` does not invalidate approval. Never edit
+    `docs/backlog.md` on the `task/*` branch. After the developer merges the
+    split PR, resume `/loomcode:story`.
+  - **Other triggers (2, 3, or 4):** present concise options with a
+    recommendation in conversation and wait for the developer's decision. When
+    full plan review is warranted (a likely multi-module or multi-contract
+    change, or the developer asks for it), enter Claude Code Plan Mode instead,
+    with a self-contained LoomCode execution checklist that includes: the story
+    ID, branch, and release base; acceptance criteria mapping; the planning
+    findings and resolved decisions; modules and files to touch and protected
+    paths to avoid; the red test plan (including `docs/design/<module>.md` and
+    `verify --red`); green implementation steps; the mandatory refactor pass;
+    the `verify`, `push`, `pr`, and `review` commands; and where to stop for
+    later-story steps. For trigger 4 (greenfield `checks: []`), route the
+    developer confirmation through the greenfield scaffolding procedure in
+    section 5.3 before creating red-test evidence.
+
+### 5.2 Just-in-time design
+
+After the planning pass, before writing code for the story, record the
+non-obvious module-level decisions in `docs/design/<module>.md` (create or
+extend the design note for each module the story touches). Record only
+decisions needed by the current story; do not pre-write designs for later
+stories.
+
+### 5.3 Greenfield scaffolding (only when no checks are configured)
 
 If the target project is a greenfield repository with no configured checks,
 scaffold the minimal toolchain with developer confirmation before creating
@@ -87,7 +150,7 @@ node "${CLAUDE_PLUGIN_ROOT}/src/cli.ts" init --check "test:test=<command>" --che
 
 - Do not create red-test evidence until at least one `test` check is recorded.
 
-### 5.3 Red → green → mandatory refactor
+### 5.4 Red → green → mandatory refactor
 
 For `behavior` stories (and any story not exempt):
 
@@ -123,7 +186,7 @@ missing, corrupted, mismatched, or unreachable red evidence fails closed.
 `refactor` and planned `docs` backlog stories are exempt from red-test evidence
 but still follow just-in-time design and run mandatory refactor before the PR.
 
-### 5.4 Push through the secret-scanned CLI
+### 5.5 Push through the secret-scanned CLI
 
 After the mandatory refactor pass and a passing `verify`, push the task branch
 through the pre-push secret scan:
@@ -138,9 +201,9 @@ on any finding (reporting only `ruleId path:line`, never echoing the secret).
 If the push is blocked, show the reported findings and stop; the developer must
 remove the secret or disable `secretScan` in `loomcode.config.json` through the
 normal approval workflow. If the push succeeds, continue to opening the story
-PR as a separate step (section 5.5).
+PR as a separate step (section 5.6).
 
-### 5.5 Open or update the story PR
+### 5.6 Open or update the story PR
 
 After the push succeeds and the working tree is clean, open or update the story
 pull request targeting the recorded `release/vX.Y.Z` branch through the CLI:

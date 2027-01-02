@@ -9,6 +9,24 @@ async function read(path: string): Promise<string> {
   return readFile(join(root, path), "utf8");
 }
 
+function section(markdown: string, heading: RegExp): string {
+  const lines = markdown.split("\n");
+  const start = lines.findIndex((line) => heading.test(line));
+  assert.notEqual(start, -1, `expected heading matching ${heading}`);
+  const level = lines[start]?.match(/^#+/)?.[0].length ?? 0;
+  const rest = lines.slice((start ?? 0) + 1);
+  const end = rest.findIndex((line) => {
+    const match = line.match(/^(#+)\s/);
+    return match !== null && (match[1]?.length ?? 0) <= level;
+  });
+  const body = end === -1 ? rest : rest.slice(0, end);
+  return [lines[start] ?? "", ...body].join("\n");
+}
+
+function flatten(markdown: string): string {
+  return markdown.replace(/\s+/g, " ");
+}
+
 describe("story command and skill", () => {
   it("exposes /loomcode:story as a command wired to the story skill", async () => {
     const command = await read("commands/story.md");
@@ -32,7 +50,7 @@ describe("story command and skill", () => {
     assert.match(skill, /never invent or reuse a version/i);
     assert.match(skill, /first release cycle.*omit `--version`|omit `--version`.*initialVersion/is);
     assert.match(skill, /only one story runs at a time/i);
-    assert.match(skill, /continue to the story TDD loop below/i);
+    assert.match(skill, /continue to the autonomous planning pass and story TDD loop below/i);
     assert.match(skill, /task branch/);
     assert.match(skill, /release\/vX\.Y\.Z/);
     assert.match(skill, /all backlog stories are complete/i);
@@ -62,15 +80,21 @@ describe("story command and skill", () => {
     assert.doesNotMatch(command, /stop after reporting the started story/i);
     assert.match(command, /continue with the story TDD loop after starting a story/i);
     assert.match(command, /just-in-time design, red-test evidence, green, and mandatory refactor/i);
+    assert.match(command, /autonomous read-only planning pass/i);
 
     const design = await read("docs/design/story.md");
-    assert.match(design, /continues with the story TDD loop/i);
-    assert.match(design, /just-in-time design, red-test evidence, green, and mandatory refactor/i);
+    const flatDesign = flatten(design);
+    assert.match(flatDesign, /continues with the autonomous planning pass and story TDD loop/i);
+    assert.match(
+      flatDesign,
+      /just-in-time design, red-test evidence, green, and mandatory refactor/i,
+    );
   });
 
   it("documents /loomcode:story as available in README", async () => {
     const readme = await read("README.md");
     assert.match(readme, /\|\s*`\/loomcode:story`\s*\|\s*Available\s*\|/);
+    assert.match(readme, /autonomous read-only planning pass/i);
   });
 
   it("records the non-obvious story decisions in docs/design/story.md", async () => {
@@ -106,24 +130,105 @@ describe("story command and skill", () => {
   });
 });
 
-describe("story skill TDD loop", () => {
-  function section(markdown: string, heading: RegExp): string {
-    const lines = markdown.split("\n");
-    const start = lines.findIndex((line) => heading.test(line));
-    assert.notEqual(start, -1, `expected heading matching ${heading}`);
-    const level = lines[start]?.match(/^#+/)?.[0].length ?? 0;
-    const rest = lines.slice((start ?? 0) + 1);
-    const end = rest.findIndex((line) => {
-      const match = line.match(/^(#+)\s/);
-      return match !== null && (match[1]?.length ?? 0) <= level;
-    });
-    const body = end === -1 ? rest : rest.slice(0, end);
-    return [lines[start] ?? "", ...body].join("\n");
-  }
+describe("story skill autonomous planning pass", () => {
+  it("runs an autonomous read-only Plan subagent pass before design and coding", async () => {
+    const skill = await read("skills/story/SKILL.md");
+    const planningIndex = skill.indexOf("### 5.1 Autonomous read-only planning pass");
+    const designIndex = skill.indexOf("### 5.2 Just-in-time design");
+    assert.notEqual(planningIndex, -1);
+    assert.notEqual(designIndex, -1);
+    assert.ok(planningIndex < designIndex);
 
+    const planning = flatten(section(skill, /^### 5\.1 Autonomous read-only planning pass/));
+    assert.match(planning, /before recording design decisions or writing any code/i);
+    assert.match(planning, /run an autonomous read-only planning pass/i);
+    assert.match(planning, /writes nothing/i);
+    assert.match(planning, /built-in read-only `Plan` subagent/i);
+    assert.match(planning, /Agent tool/);
+    assert.match(planning, /subagent_type: "Plan"/);
+    assert.match(planning, /unavailable or fails to run/i);
+    assert.match(planning, /same read-only planning pass in the current context/i);
+    assert.match(planning, /never let the planning pass edit files, commit, push/i);
+  });
+
+  it("evaluates the four escalation triggers and proceeds without pausing when none fires", async () => {
+    const skill = await read("skills/story/SKILL.md");
+    const planning = flatten(section(skill, /^### 5\.1 Autonomous read-only planning pass/));
+    assert.match(planning, /oversized or spans multiple independent scenarios or subsystems/i);
+    assert.match(planning, /ambiguous or conflict with the locked/i);
+    assert.match(planning, /docs\/requirements\.md` \/ `docs\/architecture\.md` boundaries/i);
+    assert.match(planning, /hard-to-reverse trade-off/i);
+    assert.match(
+      planning,
+      /public contract, persisted schema, security boundary, or external dependency/i,
+    );
+    assert.match(planning, /greenfield with `checks: \[\]`/i);
+    assert.match(planning, /when none of the four triggers fires, do not pause for plan approval/i);
+    assert.match(planning, /continue autonomously straight into just-in-time design/i);
+    assert.match(planning, /Red\/Green\/Refactor loop/i);
+  });
+
+  it("pauses on escalation with concise options or a self-contained Plan Mode checklist", async () => {
+    const skill = await read("skills/story/SKILL.md");
+    const planning = flatten(section(skill, /^### 5\.1 Autonomous read-only planning pass/));
+    assert.match(planning, /pause and resolve it with the developer/i);
+    assert.match(planning, /concise options with a recommendation/i);
+    assert.match(planning, /enter Claude Code Plan Mode/i);
+    assert.match(planning, /self-contained LoomCode execution checklist/i);
+    assert.match(planning, /acceptance criteria mapping/i);
+    assert.match(planning, /red test plan/i);
+    assert.match(planning, /green implementation steps/i);
+    assert.match(planning, /mandatory refactor pass/i);
+    assert.match(planning, /`verify`, `push`, `pr`, and `review` commands/i);
+    assert.match(planning, /where to stop for later-story steps/i);
+    assert.match(planning, /greenfield scaffolding procedure in section 5\.3/i);
+  });
+
+  it("guides vertical story splitting through a docs/* PR for oversized stories", async () => {
+    const skill = await read("skills/story/SKILL.md");
+    const planning = flatten(section(skill, /^### 5\.1 Autonomous read-only planning pass/));
+    assert.match(planning, /manually abort and clean up the story/i);
+    assert.match(planning, /clear `activeStory` and `reviewRound` in `\.loomcode\/state\.json`/i);
+    assert.match(planning, /do not switch branches, delete branches, or edit/i);
+    assert.match(planning, /Story 17/);
+    assert.match(planning, /vertical split/i);
+    assert.match(planning, /independently deliverable/i);
+    assert.match(planning, /docs\/<name>/);
+    assert.match(planning, /edit only `docs\/backlog\.md`/i);
+    assert.match(planning, /loomcode push/);
+    assert.match(planning, /loomcode pr --docs/);
+    assert.match(planning, /stop for the developer to merge/i);
+    assert.match(planning, /does not invalidate approval/i);
+    assert.match(planning, /Never edit `docs\/backlog\.md` on the `task\/\*` branch/i);
+    assert.match(planning, /resume `\/loomcode:story`/i);
+  });
+
+  it("records the planning-pass decisions and structural verification limits in docs/design/story.md", async () => {
+    const design = await read("docs/design/story.md");
+    const note = flatten(section(design, /^## Autonomous planning pass \(Story 14\)/));
+    const flatDesign = flatten(design);
+    assert.match(note, /prompt-only/i);
+    assert.match(note, /no new `src\/` module/i);
+    assert.match(note, /`Plan` subagent/i);
+    assert.match(note, /subagent_type: "Plan"/);
+    assert.match(note, /falls back/i);
+    assert.match(note, /four escalation triggers/i);
+    assert.match(note, /no plan-approval pause/i);
+    assert.match(note, /Plan Mode/i);
+    assert.match(note, /self-contained LoomCode execution checklist/i);
+    assert.match(note, /vertical split/i);
+    assert.match(note, /Story 17/);
+    assert.match(note, /manual abort/i);
+    assert.match(note, /clear `activeStory` and `reviewRound`/i);
+    assert.match(flatDesign, /structural/i);
+    assert.match(flatDesign, /manual walkthrough should cover/i);
+  });
+});
+
+describe("story skill TDD loop", () => {
   it("requires just-in-time design before writing code for the story", async () => {
     const skill = await read("skills/story/SKILL.md");
-    const design = section(skill, /^### 5\.1 Just-in-time design/);
+    const design = section(skill, /^### 5\.2 Just-in-time design/);
     assert.match(design, /before writing code/i);
     assert.match(design, /docs\/design\/<module>\.md/);
     assert.match(design, /non-obvious module-level decisions/i);
@@ -132,7 +237,7 @@ describe("story skill TDD loop", () => {
 
   it("enforces red before implementation, green, and mandatory refactor before a PR", async () => {
     const skill = await read("skills/story/SKILL.md");
-    const loop = section(skill, /^### 5\.3 Red → green → mandatory refactor/);
+    const loop = section(skill, /^### 5\.4 Red → green → mandatory refactor/);
 
     const red = section(loop, /^1\. \*\*Red:\*\*/);
     assert.match(red, /write a failing test for the story acceptance criteria/i);
@@ -161,7 +266,7 @@ describe("story skill TDD loop", () => {
 
   it("handles greenfield projects by scaffolding and recording tests before red", async () => {
     const skill = await read("skills/story/SKILL.md");
-    const greenfield = section(skill, /^### 5\.2 Greenfield scaffolding/);
+    const greenfield = section(skill, /^### 5\.3 Greenfield scaffolding/);
     assert.match(greenfield, /greenfield repository with no configured checks/i);
     assert.match(greenfield, /scaffold the minimal toolchain with developer confirmation/i);
     assert.match(greenfield, /confirm the scaffold and the exact check commands/i);
