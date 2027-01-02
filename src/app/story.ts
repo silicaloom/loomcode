@@ -5,6 +5,7 @@ import {
   selectCompletionBaseTag,
   selectNextStory,
   storyTaskBranchName,
+  type ActiveStoryState,
   type BacklogStory,
   type LoomCodeState,
 } from "../core/state.ts";
@@ -56,12 +57,26 @@ export interface StoryAllComplete {
   completedStoryIds: number[];
 }
 
+export interface StoryAborted {
+  ok: true;
+  status: "aborted";
+  root: string;
+  remote: string;
+  releaseBranch: string;
+  story: ActiveStoryState;
+  switchedToReleaseBranch: boolean;
+  deletedLocalBranch: boolean;
+  deletedRemoteBranch: boolean;
+}
+
 export interface StoryFailure {
   ok: false;
   message: string;
 }
 
 export type StoryResult = StoryStarted | StoryAllComplete | StoryFailure;
+
+export type AbortStoryResult = StoryAborted | StoryFailure;
 
 interface TargetInputs {
   config: LoomCodeConfig;
@@ -586,5 +601,138 @@ export async function startStory(
     clearedCompletedReleaseRun,
     story: nextStory,
     branch: taskBranch,
+  };
+}
+
+export async function abortStory(deps: StoryDeps, cwd: string): Promise<AbortStoryResult> {
+  const { fs, git } = deps;
+
+  let root: string | null;
+  try {
+    root = await git.getRepositoryRoot(cwd);
+  } catch (error) {
+    return fail(`Cannot resolve repository root: ${errorDetail(error)}`);
+  }
+  if (root === null) {
+    return fail(
+      "Not a Git repository (or any parent directory). Run LoomCode inside the target repository.",
+    );
+  }
+
+  let clean: boolean;
+  try {
+    clean = await git.isWorkingTreeClean(root);
+  } catch (error) {
+    return fail(`Cannot check working tree status: ${errorDetail(error)}`);
+  }
+  if (!clean) {
+    return fail("Working tree has uncommitted changes; clean them before aborting the story.");
+  }
+
+  let stateResult;
+  try {
+    stateResult = await readStateFile(fs, root);
+  } catch (error) {
+    return fail(`Cannot read .loomcode/state.json: ${errorDetail(error)}`);
+  }
+  if (!stateResult.ok) {
+    return fail(stateResult.message);
+  }
+  const state = stateResult.state;
+  if (state.activeStory === null) {
+    return fail("No active story is recorded in .loomcode/state.json; nothing to abort.");
+  }
+  const story = state.activeStory;
+  if (state.releaseBranch === null) {
+    return fail(
+      `Cannot abort story ${story.id}: no release branch is recorded in .loomcode/state.json.`,
+    );
+  }
+  const releaseBranch = state.releaseBranch;
+
+  let remotes;
+  try {
+    remotes = await git.getRemotes(root);
+  } catch (error) {
+    return fail(`Cannot read Git remotes: ${errorDetail(error)}`);
+  }
+  const selected = selectGitHubRemote(remotes);
+  if (!selected.ok) {
+    return fail(selected.message);
+  }
+  const remoteName = selected.remote.name;
+
+  let currentBranch: string | null;
+  try {
+    currentBranch = await git.getCurrentBranch(root);
+  } catch (error) {
+    return fail(`Cannot read current branch: ${errorDetail(error)}`);
+  }
+  let switchedToReleaseBranch = false;
+  if (currentBranch !== releaseBranch) {
+    try {
+      await git.switchBranch(root, releaseBranch);
+    } catch (error) {
+      return fail(`Cannot switch to ${releaseBranch}: ${errorDetail(error)}`);
+    }
+    switchedToReleaseBranch = true;
+  }
+
+  let localTaskSha: string | null;
+  try {
+    localTaskSha = await git.resolveRef(root, `refs/heads/${story.branch}`);
+  } catch (error) {
+    return fail(`Cannot check whether branch ${story.branch} exists: ${errorDetail(error)}`);
+  }
+  let deletedLocalBranch = false;
+  if (localTaskSha !== null) {
+    try {
+      await git.deleteLocalBranch(root, story.branch);
+    } catch (error) {
+      return fail(`Cannot delete local branch ${story.branch}: ${errorDetail(error)}`);
+    }
+    deletedLocalBranch = true;
+  }
+
+  let remoteTaskSha: string | null;
+  try {
+    remoteTaskSha = await git.getRemoteBranchSha(root, remoteName, story.branch);
+  } catch (error) {
+    return fail(
+      `Cannot check the remote branch ${remoteName}/${story.branch}: ${errorDetail(error)}`,
+    );
+  }
+  let deletedRemoteBranch = false;
+  if (remoteTaskSha !== null) {
+    try {
+      await git.deleteRemoteBranch(root, remoteName, story.branch);
+    } catch (error) {
+      return fail(
+        `Cannot delete remote branch ${remoteName}/${story.branch}: ${errorDetail(error)}`,
+      );
+    }
+    deletedRemoteBranch = true;
+  }
+
+  const nextState: LoomCodeState = {
+    ...state,
+    activeStory: null,
+    reviewRound: null,
+  };
+  const written = await writeStateFile(fs, root, nextState);
+  if (!written.ok) {
+    return fail(written.message);
+  }
+
+  return {
+    ok: true,
+    status: "aborted",
+    root,
+    remote: remoteName,
+    releaseBranch,
+    story,
+    switchedToReleaseBranch,
+    deletedLocalBranch,
+    deletedRemoteBranch,
   };
 }

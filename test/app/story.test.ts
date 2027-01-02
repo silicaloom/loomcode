@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { startStory } from "../../src/app/story.ts";
+import { abortStory, startStory } from "../../src/app/story.ts";
 import {
   APPROVAL_FILE,
   APPROVAL_TARGETS,
@@ -56,6 +56,8 @@ interface SetupOptions {
   historyCommits?: GitCommit[];
   reachableShas?: string[];
   stateText?: string;
+  rootError?: string;
+  remotesError?: string;
 }
 
 function setup(options: SetupOptions = {}) {
@@ -91,6 +93,8 @@ function setup(options: SetupOptions = {}) {
     reachableShas: options.reachableShas ?? [],
     ...(options.remotes === undefined ? {} : { remotes: options.remotes }),
   });
+  if (options.rootError !== undefined) git.rootError = options.rootError;
+  if (options.remotesError !== undefined) git.remotesError = options.remotesError;
   return { fs, git, deps: { fs, git } };
 }
 
@@ -811,5 +815,265 @@ describe("app/story", () => {
     assert.match(switchResult.message, /cannot switch to main.*checkout refused/i);
     assert.equal(switchTarget.git.calls.createLocalBranch.length, 0);
     assert.equal(switchTarget.git.calls.deleteLocalBranch.length, 0);
+  });
+});
+
+const TASK_BRANCH = "task/1-walking-skeleton";
+
+function activeStoryState(overrides: Record<string, unknown> = {}): string {
+  return activeState({
+    activeStory: {
+      id: 1,
+      title: "Walking skeleton",
+      type: "behavior",
+      branch: TASK_BRANCH,
+    },
+    reviewRound: {
+      storyId: 1,
+      round: 1,
+      commit: MAIN_SHA,
+      configHash: "a".repeat(64),
+      packetFiles: [".loomcode/evidence/1/review/round-1/packet.md"],
+      openedAt: "2026-12-29T08:00:00.000Z",
+    },
+    ...overrides,
+  });
+}
+
+function abortSetup(
+  options: SetupOptions & { remoteTaskBranch?: boolean; localTaskBranch?: boolean } = {},
+) {
+  const remoteTaskBranch = options.remoteTaskBranch ?? true;
+  const localTaskBranch = options.localTaskBranch ?? true;
+  const refs: Record<string, string> = {
+    [`refs/heads/${RELEASE}`]: RELEASE_SHA,
+    "refs/remotes/origin/release/v0.1.0": RELEASE_SHA,
+    ...(localTaskBranch ? { [`refs/heads/${TASK_BRANCH}`]: "task-sha" } : {}),
+    ...(remoteTaskBranch ? { [`refs/remotes/origin/${TASK_BRANCH}`]: "task-sha" } : {}),
+    ...options.refs,
+  };
+  const setupResult = setup({
+    currentBranch: TASK_BRANCH,
+    branchNames: ["main", RELEASE, TASK_BRANCH],
+    stateText: options.stateText ?? activeStoryState(),
+    ...options,
+    refs,
+  });
+  setupResult.fs.seedFile(`${ROOT}/.loomcode/evidence/1/review-1.json`, '{"preserved":true}\n');
+  return setupResult;
+}
+
+function stateOf(fs: InMemoryFs): Record<string, unknown> {
+  return JSON.parse(fs.file(`${ROOT}/.loomcode/state.json`) ?? "{}") as Record<string, unknown>;
+}
+
+describe("app/story abortStory", () => {
+  it("aborts the active story, returns to the release branch, deletes task branches, and clears state", async () => {
+    const { fs, git, deps } = abortSetup();
+    const result = await abortStory(deps, `${ROOT}/nested`);
+
+    assert.equal(result.ok, true, result.ok ? "" : result.message);
+    if (!result.ok) return;
+    assert.equal(result.status, "aborted");
+    assert.equal(result.root, ROOT);
+    assert.equal(result.remote, "origin");
+    assert.equal(result.releaseBranch, RELEASE);
+    assert.equal(result.story.id, 1);
+    assert.equal(result.story.title, "Walking skeleton");
+    assert.equal(result.story.type, "behavior");
+    assert.equal(result.story.branch, TASK_BRANCH);
+    assert.equal(result.switchedToReleaseBranch, true);
+    assert.equal(result.deletedLocalBranch, true);
+    assert.equal(result.deletedRemoteBranch, true);
+
+    assert.equal(git.currentBranch, RELEASE);
+    assert.deepEqual(git.calls.switchBranch, [{ cwd: ROOT, branch: RELEASE }]);
+    assert.deepEqual(git.calls.deleteLocalBranch, [{ cwd: ROOT, branch: TASK_BRANCH }]);
+    assert.deepEqual(git.calls.deleteRemoteBranch, [
+      { cwd: ROOT, remote: "origin", branch: TASK_BRANCH },
+    ]);
+    assert.equal(await git.resolveRef(ROOT, `refs/heads/${TASK_BRANCH}`), null);
+    assert.equal(await git.resolveRef(ROOT, `refs/remotes/origin/${TASK_BRANCH}`), null);
+    const state = stateOf(fs);
+    assert.equal(state.activeStory, null);
+    assert.equal(state.reviewRound, null);
+    assert.equal(state.releaseBranch, RELEASE);
+    assert.equal(state.releaseRun, null);
+    assert.equal(fs.file(`${ROOT}/.loomcode/evidence/1/review-1.json`), '{"preserved":true}\n');
+  });
+
+  it("tolerates missing local or remote task branches and already being on the release branch", async () => {
+    const noRemote = abortSetup({ remoteTaskBranch: false });
+    const noRemoteResult = await abortStory(noRemote.deps, ROOT);
+    assert.equal(noRemoteResult.ok, true, noRemoteResult.ok ? "" : noRemoteResult.message);
+    if (noRemoteResult.ok) {
+      assert.equal(noRemoteResult.deletedRemoteBranch, false);
+      assert.equal(noRemoteResult.deletedLocalBranch, true);
+    }
+    assert.equal(noRemote.git.calls.deleteRemoteBranch.length, 0);
+    assert.equal(noRemote.git.calls.getRemoteBranchSha[0]?.branch, TASK_BRANCH);
+
+    const noLocal = abortSetup({ localTaskBranch: false });
+    const noLocalResult = await abortStory(noLocal.deps, ROOT);
+    assert.equal(noLocalResult.ok, true, noLocalResult.ok ? "" : noLocalResult.message);
+    if (noLocalResult.ok) {
+      assert.equal(noLocalResult.deletedLocalBranch, false);
+      assert.equal(noLocalResult.deletedRemoteBranch, true);
+    }
+    assert.equal(noLocal.git.calls.deleteLocalBranch.length, 0);
+
+    const onRelease = abortSetup({ currentBranch: RELEASE });
+    const onReleaseResult = await abortStory(onRelease.deps, ROOT);
+    assert.equal(onReleaseResult.ok, true, onReleaseResult.ok ? "" : onReleaseResult.message);
+    if (onReleaseResult.ok) {
+      assert.equal(onReleaseResult.switchedToReleaseBranch, false);
+    }
+    assert.equal(onRelease.git.calls.switchBranch.length, 0);
+    assert.equal(noLocalResult.ok && noLocalResult.deletedLocalBranch, false);
+  });
+
+  it("fails closed without mutating branches or state when gates fail", async () => {
+    const cases: Array<
+      [SetupOptions & { remoteTaskBranch?: boolean; localTaskBranch?: boolean }, RegExp]
+    > = [
+      [{ workingTreeClean: false }, /uncommitted changes/i],
+      [{ stateText: activeState() }, /No active story/i],
+      [{ stateText: activeState({ releaseBranch: null, activeStory: null }) }, /No active story/i],
+      [
+        {
+          stateText: JSON.stringify({
+            schemaVersion: 1,
+            releaseBranch: null,
+            activeStory: {
+              id: 1,
+              title: "Walking skeleton",
+              type: "behavior",
+              branch: TASK_BRANCH,
+            },
+            releaseRun: null,
+          }),
+        },
+        /release branch/i,
+      ],
+      [{ stateText: "{not json" }, /Invalid \.loomcode\/state\.json/i],
+      [{ remotes: [] }, /No GitHub remote/i],
+      [{ remotesError: "remote failure" }, /Cannot read Git remotes/i],
+      [
+        {
+          remotes: [
+            { name: "origin", fetchUrls: [GITHUB_URL], pushUrls: [GITHUB_URL] },
+            { name: "upstream", fetchUrls: [GITHUB_URL], pushUrls: [GITHUB_URL] },
+          ],
+        },
+        /multiple github remotes/i,
+      ],
+      [{ rootError: "git broken" }, /Cannot resolve repository root/i],
+    ];
+    for (const [options, expected] of cases) {
+      const { fs, git, deps } = abortSetup(options);
+      const before = fs.file(`${ROOT}/.loomcode/state.json`);
+      const result = await abortStory(deps, ROOT);
+      assert.equal(result.ok, false, String(expected));
+      assert.match(result.ok ? "" : result.message, expected);
+      assert.equal(git.calls.switchBranch.length, 0, String(expected));
+      assert.equal(git.calls.deleteLocalBranch.length, 0, String(expected));
+      assert.equal(git.calls.deleteRemoteBranch.length, 0, String(expected));
+      assert.equal(fs.file(`${ROOT}/.loomcode/state.json`), before, String(expected));
+    }
+
+    const outside = await abortStory(
+      { fs: new InMemoryFs(), git: new InMemoryGit(null, []) },
+      ROOT,
+    );
+    assert.equal(outside.ok, false);
+    assert.match(outside.ok ? "" : outside.message, /Not a Git repository/i);
+  });
+
+  it("fails with context on branch operation errors and stays retryable", async () => {
+    const switchFail = abortSetup();
+    switchFail.git.switchError = "checkout refused";
+    const switchResult = await abortStory(switchFail.deps, ROOT);
+    assert.equal(switchResult.ok, false);
+    assert.match(
+      switchResult.ok ? "" : switchResult.message,
+      /Cannot switch to release\/v0\.1\.0.*checkout refused/i,
+    );
+    assert.equal(switchFail.git.calls.deleteLocalBranch.length, 0);
+    assert.notEqual(stateOf(switchFail.fs).activeStory, null);
+
+    const resolveFail = abortSetup();
+    resolveFail.git.resolveRefError = "resolve failed";
+    const resolveResult = await abortStory(resolveFail.deps, ROOT);
+    assert.equal(resolveResult.ok, false);
+    assert.match(resolveResult.ok ? "" : resolveResult.message, /Cannot check whether branch/i);
+    assert.notEqual(stateOf(resolveFail.fs).activeStory, null);
+
+    const remoteCheckFail = abortSetup();
+    remoteCheckFail.git.remoteBranchShaError = "ls-remote failed";
+    const remoteCheckResult = await abortStory(remoteCheckFail.deps, ROOT);
+    assert.equal(remoteCheckResult.ok, false);
+    assert.match(
+      remoteCheckResult.ok ? "" : remoteCheckResult.message,
+      /Cannot check the remote branch/i,
+    );
+
+    const localDeleteFail = abortSetup();
+    localDeleteFail.git.deleteBranchError = "locked";
+    const localDeleteResult = await abortStory(localDeleteFail.deps, ROOT);
+    assert.equal(localDeleteResult.ok, false);
+    assert.match(
+      localDeleteResult.ok ? "" : localDeleteResult.message,
+      /Cannot delete local branch/i,
+    );
+    assert.equal(localDeleteFail.git.calls.deleteRemoteBranch.length, 0);
+    assert.notEqual(stateOf(localDeleteFail.fs).activeStory, null);
+
+    const remoteDeleteFail = abortSetup();
+    remoteDeleteFail.git.deleteRemoteError = "protected";
+    const remoteDeleteResult = await abortStory(remoteDeleteFail.deps, ROOT);
+    assert.equal(remoteDeleteResult.ok, false);
+    assert.match(
+      remoteDeleteResult.ok ? "" : remoteDeleteResult.message,
+      /Cannot delete remote branch/i,
+    );
+    assert.notEqual(stateOf(remoteDeleteFail.fs).activeStory, null);
+    assert.equal(remoteDeleteFail.git.currentBranch, RELEASE);
+
+    // Retry after the partial failure only performs the remaining steps.
+    remoteDeleteFail.git.deleteRemoteError = null;
+    const retryResult = await abortStory(remoteDeleteFail.deps, ROOT);
+    assert.equal(retryResult.ok, true, retryResult.ok ? "" : retryResult.message);
+    if (retryResult.ok) {
+      assert.equal(retryResult.switchedToReleaseBranch, false);
+      assert.equal(retryResult.deletedLocalBranch, false);
+      assert.equal(retryResult.deletedRemoteBranch, true);
+    }
+    assert.equal(stateOf(remoteDeleteFail.fs).activeStory, null);
+    assert.equal(stateOf(remoteDeleteFail.fs).reviewRound, null);
+  });
+
+  it("keeps branch deletions idempotent when state writing fails", async () => {
+    const { fs, git, deps } = abortSetup();
+    fs.writeError = "disk full";
+    const first = await abortStory(deps, ROOT);
+    assert.equal(first.ok, false);
+    assert.match(
+      first.ok ? "" : first.message,
+      /Failed to write \.loomcode\/state\.json.*disk full/i,
+    );
+    assert.notEqual(stateOf(fs).activeStory, null);
+    assert.equal(git.currentBranch, RELEASE);
+
+    fs.writeError = null;
+    const retry = await abortStory(deps, ROOT);
+    assert.equal(retry.ok, true, retry.ok ? "" : retry.message);
+    if (retry.ok) {
+      assert.equal(retry.deletedLocalBranch, false);
+      assert.equal(retry.deletedRemoteBranch, false);
+    }
+    assert.equal(stateOf(fs).activeStory, null);
+    assert.equal(stateOf(fs).reviewRound, null);
+    assert.equal(git.calls.deleteLocalBranch.length, 1);
+    assert.equal(git.calls.deleteRemoteBranch.length, 1);
   });
 });

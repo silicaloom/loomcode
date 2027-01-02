@@ -17,6 +17,13 @@ interface FakePullRequest {
 interface FakeState {
   nextNumber: number;
   pullRequests: FakePullRequest[];
+  comments: FakeComment[];
+}
+
+interface FakeComment {
+  number: number;
+  repository: string;
+  body: string;
 }
 
 function fail(message: string): never {
@@ -57,9 +64,14 @@ function statePath(cwd: string): string {
 function loadState(cwd: string): FakeState {
   const path = statePath(cwd);
   if (!existsSync(path)) {
-    return { nextNumber: 1, pullRequests: [] };
+    return { nextNumber: 1, pullRequests: [], comments: [] };
   }
-  return JSON.parse(readFileSync(path, "utf8")) as FakeState;
+  const parsed = JSON.parse(readFileSync(path, "utf8")) as Partial<FakeState>;
+  return {
+    nextNumber: parsed.nextNumber ?? 1,
+    pullRequests: parsed.pullRequests ?? [],
+    comments: parsed.comments ?? [],
+  };
 }
 
 function saveState(cwd: string, state: FakeState): void {
@@ -308,6 +320,34 @@ function editPullRequest(args: string[]): void {
   process.stdout.write(`Edited pull request #${number}\n`);
 }
 
+function addPullRequestComment(args: string[]): void {
+  const cwd = process.cwd();
+  const repository = requireRepository(cwd, args);
+  const number = Number(args[0]);
+  if (!Number.isInteger(number) || number <= 0) {
+    fail("fake gh pr comment: missing pull request number");
+  }
+  const body = readBody(args);
+  if (body === null) {
+    fail("fake gh pr comment: --body (or --body-file) is required");
+  }
+  const state = loadState(cwd);
+  const pr = state.pullRequests.find((candidate) => candidate.number === number);
+  if (pr === undefined) {
+    fail(`fake gh pr comment: no open pull request #${number}`);
+  }
+  if (repository !== null && pr.repository.toLowerCase() !== repository.toLowerCase()) {
+    fail(
+      `fake gh pr comment: pull request #${number} belongs to ${pr.repository}, not ${repository}`,
+    );
+  }
+  state.comments.push({ number, repository: pr.repository, body });
+  saveState(cwd, state);
+  process.stdout.write(
+    `https://github.com/${pr.repository}/pull/${number}#issuecomment-${state.comments.length}\n`,
+  );
+}
+
 function mergePullRequest(args: string[]): void {
   const cwd = process.cwd();
   const repository = requireRepository(cwd, args);
@@ -394,6 +434,10 @@ function main(argv: string[]): void {
   }
   if (subcommand === "edit") {
     editPullRequest(rest);
+    return;
+  }
+  if (subcommand === "comment") {
+    addPullRequestComment(rest);
     return;
   }
   if (subcommand === "merge") {

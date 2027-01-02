@@ -6,11 +6,32 @@ import { makeTempDir, removeTempDir, runGit, runProcess, runProcessWithInput } f
 export const repoRoot = resolve(import.meta.dirname, "../..");
 export const cliPath = join(repoRoot, "src/cli.ts");
 export const subagentStopHookPath = join(repoRoot, "src/hooks/claude-code/subagent-stop.ts");
+export const fakeGhScript = join(import.meta.dirname, "fake-gh.ts");
 export const GITHUB_REMOTE = "https://github.com/acme/loomcode.git";
 export const REVIEW_BRANCH = "task/11-independent-read-only-reviewer-review-packet-and-subagentsto";
 export const REVIEW_RELEASE = "release/v0.1.0";
 export const REVIEW_STORY_ID = 11;
 export const REVIEWER_TYPE = "loomcode:reviewer";
+
+export interface FakeGhComment {
+  number: number;
+  repository: string;
+  body: string;
+}
+
+export interface FakeGhState {
+  pullRequests: Array<{
+    number: number;
+    head: string;
+    base: string;
+    repository: string;
+  }>;
+  comments: FakeGhComment[];
+}
+
+export async function readFakeGhState(dir: string): Promise<FakeGhState> {
+  return JSON.parse(await readFile(join(dir, ".git/loomcode-fake-gh.json"), "utf8")) as FakeGhState;
+}
 
 export const BACKLOG_TEXT = [
   "# Backlog",
@@ -65,11 +86,8 @@ export function stateText(storyType: "behavior" | "refactor" | "docs" = "refacto
   )}\n`;
 }
 
-export function verdictJson(round: number, overrides: Record<string, unknown> = {}): string {
+export function verdictJson(overrides: Record<string, unknown> = {}): string {
   return JSON.stringify({
-    storyId: REVIEW_STORY_ID,
-    round,
-    commit: overrides.commit ?? "0".repeat(40),
     verdict: "PASS",
     findings: [],
     ...overrides,
@@ -158,6 +176,26 @@ export async function setupReviewRepo(
     assert.equal(verified.code, 0, verified.stderr);
   }
   assert.equal((await runGit(["push", "-q", "origin", REVIEW_BRANCH], dir)).code, 0);
+  const created = await runProcess(
+    process.execPath,
+    [
+      fakeGhScript,
+      "pr",
+      "create",
+      "--repo",
+      "acme/loomcode",
+      "--base",
+      REVIEW_RELEASE,
+      "--head",
+      REVIEW_BRANCH,
+      "--title",
+      "Story 11: Independent read-only reviewer",
+      "--body",
+      "Story PR body\n",
+    ],
+    dir,
+  );
+  assert.equal(created.code, 0, created.stderr);
 
   return { dir, origin, head };
 }

@@ -1,5 +1,6 @@
 import type { FsEntryKind, FsPort } from "../../src/ports/fs.ts";
 import type {
+  AddPullRequestCommentInput,
   CreatePullRequestInput,
   FindOpenPullRequestInput,
   GitHubPort,
@@ -570,6 +571,7 @@ export interface InMemoryGitHubCalls {
   createPullRequest: Array<{ cwd: string; input: CreatePullRequestInput }>;
   updatePullRequest: Array<{ cwd: string; input: UpdatePullRequestInput }>;
   mergePullRequest: Array<{ cwd: string; input: MergePullRequestInput }>;
+  addPullRequestComment: Array<{ cwd: string; input: AddPullRequestCommentInput }>;
 }
 
 export interface StoredPullRequest extends PullRequestRef {
@@ -582,10 +584,12 @@ export interface StoredPullRequest extends PullRequestRef {
 
 export class InMemoryGitHub implements GitHubPort {
   readonly openPullRequests: StoredPullRequest[] = [];
+  readonly comments: AddPullRequestCommentInput[] = [];
   findError: string | null = null;
   createError: string | null = null;
   updateError: string | null = null;
   mergeError: string | null = null;
+  commentError: string | null = null;
   nextNumber = 1;
   prUrlPrefix = "https://github.com/acme/demo/pull";
   readonly calls: InMemoryGitHubCalls = {
@@ -593,6 +597,7 @@ export class InMemoryGitHub implements GitHubPort {
     createPullRequest: [],
     updatePullRequest: [],
     mergePullRequest: [],
+    addPullRequestComment: [],
   };
 
   async findOpenPullRequest(
@@ -669,6 +674,22 @@ export class InMemoryGitHub implements GitHubPort {
     if (index !== -1) {
       this.openPullRequests.splice(index, 1);
     }
+  }
+
+  async addPullRequestComment(cwd: string, input: AddPullRequestCommentInput): Promise<void> {
+    this.calls.addPullRequestComment.push({ cwd, input });
+    if (this.commentError !== null) {
+      throw new Error(this.commentError);
+    }
+    const pr = this.openPullRequests.find(
+      (candidate) =>
+        candidate.number === input.number &&
+        candidate.repository.toLowerCase() === input.repository.toLowerCase(),
+    );
+    if (pr === undefined) {
+      throw new Error(`no open pull request #${input.number} in ${input.repository}`);
+    }
+    this.comments.push({ ...input });
   }
 }
 

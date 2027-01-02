@@ -205,17 +205,45 @@ backlog parsing, completion derived from Git trailers, and local state.
   outcomes exit 0 with human-readable stdout; failures print `Error: ...` to
   stderr and exit 1.
 
-## Review round handoff (Story 11)
+## Review round handoff (Stories 11 and 17)
 
-- After opening or updating the story PR, the skill continues with one local
-  review round through `loomcode review`: the CLI writes the fixed deterministic
-  review packet, the skill invokes `loomcode:reviewer` with a neutral prompt
-  listing only the round, story ID, commit SHA, and fixed packet files, and the
-  `SubagentStop` hook records a matching verdict bound to the open round. The
+- After opening or updating the story PR, the skill enters the review loop
+  through `loomcode review`: the CLI writes the fixed deterministic review
+  packet, the skill invokes `loomcode:reviewer` with a neutral prompt listing
+  only the round, story ID, commit SHA, and fixed packet files, and the
+  `SubagentStop` hook records a matching verdict bound to the open round and
+  posts that round's verdict and findings as a comment on the story PR. The
   skill then runs `loomcode review --status` and reports the verdict and
   findings, or stops on a pending/invalid result without editing `.loomcode/`.
-  PR comment posting and the multi-round loop remain Story 17; merge remains
-  Story 18 and release remains Stories 19-20 or separate developer steps. See
+  A `PASS` verdict ends the loop immediately; a `BLOCKING` verdict loops back
+  through fix, `verify`, `push`, `pr`, and the next round; three recorded rounds
+  without a valid PASS bound to the current head stop for the developer to
+  decide. Merge remains Story 18 and release remains Stories 19-20 or separate
+  developer steps. See `docs/design/review.md`.
+
+## Story abort and recovery (Story 17)
+
+- `app/story.abortStory` backs `loomcode story --abort`, a first-class recovery
+  command usable mid-story or after three failed review rounds. It requires a
+  clean working tree and a recorded `activeStory` with a recorded
+  `releaseBranch`; it selects the single GitHub remote, switches back to
+  `release/vX.Y.Z` when needed, deletes the local `task/*` branch when present
+  and the remote `task/*` branch when present (`ls-remote` check), and finally
+  writes `activeStory: null` and `reviewRound: null` in one state write.
+- Clearing both fields together is required because the `core/state` parser
+  rejects a `reviewRound` without an `activeStory`; clearing only one would
+  make `.loomcode/state.json` unparseable and deadlock every command.
+- The writable step order (switch, local delete, remote delete, state write)
+  makes retries idempotent after a partial failure: already-missing local and
+  remote branches are tolerated, so re-running `--abort` only performs the
+  remaining steps. Local evidence files are preserved for R6.5 inspectability,
+  which means an aborted-and-restarted story ID keeps its recorded round count
+  under the three-round limit; recovery from a failed review loop normally splits
+  the story via a `docs/*` PR with new IDs. The command accepts no `--version`
+  and is mutually exclusive with it; duplicate `--abort` fails closed.
+- The story skill uses `loomcode story --abort` on a clean tree instead of
+  asking the developer to switch branches, delete branches, or edit state by
+  hand, then proceeds to the `docs/*` vertical split flow. See
   `docs/design/review.md`.
 
 ## Autonomous planning pass (Story 14)
@@ -254,20 +282,17 @@ planning pass`); the former TDD sections shift down by one (`5.2`-`5.6`) and
   and protected paths, red tests, green steps, mandatory refactor,
   verify/push/pr/review commands, and stop points), because generic Plan Mode
   output does not know the LoomCode workflow.
-- Oversized-story US-splitting guidance stops the story and asks the developer
-  to manually abort and clean up the active `task/*` branch and clear
-  `activeStory` and `reviewRound` in `.loomcode/state.json` (or delete the
-  local state file), because `loomcode story --abort` arrives in Story 17; the
-  skill must not switch branches, delete branches, or edit state itself.
-  Clearing the active story is required because `loomcode push` and
-  `loomcode pr --docs` refuse to run while a story is recorded in progress.
-  The proposed split is a vertical split (independently deliverable slices
-  that each deliver one observable result) written to `docs/backlog.md` only
-  on a `docs/<name>` branch after the task branch is cleaned up, pushed with
-  `loomcode push`, opened with `loomcode pr --docs`, and left for the developer
-  to merge; editing `docs/backlog.md` does not invalidate approval, and the
-  `task/*` branch never edits `docs/backlog.md`. Story 17 later replaces the
-  manual abort wording with `loomcode story --abort`.
+- Oversized-story US-splitting guidance stops the story; when a `task/*` branch
+  is already active, the skill runs `loomcode story --abort` on a clean working
+  tree (Story 17), and never switches branches, deletes branches, or edits
+  `.loomcode/state.json` itself. Clearing the active story is required because
+  `loomcode push` and `loomcode pr --docs` refuse to run while a story is
+  recorded in progress. The proposed split is a vertical split (independently
+  deliverable slices that each deliver one observable result) written to
+  `docs/backlog.md` only on a `docs/<name>` branch after the task branch is
+  cleaned up, pushed with `loomcode push`, opened with `loomcode pr --docs`,
+  and left for the developer to merge; editing `docs/backlog.md` does not
+  invalidate approval, and the `task/*` branch never edits `docs/backlog.md`.
 
 ## Verification
 

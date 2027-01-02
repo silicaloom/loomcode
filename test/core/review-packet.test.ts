@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { VerificationEvidence } from "../../src/core/evidence.ts";
+import type { ReviewVerdictEvidence, VerificationEvidence } from "../../src/core/evidence.ts";
 import {
   extractStorySection,
+  renderReviewComment,
   renderReviewPacket,
   type ReviewPacketInput,
 } from "../../src/core/review-packet.ts";
@@ -81,9 +82,64 @@ function input(overrides: Partial<ReviewPacketInput> = {}): ReviewPacketInput {
       ".loomcode/evidence/11/review/round-1/changes.diff",
       "docs/requirements.md",
     ],
+    priorRounds: [],
     ...overrides,
   };
 }
+
+const PRIOR_ROUNDS = [
+  {
+    round: 1,
+    commit: "1".repeat(40),
+    verdict: "BLOCKING" as const,
+    findings: [
+      {
+        severity: "blocking" as const,
+        category: "correctness" as const,
+        summary: "The verdict is recorded after the round is cleared.",
+        citation: "src/app/review.ts:98",
+      },
+      {
+        severity: "non-blocking" as const,
+        category: "naming" as const,
+        summary: "Prefer a clearer helper name.",
+        citation: "src/app/review.ts:12",
+      },
+    ],
+  },
+  {
+    round: 2,
+    commit: "2".repeat(40),
+    verdict: "PASS" as const,
+    findings: [],
+  },
+];
+
+const VERDICT_EVIDENCE: ReviewVerdictEvidence = {
+  schemaVersion: 1,
+  storyId: 11,
+  commit: COMMIT,
+  configHash: CONFIG_HASH,
+  recordedAt: "2026-12-29T08:00:00.000Z",
+  round: 2,
+  agentId: "agent-1",
+  agentType: "loomcode:reviewer",
+  verdict: "BLOCKING",
+  findings: [
+    {
+      severity: "blocking",
+      category: "correctness",
+      summary: "The verdict is recorded after the round is cleared.",
+      citation: "src/app/review.ts:98",
+    },
+    {
+      severity: "non-blocking",
+      category: "naming",
+      summary: "Prefer a clearer helper name.",
+      citation: "src/app/review.ts:12",
+    },
+  ],
+};
 
 describe("core/review-packet extraction", () => {
   it("extracts the matching story section for h2 and template h3 headings", () => {
@@ -177,5 +233,60 @@ describe("core/review-packet rendering", () => {
       }),
     );
     assert.ok(packet.includes("- `` docs/`odd`.md ``"));
+  });
+
+  it("omits the previous-rounds section on the first round", () => {
+    const packet = renderReviewPacket(input({ priorRounds: [] }));
+    assert.equal(packet.includes("Previous review rounds"), false);
+  });
+
+  it("renders prior rounds deterministically with every finding", () => {
+    const first = renderReviewPacket(input({ round: 3, priorRounds: PRIOR_ROUNDS }));
+    const second = renderReviewPacket(input({ round: 3, priorRounds: PRIOR_ROUNDS }));
+    assert.equal(first, second);
+    assert.ok(first.includes("## Previous review rounds"));
+    assert.ok(first.includes("Round 1 — BLOCKING"));
+    assert.ok(first.includes("Round 2 — PASS"));
+    assert.ok(first.includes(`Reviewed commit: \`${"1".repeat(40)}\``));
+    assert.ok(first.includes(`Reviewed commit: \`${"2".repeat(40)}\``));
+    assert.ok(
+      first.includes(
+        "**blocking** (`correctness`): The verdict is recorded after the round is cleared.",
+      ),
+    );
+    assert.ok(first.includes("src/app/review.ts:98"));
+    assert.ok(first.includes("**non-blocking** (`naming`): Prefer a clearer helper name."));
+    assert.ok(first.includes("src/app/review.ts:12"));
+    assert.equal(first.includes("2026-12-29T08:00:00.000Z"), false);
+  });
+});
+
+describe("core/review-packet comment rendering", () => {
+  it("renders round, reviewed commit, verdict, and all findings deterministically", () => {
+    const first = renderReviewComment(VERDICT_EVIDENCE);
+    const second = renderReviewComment(VERDICT_EVIDENCE);
+    assert.equal(first, second);
+    assert.equal(first.endsWith("\n"), true);
+    assert.match(first, /Round: 2/);
+    assert.match(first, new RegExp(`Reviewed commit: \`${COMMIT}\``));
+    assert.match(first, /Verdict: BLOCKING/);
+    assert.match(
+      first,
+      /\*\*blocking\*\* \(`correctness`\): The verdict is recorded after the round is cleared\./,
+    );
+    assert.match(first, /`src\/app\/review\.ts:98`/);
+    assert.match(first, /\*\*non-blocking\*\* \(`naming`\): Prefer a clearer helper name\./);
+    assert.match(first, /`src\/app\/review\.ts:12`/);
+    assert.equal(first.includes("2026-12-29T08:00:00.000Z"), false);
+  });
+
+  it("renders a no-findings PASS comment", () => {
+    const comment = renderReviewComment({
+      ...VERDICT_EVIDENCE,
+      verdict: "PASS",
+      findings: [],
+    });
+    assert.match(comment, /Verdict: PASS/);
+    assert.match(comment, /No findings/i);
   });
 });

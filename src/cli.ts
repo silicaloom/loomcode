@@ -10,7 +10,7 @@ import { openDocsPullRequest, openStoryPullRequest } from "./app/pr.ts";
 import { pushBranch } from "./app/push.ts";
 import { getReviewStatus, openReviewRound } from "./app/review.ts";
 import { readState } from "./app/state-file.ts";
-import { startStory, type StoryOptions } from "./app/story.ts";
+import { abortStory, startStory, type StoryOptions } from "./app/story.ts";
 import { verifyRedStory, verifyStory } from "./app/verify.ts";
 import type { CheckInput } from "./core/config.ts";
 import { formatCheckStatus } from "./core/evidence.ts";
@@ -29,7 +29,7 @@ const USAGE = [
   "  init             Initialize LoomCode in the current repository",
   "  approve          Record content-hash approval (developer-only)",
   "  approval-status  Report derived approval state (read-only)",
-  "  story            Start the next backlog story on a task branch",
+  "  story            Start the next backlog story on a task branch, or abort it with --abort",
   "  verify           Run configured checks on a clean tree and record evidence",
   "  verify --red     Run only test checks and record failing red-test evidence",
   "  push             Run the pre-push secret scan and push the story or docs branch",
@@ -46,6 +46,7 @@ const USAGE = [
   "",
   "Story options:",
   "  --version <vX.Y.Z>    Next release version when creating a new release branch",
+  "  --abort                Abort the active story, delete task branches, and clear state",
   "",
   "PR options:",
   "  --notes-file <path|->    Implementation notes and acceptance criteria mapping",
@@ -274,15 +275,29 @@ async function runApprovalStatus(args: string[]): Promise<number> {
 
 function parseStoryArgs(
   args: string[],
-): { ok: true; options: StoryOptions } | { ok: false; error: string } {
+): { ok: true; abort: boolean; options: StoryOptions } | { ok: false; error: string } {
   let version: string | undefined;
+  let abort = false;
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
+    if (arg === "--abort") {
+      if (abort) {
+        return { ok: false, error: "Duplicate option: --abort" };
+      }
+      if (version !== undefined) {
+        return { ok: false, error: "Cannot combine --abort with --version" };
+      }
+      abort = true;
+      continue;
+    }
     if (arg !== "--version") {
       return { ok: false, error: `Unknown option: ${arg}` };
     }
     if (version !== undefined) {
       return { ok: false, error: "Duplicate option: --version" };
+    }
+    if (abort) {
+      return { ok: false, error: "Cannot combine --abort with --version" };
     }
     const value = args[index + 1];
     if (value === undefined) {
@@ -291,7 +306,11 @@ function parseStoryArgs(
     version = value;
     index += 1;
   }
-  return { ok: true, options: version === undefined ? {} : { version } };
+  return {
+    ok: true,
+    abort,
+    options: version === undefined ? {} : { version },
+  };
 }
 
 async function runStory(args: string[]): Promise<number> {
@@ -299,6 +318,24 @@ async function runStory(args: string[]): Promise<number> {
   if (!parsedArgs.ok) {
     process.stderr.write(`Error: ${parsedArgs.error}\n${USAGE}\n`);
     return 1;
+  }
+
+  if (parsedArgs.abort) {
+    const result = await abortStory({ fs: new FsNode(), git: new GitCli() }, process.cwd());
+    if (!result.ok) {
+      process.stderr.write(`Error: ${result.message}\n`);
+      return 1;
+    }
+    const lines = [
+      `Aborted story ${result.story.id}: ${result.story.title}`,
+      `  branch ${result.story.branch}`,
+      `  base ${result.releaseBranch}`,
+      `  remote ${result.remote}`,
+      `  ${result.deletedLocalBranch ? "local task branch deleted" : "local task branch not present"}`,
+      `  ${result.deletedRemoteBranch ? "remote task branch deleted" : "remote task branch not present"}`,
+    ];
+    process.stdout.write(`${lines.join("\n")}\n`);
+    return 0;
   }
 
   const result = await startStory(

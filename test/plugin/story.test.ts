@@ -187,10 +187,10 @@ describe("story skill autonomous planning pass", () => {
   it("guides vertical story splitting through a docs/* PR for oversized stories", async () => {
     const skill = await read("skills/story/SKILL.md");
     const planning = flatten(section(skill, /^### 5\.1 Autonomous read-only planning pass/));
-    assert.match(planning, /manually abort and clean up the story/i);
-    assert.match(planning, /clear `activeStory` and `reviewRound` in `\.loomcode\/state\.json`/i);
-    assert.match(planning, /do not switch branches, delete branches, or edit/i);
-    assert.match(planning, /Story 17/);
+    assert.match(planning, /`loomcode story --abort`/);
+    assert.match(planning, /clean working tree/i);
+    assert.match(planning, /never switch branches, delete branches, or edit/i);
+    assert.match(planning, /\.loomcode\/state\.json/);
     assert.match(planning, /vertical split/i);
     assert.match(planning, /independently deliverable/i);
     assert.match(planning, /docs\/<name>/);
@@ -217,11 +217,23 @@ describe("story skill autonomous planning pass", () => {
     assert.match(note, /Plan Mode/i);
     assert.match(note, /self-contained LoomCode execution checklist/i);
     assert.match(note, /vertical split/i);
-    assert.match(note, /Story 17/);
-    assert.match(note, /manual abort/i);
-    assert.match(note, /clear `activeStory` and `reviewRound`/i);
+    assert.match(note, /`loomcode story --abort`/);
+    assert.doesNotMatch(note, /manual abort/i);
+    assert.match(note, /never switches branches, deletes branches, or edits/i);
     assert.match(flatDesign, /structural/i);
     assert.match(flatDesign, /manual walkthrough should cover/i);
+  });
+
+  it("records the story abort and recovery decisions in docs/design/story.md", async () => {
+    const design = await read("docs/design/story.md");
+    const abortNote = flatten(section(design, /^## Story abort and recovery \(Story 17\)/));
+    assert.match(abortNote, /app\/story\.abortStory/);
+    assert.match(abortNote, /loomcode story --abort/);
+    assert.match(abortNote, /idempotent/i);
+    assert.match(abortNote, /preserved/i);
+    assert.match(abortNote, /activeStory: null/);
+    assert.match(abortNote, /reviewRound: null/);
+    assert.match(abortNote, /mutually exclusive/i);
   });
 });
 

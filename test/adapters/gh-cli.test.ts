@@ -264,6 +264,57 @@ describe("adapters/gh-cli", () => {
     ]);
   });
 
+  it("adds pull request comments with the body on stdin and fails closed", async () => {
+    const { dir } = await setupRepo();
+    const logPath = join(dir, "gh.log");
+    process.env.FAKE_GH_LOG = logPath;
+    const gh = new GhCli();
+    const created = await gh.createPullRequest(dir, {
+      repository: REPOSITORY,
+      head: "loomcode/approval",
+      base: "main",
+      title: "chore: record LoomCode approval",
+      body: "body\n",
+    });
+    const body = "## LoomCode review — round 1\n\nVerdict: PASS\n";
+    await gh.addPullRequestComment(dir, {
+      repository: REPOSITORY,
+      number: created.number,
+      body,
+    });
+    const state = JSON.parse(await readFile(join(dir, ".git/loomcode-fake-gh.json"), "utf8")) as {
+      comments: Array<{ number: number; repository: string; body: string }>;
+    };
+    assert.deepEqual(state.comments, [{ number: created.number, repository: REPOSITORY, body }]);
+
+    process.env.FAKE_GH_FAIL = "comment";
+    await assert.rejects(
+      () => gh.addPullRequestComment(dir, { repository: REPOSITORY, number: created.number, body }),
+      /gh pr comment 1 failed: fake gh simulated comment failure/,
+    );
+    delete process.env.FAKE_GH_FAIL;
+
+    const calls = await readLog(logPath);
+    assert.deepEqual(calls.at(-2)?.args, [
+      "pr",
+      "comment",
+      "1",
+      "--repo",
+      REPOSITORY,
+      "--body-file",
+      "-",
+    ]);
+    assert.deepEqual(calls.at(-1)?.args, [
+      "pr",
+      "comment",
+      "1",
+      "--repo",
+      REPOSITORY,
+      "--body-file",
+      "-",
+    ]);
+  });
+
   it("validates and filters gh pr list output", async () => {
     const dir = await makeTempDir();
     dirs.push(dir);

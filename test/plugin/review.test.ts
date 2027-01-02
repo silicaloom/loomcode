@@ -78,27 +78,28 @@ describe("reviewer agent definition", () => {
     assert.match(agent, /secret/i);
   });
 
-  it("requires returning only the strict JSON verdict object", async () => {
+  it("requires returning only the two-field strict JSON verdict object", async () => {
     const agent = await read("agents/reviewer.md");
     assert.match(agent, /JSON/);
-    for (const field of [
-      "storyId",
-      "round",
-      "commit",
-      "verdict",
-      "findings",
-      "severity",
-      "category",
-      "summary",
-      "citation",
-    ]) {
+    for (const field of ["verdict", "findings", "severity", "category", "summary", "citation"]) {
       assert.match(agent, new RegExp(`"${field}"`));
     }
+    assert.doesNotMatch(agent, /"(?:storyId|round|commit)"/);
     assert.match(agent, /PASS/);
     assert.match(agent, /BLOCKING/);
     assert.match(agent, /blocking/);
     assert.match(agent, /non-blocking/);
     assert.match(agent, /only (?:the )?(?:single )?(?:JSON )?object|no prose/i);
+  });
+
+  it("tells the reviewer how to handle prior review rounds in later packets", async () => {
+    const agent = await read("agents/reviewer.md");
+    assert.match(agent, /previous review rounds/i);
+    assert.match(agent, /resolved/i);
+    assert.match(agent, /non-blocking/i);
+    assert.match(agent, /escalat/i);
+    assert.match(agent, /new .*evidence|new commit/i);
+    assert.match(agent, /only .*verdict.*findings|two fields/i);
   });
 });
 
@@ -130,10 +131,10 @@ describe("SubagentStop hook registration", () => {
   });
 });
 
-describe("story skill review round", () => {
+describe("story skill review loop", () => {
   it("opens a review round, invokes the neutral read-only reviewer, and reports the verdict", async () => {
     const skill = await read("skills/story/SKILL.md");
-    const review = section(skill, /^## 6\. Review round/);
+    const review = section(skill, /^## 6\. Review loop/);
     assert.match(review, /src\/cli\.ts" review/);
     assert.match(review, /review --status/);
     assert.match(review, /loomcode:reviewer/);
@@ -146,26 +147,48 @@ describe("story skill review round", () => {
     assert.match(review, /never write|never edit/i);
     assert.match(review, /\.loomcode\//);
     assert.match(review, /stop/i);
-    assert.match(review, /separate step|separate developer|later story/i);
-    assert.match(review, /PR comment/i);
-    assert.match(review, /later-story|separate developer steps/i);
-    assert.match(skill, /separate step/i);
+    assert.match(review, /separate developer|later story/i);
   });
 
-  it("keeps the story command and design note pointing at the review round", async () => {
+  it("documents the multi-round review loop, three-round limit, and abort recovery", async () => {
+    const skill = await read("skills/story/SKILL.md");
+    const review = section(skill, /^## 6\. Review loop/);
+    assert.match(review, /PR comment/i);
+    assert.match(review, /PASS/);
+    assert.match(review, /ends the review loop|end the review loop/i);
+    assert.match(review, /BLOCKING/);
+    assert.match(review, /fix/i);
+    assert.match(review, /verify/i);
+    assert.match(review, /push/i);
+    assert.match(review, /`pr`|loomcode pr/);
+    assert.match(review, /next (?:review )?round|another round/i);
+    assert.match(review, /three (?:recorded )?(?:review )?rounds/i);
+    assert.match(review, /developer/i);
+    assert.match(review, /story --abort/);
+    assert.match(review, /previous review rounds|previous-round/i);
+  });
+
+  it("keeps the story command and design note pointing at the review loop", async () => {
     const command = await read("commands/story.md");
     assert.match(command, /continue with the story TDD loop after starting a story/i);
     const design = await read("docs/design/story.md");
-    assert.match(design, /review round/i);
+    assert.match(design, /review loop/i);
   });
 });
 
 describe("review documentation", () => {
-  it("records the Story 17/18 deferrals and design decisions in docs/design/review.md", async () => {
+  it("records the Story 17/18 behavior and design decisions in docs/design/review.md", async () => {
     const design = await read("docs/design/review.md");
-    assert.match(design, /PR comment posting is deferred to Story 17/i);
+    assert.doesNotMatch(design, /deferred to Story 17/i);
+    assert.match(design, /Story 17/);
     assert.match(design, /Story 18/);
     assert.match(design, /GitHubPort/);
+    assert.match(design, /addPullRequestComment/);
+    assert.match(design, /renderReviewComment/);
+    assert.match(design, /Previous review rounds/);
+    assert.match(design, /three (?:recorded )?rounds|three-round/i);
+    assert.match(design, /PASS/);
+    assert.match(design, /story --abort/);
     assert.match(design, /R6\.3/);
     assert.match(design, /SubagentStop/);
     assert.match(design, /reviewRound/);
@@ -180,7 +203,7 @@ describe("review documentation", () => {
     assert.match(design, /snapshot/i);
   });
 
-  it("documents the review CLI, packet, hook, and deferral in README", async () => {
+  it("documents the review CLI, packet, hook, loop, and abort in README", async () => {
     const readme = await read("README.md");
     assert.match(readme, /loomcode review/);
     assert.match(readme, /src\/cli\.ts" review/);
@@ -190,9 +213,13 @@ describe("review documentation", () => {
     assert.match(readme, /review packet/i);
     assert.match(readme, /\.loomcode\/evidence\/<story-id>\/review-<round>\.json/);
     assert.match(readme, /PR comment/i);
-    assert.match(readme, /Story 17/);
+    assert.match(readme, /three (?:recorded )?(?:review )?rounds/i);
+    assert.match(readme, /PASS/);
+    assert.match(readme, /Previous review rounds/i);
+    assert.match(readme, /story --abort/);
     assert.match(readme, /Story 18/);
     assert.match(readme, /Stories 19-20/);
+    assert.doesNotMatch(readme, /deferred to Story 17/i);
     assert.match(readme, /release base ref/i);
     assert.match(readme, /snapshot/i);
     assert.match(readme, /protected-path/i);

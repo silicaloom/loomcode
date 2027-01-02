@@ -6,7 +6,7 @@ import {
   recordReviewVerdict,
   reviewEvidenceRelativePath,
   reviewPacketDirRelative,
-  type ReviewDeps,
+  type RecordReviewVerdictDeps,
 } from "../../src/app/review.ts";
 import { hashConfig } from "../../src/core/config.ts";
 import {
@@ -14,10 +14,12 @@ import {
   parseReviewVerdictEvidence,
   serializeReviewVerdictEvidence,
   serializeVerificationEvidence,
+  type ReviewFinding,
+  type ReviewVerdict,
   type VerificationEvidence,
 } from "../../src/core/evidence.ts";
 import type { GitRemote } from "../../src/ports/git.ts";
-import { InMemoryClock, InMemoryFs, InMemoryGit } from "../helpers/memory-deps.ts";
+import { InMemoryClock, InMemoryFs, InMemoryGit, InMemoryGitHub } from "../helpers/memory-deps.ts";
 
 const ROOT = "/repo";
 const STORY_ID = 11;
@@ -124,9 +126,6 @@ function stateJson(overrides: Record<string, unknown> = {}): string {
 
 function verdictMessage(overrides: Record<string, unknown> = {}): string {
   return JSON.stringify({
-    storyId: STORY_ID,
-    round: 1,
-    commit: HEAD_SHA,
     verdict: "PASS",
     findings: [
       {
@@ -138,6 +137,30 @@ function verdictMessage(overrides: Record<string, unknown> = {}): string {
     ],
     ...overrides,
   });
+}
+
+const BLOCKING_FINDING: ReviewFinding = {
+  severity: "blocking",
+  category: "correctness",
+  summary: "The verdict is recorded after the round is cleared.",
+  citation: "src/app/review.ts:98",
+};
+
+const NON_BLOCKING_FINDING: ReviewFinding = {
+  severity: "non-blocking",
+  category: "naming",
+  summary: "Rename the helper later.",
+  citation: "src/app/review.ts:1",
+};
+
+interface ExistingReview {
+  round: number;
+  verdict?: ReviewVerdict;
+  commit?: string;
+  configHash?: string;
+  findings?: ReviewFinding[];
+  storyId?: number;
+  raw?: string;
 }
 
 interface SetupOptions {
@@ -165,6 +188,10 @@ interface SetupOptions {
   verification?: string | null;
   withReviewRound?: boolean;
   existingReviewFiles?: number[];
+  existingReviews?: ExistingReview[];
+  githubPr?: "open" | "missing";
+  githubFindError?: string;
+  githubCommentError?: string;
   stateDirKind?: "file" | "symlink";
   evidenceDirKind?: "file" | "symlink";
   reviewDirKind?: "file" | "symlink";
@@ -233,20 +260,31 @@ function setup(options: SetupOptions = {}) {
       options.verification ?? serializeVerificationEvidence(verificationEvidence()),
     );
   }
-  for (const round of options.existingReviewFiles ?? []) {
+  const existingReviews: ExistingReview[] = [
+    ...(options.existingReviewFiles ?? []).map((round) => ({ round })),
+    ...(options.existingReviews ?? []),
+  ];
+  for (const existing of existingReviews) {
+    const relativePath = reviewEvidenceRelativePath(STORY_ID, existing.round);
+    if (existing.raw !== undefined) {
+      fs.seedFile(`${ROOT}/${relativePath}`, existing.raw);
+      continue;
+    }
+    const verdict = existing.verdict ?? "BLOCKING";
+    const findings = existing.findings ?? (verdict === "BLOCKING" ? [BLOCKING_FINDING] : []);
     fs.seedFile(
-      `${ROOT}/${reviewEvidenceRelativePath(STORY_ID, round)}`,
+      `${ROOT}/${relativePath}`,
       serializeReviewVerdictEvidence({
         schemaVersion: 1,
-        storyId: STORY_ID,
-        commit: HEAD_SHA,
-        configHash: CONFIG_HASH,
+        storyId: existing.storyId ?? STORY_ID,
+        commit: existing.commit ?? HEAD_SHA,
+        configHash: existing.configHash ?? CONFIG_HASH,
         recordedAt: CLOCK,
-        round,
+        round: existing.round,
         agentId: "agent-old",
         agentType: REVIEWER_AGENT_TYPE,
-        verdict: "PASS",
-        findings: [],
+        verdict,
+        findings,
       }),
     );
   }
@@ -329,8 +367,22 @@ function setup(options: SetupOptions = {}) {
   if (options.diffError !== undefined) git.diffError = options.diffError;
 
   const clock = new InMemoryClock(CLOCK);
-  const deps: ReviewDeps = { fs, git, clock };
-  return { deps, fs, git, clock };
+  const github = new InMemoryGitHub();
+  if (options.githubPr !== "missing") {
+    github.openPullRequests.push({
+      number: 7,
+      url: "https://github.com/acme/loomcode/pull/7",
+      repository: "acme/loomcode",
+      head: BRANCH,
+      base: RELEASE,
+      title: "Story 11: Independent read-only reviewer",
+      body: "PR body\n",
+    });
+  }
+  if (options.githubFindError !== undefined) github.findError = options.githubFindError;
+  if (options.githubCommentError !== undefined) github.commentError = options.githubCommentError;
+  const deps: RecordReviewVerdictDeps = { fs, git, clock, github };
+  return { deps, fs, git, clock, github };
 }
 
 function stateOf(fs: InMemoryFs): Record<string, unknown> {
@@ -412,10 +464,124 @@ describe("app/review openReviewRound", () => {
     assert.equal(result.packetPath, ".loomcode/evidence/11/review/round-2/packet.md");
     assert.equal(result.evidencePath, ".loomcode/evidence/11/review-2.json");
     assert.equal((stateOf(fs).reviewRound as { round: number }).round, 2);
+    const packet = fs.file(`${ROOT}/${result.packetPath}`) ?? "";
+    assert.ok(packet.includes("## Previous review rounds"));
+    assert.ok(packet.includes("Round 1 — BLOCKING"));
+    assert.ok(packet.includes(BLOCKING_FINDING.summary));
 
     const reopen = await openReviewRound(deps, ROOT);
     assert.equal(reopen.ok, true, reopen.ok ? "" : reopen.message);
     if (reopen.ok) assert.equal(reopen.round, 2);
+  });
+
+  it("renders all prior round findings in every later packet", async () => {
+    const { deps, fs } = setup({
+      existingReviews: [
+        {
+          round: 1,
+          verdict: "BLOCKING",
+          commit: "1".repeat(40),
+          findings: [BLOCKING_FINDING, NON_BLOCKING_FINDING],
+        },
+        {
+          round: 2,
+          verdict: "BLOCKING",
+          commit: HEAD_SHA,
+          findings: [
+            {
+              severity: "blocking",
+              category: "security",
+              summary: "Secret leaked.",
+              citation: "src/app/review.ts:10",
+            },
+          ],
+        },
+      ],
+    });
+    const result = await openReviewRound(deps, ROOT);
+    assert.equal(result.ok, true, result.ok ? "" : result.message);
+    if (!result.ok) return;
+    assert.equal(result.round, 3);
+    const packet = fs.file(`${ROOT}/${result.packetPath}`) ?? "";
+    assert.ok(packet.includes("Round 1 — BLOCKING"));
+    assert.ok(packet.includes("Round 2 — BLOCKING"));
+    assert.ok(packet.includes(BLOCKING_FINDING.summary));
+    assert.ok(packet.includes(NON_BLOCKING_FINDING.summary));
+    assert.ok(packet.includes("Secret leaked."));
+  });
+
+  it("fails closed before opening a fourth round after three review rounds", async () => {
+    const { deps, fs } = setup({ existingReviewFiles: [1, 2, 3] });
+    const result = await openReviewRound(deps, ROOT);
+    assert.equal(result.ok, false);
+    assert.match(result.ok ? "" : result.message, /three review rounds/i);
+    assert.match(result.ok ? "" : result.message, /developer/i);
+    assert.equal(stateOf(fs).reviewRound, undefined);
+    assert.equal(
+      await fs.entryKind(`${ROOT}/${reviewPacketDirRelative(STORY_ID, 4)}/packet.md`),
+      "missing",
+    );
+  });
+
+  it("ends the loop after a valid PASS bound to the current commit and config", async () => {
+    const { deps, fs } = setup({
+      existingReviews: [{ round: 1, verdict: "PASS", findings: [] }],
+    });
+    const result = await openReviewRound(deps, ROOT);
+    assert.equal(result.ok, false);
+    assert.match(result.ok ? "" : result.message, /PASS/i);
+    assert.match(result.ok ? "" : result.message, /review loop/i);
+    assert.equal(stateOf(fs).reviewRound, undefined);
+    assert.equal(fs.file(`${ROOT}/${reviewPacketDirRelative(STORY_ID, 2)}/packet.md`), undefined);
+  });
+
+  it("allows the next round when the recorded PASS is bound to an older commit or config", async () => {
+    const olderCommit = setup({
+      existingReviews: [{ round: 1, verdict: "PASS", commit: "2".repeat(40), findings: [] }],
+    });
+    const olderCommitResult = await openReviewRound(olderCommit.deps, ROOT);
+    assert.equal(olderCommitResult.ok, true, olderCommitResult.ok ? "" : olderCommitResult.message);
+    if (olderCommitResult.ok) assert.equal(olderCommitResult.round, 2);
+
+    const olderConfig = setup({
+      existingReviews: [{ round: 1, verdict: "PASS", configHash: "f".repeat(64), findings: [] }],
+    });
+    const olderConfigResult = await openReviewRound(olderConfig.deps, ROOT);
+    assert.equal(olderConfigResult.ok, true, olderConfigResult.ok ? "" : olderConfigResult.message);
+    if (olderConfigResult.ok) assert.equal(olderConfigResult.round, 2);
+  });
+
+  it("fails closed on corrupt or mismatched prior review evidence before writing", async () => {
+    const cases: Array<[ExistingReview, RegExp]> = [
+      [{ round: 1, raw: "{not json" }, /corrupted/i],
+      [{ round: 1, storyId: 12 }, /story 12, expected 11/i],
+      [
+        {
+          round: 1,
+          raw: serializeReviewVerdictEvidence({
+            schemaVersion: 1,
+            storyId: STORY_ID,
+            commit: HEAD_SHA,
+            configHash: CONFIG_HASH,
+            recordedAt: CLOCK,
+            round: 2,
+            agentId: "agent-old",
+            agentType: REVIEWER_AGENT_TYPE,
+            verdict: "BLOCKING",
+            findings: [BLOCKING_FINDING],
+          }),
+        },
+        /round 2, expected 1/i,
+      ],
+    ];
+    for (const [existing, expected] of cases) {
+      const { deps, fs } = setup({ existingReviews: [existing] });
+      const result = await openReviewRound(deps, ROOT);
+      assert.equal(result.ok, false, String(expected));
+      assert.match(result.ok ? "" : result.message, expected);
+      assert.equal(stateOf(fs).reviewRound, undefined);
+      assert.equal(fs.writeLog.length, 0, String(expected));
+    }
   });
 
   it("omits deleted design documents from the fixed context list", async () => {
@@ -704,7 +870,7 @@ describe("app/review openReviewRound", () => {
 
 describe("app/review recordReviewVerdict", () => {
   it("records a matching verdict, binds it to the open round, and closes the round", async () => {
-    const { deps, fs, git } = setup();
+    const { deps, fs, git, github } = setup();
     assert.equal((await openReviewRound(deps, ROOT)).ok, true);
     const before = git.calls.getCurrentBranch.length;
     const result = await recordReviewVerdict(deps, ROOT, {
@@ -722,6 +888,20 @@ describe("app/review recordReviewVerdict", () => {
     assert.equal(result.findings.length, 1);
     assert.equal(result.evidencePath, ".loomcode/evidence/11/review-1.json");
     assert.ok(git.calls.getCurrentBranch.length > before);
+
+    assert.deepEqual(github.calls.findOpenPullRequest.at(-1)?.input, {
+      repository: "acme/loomcode",
+      head: BRANCH,
+      base: RELEASE,
+    });
+    assert.equal(github.comments.length, 1);
+    const comment = github.comments[0];
+    assert.equal(comment?.number, 7);
+    assert.equal(comment?.repository, "acme/loomcode");
+    assert.match(comment?.body ?? "", /Round: 1/);
+    assert.match(comment?.body ?? "", new RegExp(`Reviewed commit: \`${HEAD_SHA}\``));
+    assert.match(comment?.body ?? "", /Verdict: PASS/);
+    assert.match(comment?.body ?? "", /Rename the helper later\./);
 
     const stored = parseReviewVerdictEvidence(fs.file(`${ROOT}/${result.evidencePath}`) ?? "");
     assert.equal(stored.ok, true);
@@ -774,6 +954,33 @@ describe("app/review recordReviewVerdict", () => {
     assert.equal(stateOf(fs).reviewRound, null);
   });
 
+  it("records a verdict with extra and mistyped binding keys and binds it to the open round", async () => {
+    const { deps, fs } = setup({ withReviewRound: true });
+    const result = await recordReviewVerdict(deps, ROOT, {
+      agentId: "agent-1",
+      agentType: REVIEWER_AGENT_TYPE,
+      message: verdictMessage({
+        storyId: 12,
+        round: 99,
+        commit: "2".repeat(40),
+        extra: { note: "ignored" },
+      }),
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.ok && result.recorded, true);
+    if (!result.ok || !result.recorded) return;
+    assert.equal(result.round, 1);
+    assert.equal(result.commit, HEAD_SHA);
+    const stored = parseReviewVerdictEvidence(fs.file(`${ROOT}/${result.evidencePath}`) ?? "");
+    assert.equal(stored.ok, true);
+    if (stored.ok) {
+      assert.equal(stored.evidence.storyId, STORY_ID);
+      assert.equal(stored.evidence.round, 1);
+      assert.equal(stored.evidence.commit, HEAD_SHA);
+      assert.equal("extra" in stored.evidence, false);
+    }
+  });
+
   it("ignores verdicts without a matching open round, agent, or valid schema", async () => {
     const cases: Array<{
       setup?: SetupOptions;
@@ -796,39 +1003,16 @@ describe("app/review recordReviewVerdict", () => {
         input: { agentId: "agent-1", agentType: REVIEWER_AGENT_TYPE, message: "not json" },
         regex: /invalid reviewer verdict/i,
       },
-      {
-        input: {
-          agentId: "agent-1",
-          agentType: REVIEWER_AGENT_TYPE,
-          message: verdictMessage({ storyId: 12 }),
-        },
-        regex: /story 12, expected 11/i,
-      },
-      {
-        input: {
-          agentId: "agent-1",
-          agentType: REVIEWER_AGENT_TYPE,
-          message: verdictMessage({ round: 2 }),
-        },
-        regex: /round 2, expected 1/i,
-      },
-      {
-        input: {
-          agentId: "agent-1",
-          agentType: REVIEWER_AGENT_TYPE,
-          message: verdictMessage({ commit: "2".repeat(40) }),
-        },
-        regex: /commit/i,
-      },
     ];
     for (const entry of cases) {
-      const { deps, fs } = setup({ withReviewRound: true, ...(entry.setup ?? {}) });
+      const { deps, fs, github } = setup({ withReviewRound: true, ...(entry.setup ?? {}) });
       const result = await recordReviewVerdict(deps, ROOT, entry.input);
       assert.equal(result.ok, true, String(entry.regex));
       assert.equal(result.ok && result.recorded, false, String(entry.regex));
       assert.match(result.ok && !result.recorded ? result.reason : "", entry.regex);
       assert.notEqual(stateOf(fs).reviewRound, null);
       assert.equal(await fs.entryKind(`${ROOT}/.loomcode/evidence/11/review-1.json`), "missing");
+      assert.equal(github.comments.length, 0);
     }
 
     const noRound = setup();
@@ -840,6 +1024,49 @@ describe("app/review recordReviewVerdict", () => {
     assert.equal(ignored.ok, true);
     assert.equal(ignored.ok && ignored.recorded, false);
     assert.match(ignored.ok && !ignored.recorded ? ignored.reason : "", /no review round is open/i);
+    assert.equal(noRound.github.comments.length, 0);
+  });
+
+  it("fails closed without recording or closing the round when PR comment posting cannot bind", async () => {
+    const cases: Array<[SetupOptions, RegExp]> = [
+      [{ githubPr: "missing" }, /open pull request/i],
+      [{ githubFindError: "gh pr list failed" }, /pull request/i],
+      [{ githubCommentError: "gh pr comment failed" }, /review comment/i],
+      [{ remotes: [] }, /No GitHub remote/i],
+      [{ remotesError: "remote failure" }, /Cannot read Git remotes/i],
+      [
+        {
+          stateText: stateJson({
+            releaseBranch: null,
+            reviewRound: {
+              storyId: STORY_ID,
+              round: 1,
+              commit: HEAD_SHA,
+              configHash: CONFIG_HASH,
+              packetFiles: [
+                reviewPacketDirRelative(STORY_ID, 1) + "/packet.md",
+                reviewPacketDirRelative(STORY_ID, 1) + "/changes.diff",
+              ],
+              openedAt: CLOCK,
+            },
+          }),
+        },
+        /release branch/i,
+      ],
+    ];
+    for (const [options, expected] of cases) {
+      const { deps, fs, github } = setup({ withReviewRound: true, ...options });
+      const result = await recordReviewVerdict(deps, ROOT, {
+        agentId: "agent-1",
+        agentType: REVIEWER_AGENT_TYPE,
+        message: verdictMessage(),
+      });
+      assert.equal(result.ok, false, String(expected));
+      assert.match(result.ok ? "" : result.message, expected);
+      assert.notEqual(stateOf(fs).reviewRound, null);
+      assert.equal(await fs.entryKind(`${ROOT}/.loomcode/evidence/11/review-1.json`), "missing");
+      assert.equal(github.comments.length, 0);
+    }
   });
 
   it("ignores verdicts when the repository drifted from the reviewed state", async () => {
@@ -855,7 +1082,7 @@ describe("app/review recordReviewVerdict", () => {
       [{ verification: null }, /verification evidence/i],
     ];
     for (const [options, expected] of cases) {
-      const { deps, fs } = setup({ withReviewRound: true, ...options });
+      const { deps, fs, github } = setup({ withReviewRound: true, ...options });
       const result = await recordReviewVerdict(deps, ROOT, {
         agentId: "agent-1",
         agentType: REVIEWER_AGENT_TYPE,
@@ -865,6 +1092,7 @@ describe("app/review recordReviewVerdict", () => {
       assert.equal(result.ok && result.recorded, false, String(expected));
       assert.match(result.ok && !result.recorded ? result.reason : "", expected);
       assert.notEqual(stateOf(fs).reviewRound, null);
+      assert.equal(github.comments.length, 0);
     }
   });
 
@@ -890,7 +1118,12 @@ describe("app/review recordReviewVerdict", () => {
 
     const noRepo = new InMemoryGit(null, []);
     const noRepoResult = await recordReviewVerdict(
-      { fs: new InMemoryFs(), git: noRepo, clock: new InMemoryClock(CLOCK) },
+      {
+        fs: new InMemoryFs(),
+        git: noRepo,
+        clock: new InMemoryClock(CLOCK),
+        github: new InMemoryGitHub(),
+      },
       ROOT,
       { agentId: "agent-1", agentType: REVIEWER_AGENT_TYPE, message: verdictMessage() },
     );
