@@ -15,6 +15,13 @@ export interface GitCommit {
   message: string;
 }
 
+export type WorkingTreeChangeKind = "modified" | "deleted" | "untracked" | "added" | "conflicted";
+
+export interface WorkingTreeChange {
+  path: string;
+  kind: WorkingTreeChangeKind;
+}
+
 export interface GitPort {
   getRepositoryRoot(cwd: string): Promise<string | null>;
   getRemotes(cwd: string): Promise<GitRemote[]>;
@@ -22,9 +29,11 @@ export interface GitPort {
   getBranchNames(cwd: string, remote?: string): Promise<string[]>;
   fetchRemote(cwd: string, remote: string): Promise<void>;
   isWorkingTreeClean(cwd: string): Promise<boolean>;
+  getWorkingTreeChanges(cwd: string): Promise<WorkingTreeChange[]>;
   isFileTracked(cwd: string, relativePath: string): Promise<boolean>;
   isFileCommittedClean(cwd: string, relativePath: string): Promise<boolean>;
   commitFile(cwd: string, relativePath: string, message: string): Promise<void>;
+  commitPaths(cwd: string, relativePaths: string[], message: string): Promise<void>;
   pushBranch(cwd: string, remote: string, branch: string): Promise<void>;
   deleteRemoteBranch(cwd: string, remote: string, branch: string): Promise<void>;
   getRemoteTags(cwd: string, remote: string): Promise<GitTag[]>;
@@ -38,6 +47,7 @@ export interface GitPort {
   createLocalBranch(cwd: string, branch: string, startRef: string): Promise<void>;
   createAndSwitchBranch(cwd: string, branch: string, startRef: string): Promise<void>;
   switchBranch(cwd: string, branch: string): Promise<void>;
+  forceSwitchBranch(cwd: string, branch: string): Promise<void>;
   deleteLocalBranch(cwd: string, branch: string): Promise<void>;
   syncBranchFromRemote(cwd: string, remote: string, branch: string): Promise<void>;
 }

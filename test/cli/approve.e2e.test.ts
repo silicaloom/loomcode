@@ -240,7 +240,7 @@ describe("cli approve e2e", () => {
     const result = await runCli(dir, "approve");
     assert.equal(result.code, 1);
     assert.match(result.stderr, /Refusing to merge pending remote branch/);
-    assert.match(result.stderr, /changes outside loomcode\.approvals\.json/);
+    assert.match(result.stderr, /changes outside the approval allowlist/);
     assert.equal((await runGit(["rev-parse", "HEAD"], dir)).stdout.trim(), baseHead);
     assert.equal((await runGit(["rev-parse", "refs/heads/main"], origin)).stdout.trim(), baseHead);
     assert.equal(await readApprovalMissing(dir), true);
@@ -575,6 +575,140 @@ describe("cli approve e2e", () => {
     assert.match(result.stderr, /no github remote/i);
     assert.equal(await readApprovalMissing(dir), true);
     assert.equal((await runGit(["rev-list", "--count", "HEAD"], dir)).stdout.trim(), "1");
+  });
+
+  it("bundles allowlisted draft edits into a single approval pull request", async () => {
+    const { dir, origin } = await setupRepo();
+    await writeFile(join(dir, "docs/requirements.md"), "# Requirements v2\n");
+    await writeFile(join(dir, "docs/backlog.md"), "# Backlog draft\n");
+    await mkdir(join(dir, ".claude"), { recursive: true });
+    await writeFile(join(dir, ".claude/settings.json"), '{"permissions":{"ask":[]}}\n');
+    await writeFile(join(dir, ".gitignore"), ".loomcode/\n");
+
+    const result = await runCli(dir, "approve");
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stdout, /Approval recorded/);
+    assert.match(result.stdout, /merged https:\/\/github\.com\/acme\/loomcode\/pull\/1 into main/);
+
+    assert.equal((await runGit(["status", "--porcelain"], dir)).stdout, "");
+    assert.equal(
+      (await runGit(["show", "HEAD:docs/requirements.md"], dir)).stdout,
+      "# Requirements v2\n",
+    );
+    assert.equal((await runGit(["show", "HEAD:docs/backlog.md"], dir)).stdout, "# Backlog draft\n");
+    assert.equal(
+      (await runGit(["show", "HEAD:.claude/settings.json"], dir)).stdout,
+      '{"permissions":{"ask":[]}}\n',
+    );
+    assert.equal((await runGit(["show", "HEAD:.gitignore"], dir)).stdout, ".loomcode/\n");
+    assert.equal(
+      (await runGit(["log", "-1", "--format=%s"], dir)).stdout.trim(),
+      "Merge pull request #1 from loomcode/approval",
+    );
+    const localHead = (await runGit(["rev-parse", "HEAD"], dir)).stdout.trim();
+    const remoteHead = (await runGit(["rev-parse", "refs/heads/main"], origin)).stdout.trim();
+    assert.equal(localHead, remoteHead);
+    assert.equal((await runGit(["branch", "--list", "loomcode/approval"], dir)).stdout.trim(), "");
+    const remoteRefs = await runGit(["for-each-ref", "--format=%(refname)", "refs/heads"], origin);
+    assert.doesNotMatch(remoteRefs.stdout, /loomcode\/approval/);
+
+    const status = await runCli(dir, "approval-status");
+    assert.equal(status.code, 0, status.stderr);
+    assert.match(status.stdout, /Approval state: approved/);
+
+    const cloneParent = await makeTempDir();
+    dirs.push(cloneParent);
+    const clone = join(cloneParent, "clone");
+    assert.equal((await runGit(["clone", "-q", origin, clone], cloneParent)).code, 0);
+    assert.equal(
+      await readFile(join(clone, "docs/requirements.md"), "utf8"),
+      "# Requirements v2\n",
+    );
+    assert.equal(
+      await readFile(join(clone, ".claude/settings.json"), "utf8"),
+      '{"permissions":{"ask":[]}}\n',
+    );
+    const cloneStatus = await runCli(clone, "approval-status");
+    assert.equal(cloneStatus.code, 0, cloneStatus.stderr);
+    assert.match(cloneStatus.stdout, /Approval state: approved/);
+  });
+
+  it("rolls back bundled drafts and deletes a new approval branch when push fails", async () => {
+    const { dir, origin } = await setupRepo();
+    await writeFile(join(dir, "docs/backlog.md"), "# Backlog v1\n");
+    await writeFile(join(dir, ".gitignore"), ".loomcode/\n");
+    assert.equal((await runGit(["add", "docs/backlog.md", ".gitignore"], dir)).code, 0);
+    assert.equal((await runGit(["commit", "-q", "-m", "add backlog"], dir)).code, 0);
+    assert.equal((await runGit(["push", "-q", "origin", "main"], dir)).code, 0);
+    const baseHead = (await runGit(["rev-parse", "HEAD"], dir)).stdout.trim();
+
+    await writeFile(join(dir, "docs/requirements.md"), "# Requirements draft\n");
+    await writeFile(join(dir, "docs/backlog.md"), "# Backlog draft\n");
+    await rm(join(dir, ".gitignore"));
+    await mkdir(join(dir, ".claude"), { recursive: true });
+    await writeFile(join(dir, ".claude/settings.json"), '{"draft":true}\n');
+
+    const hookPath = join(origin, "hooks", "pre-receive");
+    await writeFile(hookPath, "#!/bin/sh\necho 'push rejected by test' >&2\nexit 1\n");
+    await chmod(hookPath, 0o755);
+
+    const failed = await runCli(dir, "approve");
+    assert.equal(failed.code, 1);
+    assert.match(failed.stderr, /push|rejected/i);
+    assert.equal((await runGit(["rev-parse", "HEAD"], dir)).stdout.trim(), baseHead);
+    assert.equal(await readApprovalMissing(dir), true);
+    assert.equal((await runGit(["branch", "--list", "loomcode/approval"], dir)).stdout.trim(), "");
+    const remoteRefs = await runGit(["for-each-ref", "--format=%(refname)", "refs/heads"], origin);
+    assert.doesNotMatch(remoteRefs.stdout, /loomcode\/approval/);
+    assert.equal(
+      await readFile(join(dir, "docs/requirements.md"), "utf8"),
+      "# Requirements draft\n",
+    );
+    assert.equal(await readFile(join(dir, "docs/backlog.md"), "utf8"), "# Backlog draft\n");
+    assert.equal(await readFile(join(dir, ".claude/settings.json"), "utf8"), '{"draft":true}\n');
+    await assert.rejects(readFile(join(dir, ".gitignore"), "utf8"), /ENOENT/);
+    const status = (await runGit(["status", "--porcelain", "--untracked-files=all"], dir)).stdout;
+    assert.match(status, /^ M docs\/backlog\.md$/m);
+    assert.match(status, /^ M docs\/requirements\.md$/m);
+    assert.match(status, /^ D \.gitignore$/m);
+    assert.match(status, /^\?\? \.claude\/settings\.json$/m);
+  });
+
+  it("keeps a pushed bundled branch after merge failure and rejects new local edits on retry", async () => {
+    const { dir } = await setupRepo();
+    await writeFile(join(dir, "docs/requirements.md"), "# Requirements draft\n");
+    process.env.FAKE_GH_FAIL = "merge";
+    let failed;
+    try {
+      failed = await runCli(dir, "approve");
+    } finally {
+      delete process.env.FAKE_GH_FAIL;
+    }
+    assert.equal(failed.code, 1);
+    assert.match(failed.stderr, /was not merged/);
+    assert.equal((await runGit(["status", "--porcelain"], dir)).stdout, "");
+    assert.equal(await readFile(join(dir, "docs/requirements.md"), "utf8"), "# Requirements\n");
+    assert.equal(await readApprovalMissing(dir), true);
+    const approvalBranch = await runGit(["branch", "--list", "loomcode/approval"], dir);
+    assert.match(approvalBranch.stdout, /loomcode\/approval/);
+
+    await writeFile(join(dir, "docs/backlog.md"), "# New local edit\n");
+    const blocked = await runCli(dir, "approve");
+    assert.equal(blocked.code, 1);
+    assert.match(blocked.stderr, /pending approval branch.*local changes|local changes.*pending/i);
+
+    await rm(join(dir, "docs/backlog.md"));
+    const retried = await runCli(dir, "approve");
+    assert.equal(retried.code, 0, retried.stderr);
+    assert.match(retried.stdout, /merged https:\/\/github\.com\/acme\/loomcode\/pull\/1 into main/);
+    assert.equal(
+      await readFile(join(dir, "docs/requirements.md"), "utf8"),
+      "# Requirements draft\n",
+    );
+    assert.equal(await readApprovalMissing(dir), false);
+    assert.equal((await runCli(dir, "approval-status")).code, 0);
+    assert.equal((await runGit(["status", "--porcelain"], dir)).stdout, "");
+    assert.equal((await runGit(["branch", "--list", "loomcode/approval"], dir)).stdout.trim(), "");
   });
 
   it("rejects unknown options for approve and approval-status", async () => {

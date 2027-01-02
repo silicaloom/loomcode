@@ -7,10 +7,20 @@ export const APPROVAL_TARGETS = [
   "docs/architecture.md",
   "loomcode.config.json",
 ] as const;
+export const APPROVAL_BUNDLE_PATHS = [
+  "docs/requirements.md",
+  "docs/architecture.md",
+  "docs/backlog.md",
+  "loomcode.config.json",
+  ".gitignore",
+  ".claude/settings.json",
+] as const;
 
 export type ApprovalTarget = (typeof APPROVAL_TARGETS)[number];
 export type ApprovalStatus = "draft" | "approved" | "stale";
 export type ApprovalContents = Record<ApprovalTarget, string | null>;
+export type PendingApprovalPathsValidation =
+  { ok: true } | { ok: false; reason: "empty" } | { ok: false; reason: "outside"; paths: string[] };
 
 export interface ApprovalRecord {
   schemaVersion: 1;
@@ -35,6 +45,29 @@ export type ParseApprovalResult =
 
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 const RECORD_FIELDS = new Set(["schemaVersion", "files"]);
+const APPROVAL_BUNDLE_PATH_SET = new Set<string>(APPROVAL_BUNDLE_PATHS);
+
+export function isApprovalBundlePath(path: string): boolean {
+  return APPROVAL_BUNDLE_PATH_SET.has(path);
+}
+
+export function validatePendingApprovalPaths(
+  paths: readonly string[],
+): PendingApprovalPathsValidation {
+  if (paths.length === 0) {
+    return { ok: false, reason: "empty" };
+  }
+  const outside = new Set<string>();
+  for (const path of paths) {
+    if (path !== APPROVAL_FILE && !isApprovalBundlePath(path)) {
+      outside.add(path);
+    }
+  }
+  if (outside.size > 0) {
+    return { ok: false, reason: "outside", paths: [...outside].sort() };
+  }
+  return { ok: true };
+}
 
 export function hashApprovalTarget(target: ApprovalTarget, content: string): string {
   return target === "loomcode.config.json" ? hashConfig(content) : sha256NormalizedHex(content);

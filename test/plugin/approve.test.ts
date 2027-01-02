@@ -28,6 +28,11 @@ describe("approve command and guard surfaces", () => {
     assert.match(command, /docs\/architecture\.md/);
     assert.match(command, /loomcode\.config\.json/);
     assert.match(command, /docs\/backlog\.md` is not approval-locked/i);
+    assert.match(command, /allowlist/i);
+    assert.match(command, /docs\/backlog\.md/);
+    assert.match(command, /\.gitignore/);
+    assert.match(command, /\.claude\/settings\.json/);
+    assert.match(command, /pending allowlisted local edits/i);
     assert.doesNotMatch(command, /four files/i);
   });
 
@@ -74,6 +79,8 @@ describe("approve command and guard surfaces", () => {
     assert.match(readme, /confirm|prompt|ask/i);
     assert.match(readme, /loomcode\.approvals\.json/);
     assert.match(readme, /docs\/backlog\.md` is not approval-locked/i);
+    assert.match(readme, /bundl/i);
+    assert.match(readme, /\.claude\/settings\.json/);
   });
 
   it("keeps agent-invoked skills and commands away from approve/release CLI subcommands", async () => {
@@ -109,5 +116,12 @@ describe("approve command and guard surfaces", () => {
     assert.match(design, /docs\/backlog\.md` is not approval-locked/i);
     assert.match(design, /legacy four-key/i);
     assert.match(design, /fails closed as invalid/i);
+    assert.match(design, /allowlist/i);
+    assert.match(design, /docs\/backlog\.md/);
+    assert.match(design, /\.gitignore/);
+    assert.match(design, /\.claude\/settings\.json/);
+    assert.match(design, /rollback/i);
+    assert.match(design, /pending approval branch/i);
+    assert.match(design, /updatePullRequest/);
   });
 });
