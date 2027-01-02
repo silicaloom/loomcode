@@ -89,6 +89,59 @@ describe("PreToolUse path guard", () => {
     );
   });
 
+  it("denies writes to repository-root Claude settings files", () => {
+    const denied: Array<[string, Record<string, unknown>]> = [
+      ["Write", { file_path: "/repo/.claude/settings.json" }],
+      ["Edit", { file_path: "/repo/.claude/settings.local.json" }],
+      ["MultiEdit", { file_path: "/repo/.claude/settings.json" }],
+      ["NotebookEdit", { notebook_path: "/repo/.claude/settings.local.json" }],
+      ["Write", { file_path: "/repo/sub/../.claude/settings.json" }],
+      ["Write", { file_path: "/repo/.CLAUDE/Settings.json" }],
+      ["Write", { file_path: "/repo/.claude/SETTINGS.LOCAL.JSON" }],
+    ];
+    for (const [tool, toolInput] of denied) {
+      const decision = evaluatePreToolUse(tool, toolInput, "/repo");
+      assert.notEqual(decision, null, `expected denial for ${tool} ${JSON.stringify(toolInput)}`);
+      assert.equal(decision?.decision, "deny");
+      assert.match(decision?.reason ?? "", /\.claude\/settings\.json/);
+      assert.match(decision?.reason ?? "", /\.claude\/settings\.local\.json/);
+    }
+    assert.notEqual(
+      evaluatePreToolUse(
+        "Write",
+        { file_path: "../.claude/settings.json" },
+        { cwd: "/repo/docs", repoRoot: "/repo" },
+      ),
+      null,
+    );
+    assert.equal(
+      evaluatePreToolUse(
+        "Write",
+        { file_path: "C:\\Repo\\.claude\\settings.json" },
+        { cwd: "C:\\Repo", repoRoot: "C:\\Repo" },
+      )?.decision,
+      "deny",
+    );
+  });
+
+  it("still allows other Claude files and nested settings lookalikes", () => {
+    const allowed: Array<Record<string, unknown>> = [
+      { file_path: "/repo/.claude/CLAUDE.md" },
+      { file_path: "/repo/.claude/other.json" },
+      { file_path: "/repo/.claude/settings.json.bak" },
+      { file_path: "/repo/sub/.claude/settings.json" },
+      { file_path: "/repo/other/.claude/settings.local.json" },
+      { file_path: "/outside/.claude/settings.json" },
+    ];
+    for (const toolInput of allowed) {
+      assert.equal(
+        evaluatePreToolUse("Write", toolInput, "/repo"),
+        null,
+        JSON.stringify(toolInput),
+      );
+    }
+  });
+
   it("resolves relative paths against the payload cwd", () => {
     const context = { cwd: "/repo/docs", repoRoot: "/repo" };
     assert.notEqual(
@@ -203,6 +256,49 @@ describe("PreToolUse hook entrypoint", () => {
       assert.match(result.stdout, /"permissionDecision":"deny"/, JSON.stringify(payload));
     }
   });
+
+  it("denies writes to Claude settings files through the hook", async () => {
+    const dir = await makeTempDir();
+    dirs.push(dir);
+    await initGitRepo(dir);
+    await mkdir(join(dir, ".claude"));
+    for (const relative of [".claude/settings.json", ".claude/settings.local.json"]) {
+      const result = await runHook(
+        dir,
+        JSON.stringify({
+          cwd: dir,
+          tool_name: "Write",
+          tool_input: { file_path: join(dir, relative), content: "{}" },
+        }),
+      );
+      assert.equal(result.code, 0);
+      assert.match(result.stdout, /"permissionDecision":"deny"/, relative);
+    }
+  });
+
+  it(
+    "denies writes through symlink aliases of Claude settings files",
+    { skip: process.platform === "win32" },
+    async () => {
+      const dir = await makeTempDir();
+      dirs.push(dir);
+      await initGitRepo(dir);
+      await mkdir(join(dir, ".claude"));
+      await writeFile(join(dir, ".claude", "settings.json"), "{}\n");
+      const alias = join(dir, "settings-alias.json");
+      await symlink(join(dir, ".claude", "settings.json"), alias);
+      const result = await runHook(
+        dir,
+        JSON.stringify({
+          cwd: dir,
+          tool_name: "Edit",
+          tool_input: { file_path: alias },
+        }),
+      );
+      assert.equal(result.code, 0);
+      assert.match(result.stdout, /"permissionDecision":"deny"/);
+    },
+  );
 
   it(
     "denies writes through symlinked workspace and repository directory aliases",

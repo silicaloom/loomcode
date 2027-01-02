@@ -70,11 +70,13 @@ describe("architecture layer rules", () => {
       "src/app/review.ts",
       "src/hooks/claude-code/pre-tool-use.ts",
       "src/hooks/claude-code/subagent-stop.ts",
+      "src/hosts/claude-code/settings.ts",
       "src/cli.ts",
     ]) {
       assert.ok(files.has(required), `expected ${required} to exist`);
     }
     assert.notEqual(layerOf("src/cli.ts"), null);
+    assert.equal(layerOf("src/hosts/claude-code/settings.ts"), "host");
     assert.deepEqual(validateSourceFiles(files), []);
   });
 
@@ -98,6 +100,64 @@ describe("architecture layer rules", () => {
       ],
       [{ "src/adapters/a.ts": 'import { app } from "../app/init.ts";' }, /layer-dependency/],
       [{ "src/app/a.ts": 'import { FsNode } from "../adapters/fs-node.ts";' }, /layer-dependency/],
+      [
+        {
+          "src/core/a.ts": 'import { settings } from "../hosts/claude-code/settings.ts";',
+          "src/hosts/claude-code/settings.ts": "export const settings = 1;",
+        },
+        /layer-dependency/,
+      ],
+      [
+        {
+          "src/ports/a.ts":
+            'import type { Settings } from "../hosts/claude-code/settings.ts";\nexport type S = Settings;',
+          "src/hosts/claude-code/settings.ts": "export type Settings = 1;",
+        },
+        /layer-dependency/,
+      ],
+      [
+        {
+          "src/adapters/a.ts": 'import { settings } from "../hosts/claude-code/settings.ts";',
+          "src/hosts/claude-code/settings.ts": "export const settings = 1;",
+        },
+        /layer-dependency/,
+      ],
+      [
+        {
+          "src/app/a.ts": 'import { settings } from "../hosts/claude-code/settings.ts";',
+          "src/hosts/claude-code/settings.ts": "export const settings = 1;",
+        },
+        /layer-dependency/,
+      ],
+      [
+        { "src/hosts/claude-code/a.ts": 'import { initProject } from "../../app/init.ts";' },
+        /layer-dependency/,
+      ],
+      [
+        {
+          "src/hosts/claude-code/a.ts": 'import { FsNode } from "../../adapters/fs-node.ts";',
+        },
+        /layer-dependency/,
+      ],
+      [
+        {
+          "src/hosts/claude-code/a.ts": 'import { main } from "../../cli.ts";',
+          "src/cli.ts": "export const main = 1;",
+        },
+        /layer-dependency/,
+      ],
+      [{ "src/hosts/claude-code/a.ts": "export const x = process.env.FOO;" }, /process-usage/],
+      [
+        {
+          "src/hosts/claude-code/a.ts":
+            'import { posix } from "node:path";\n' +
+            'import type { FsPort } from "../../ports/fs.ts";\n' +
+            'import { parseState } from "../../core/state.ts";\n' +
+            "export const x = [posix, parseState];\n" +
+            "export type P = FsPort;\n",
+        },
+        "ok",
+      ],
       [{ "src/app/a.ts": 'import { exec } from "node:child_process";' }, /node-builtin/],
       [{ "src/adapters/a.ts": "export const x = process.env.FOO;" }, /process-usage/],
       [
@@ -140,8 +200,9 @@ describe("architecture layer rules", () => {
           'import { FsNode } from "./adapters/fs-node.ts";\n' +
           'import type { FsPort } from "./ports/fs.ts";\n' +
           'import { createDefaultConfig } from "./core/config.ts";\n' +
+          'import { ensureClaudeSettings } from "./hosts/claude-code/settings.ts";\n' +
           'import { readFile } from "node:fs/promises";\n' +
-          "export const x = [initProject, FsNode, createDefaultConfig, readFile, process.argv];\n" +
+          "export const x = [initProject, FsNode, createDefaultConfig, ensureClaudeSettings, readFile, process.argv];\n" +
           "export type P = FsPort;\n",
       }),
     );
