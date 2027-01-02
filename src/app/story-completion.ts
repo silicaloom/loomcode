@@ -5,7 +5,7 @@ import {
 } from "../core/state.ts";
 import { isVersionTag } from "../core/version.ts";
 import type { GitPort, GitTag } from "../ports/git.ts";
-import type { GitHubPort } from "../ports/github.ts";
+import type { GitHubPort, MergedPullRequest } from "../ports/github.ts";
 import { errorDetail } from "./errors.ts";
 
 export interface StoryCompletionDeps {
@@ -81,7 +81,7 @@ export async function deriveCompletedStories(
     baseTagCommit = tag.commit;
   }
 
-  let records;
+  let records: MergedPullRequest[];
   try {
     records = await github.listMergedPullRequests(root, { repository, base: baseBranch });
   } catch (error) {

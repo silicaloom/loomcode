@@ -1,7 +1,7 @@
 import { validateReviewVerdictEvidence } from "../core/evidence.ts";
 import type { FsPort } from "../ports/fs.ts";
-import type { GitPort } from "../ports/git.ts";
-import type { GitHubPort, PullRequestDetails } from "../ports/github.ts";
+import type { GitPort, GitRemote } from "../ports/git.ts";
+import type { GitHubPort, PullRequestDetails, PullRequestRef } from "../ports/github.ts";
 import { errorDetail } from "./errors.ts";
 import {
   CONFIG_FILE,
@@ -237,7 +237,7 @@ export async function mergeStory(deps: MergeDeps, cwd: string): Promise<MergeRes
     );
   }
 
-  let remotes;
+  let remotes: GitRemote[];
   try {
     remotes = await git.getRemotes(root);
   } catch (error) {
@@ -304,7 +304,7 @@ export async function mergeStory(deps: MergeDeps, cwd: string): Promise<MergeRes
     return fail(`Cannot merge story ${story.id}: ${guarded.message}`);
   }
 
-  let found;
+  let found: PullRequestRef | null;
   try {
     found = await github.findOpenPullRequest(root, {
       repository,
