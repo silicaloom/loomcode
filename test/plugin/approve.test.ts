@@ -23,7 +23,12 @@ describe("approve command and guard surfaces", () => {
     assert.match(command, /src\/cli\.ts"\s+approve/);
     assert.match(command, /confirm/i);
     assert.match(command, /loomcode\.approvals\.json/);
-    assert.match(command, /planning doc|docs\/requirements|four|hash/i);
+    assert.match(command, /three locked files/i);
+    assert.match(command, /docs\/requirements\.md/);
+    assert.match(command, /docs\/architecture\.md/);
+    assert.match(command, /loomcode\.config\.json/);
+    assert.match(command, /docs\/backlog\.md` is not approval-locked/i);
+    assert.doesNotMatch(command, /four files/i);
   });
 
   it("registers a path-based PreToolUse hook without shell parsing", async () => {
@@ -68,6 +73,7 @@ describe("approve command and guard surfaces", () => {
     assert.match(readme, /Bash\(node \*src\/cli\.ts\*release\*\)/);
     assert.match(readme, /confirm|prompt|ask/i);
     assert.match(readme, /loomcode\.approvals\.json/);
+    assert.match(readme, /docs\/backlog\.md` is not approval-locked/i);
   });
 
   it("keeps agent-invoked skills and commands away from approve/release CLI subcommands", async () => {
@@ -99,5 +105,9 @@ describe("approve command and guard surfaces", () => {
     assert.match(design, /clean working tree/i);
     assert.match(design, /PreToolUse/);
     assert.match(design, /approval-status/);
+    assert.match(design, /three approval targets/i);
+    assert.match(design, /docs\/backlog\.md` is not approval-locked/i);
+    assert.match(design, /legacy four-key/i);
+    assert.match(design, /fails closed as invalid/i);
   });
 });

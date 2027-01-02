@@ -5,7 +5,6 @@ export const APPROVAL_FILE = "loomcode.approvals.json";
 export const APPROVAL_TARGETS = [
   "docs/requirements.md",
   "docs/architecture.md",
-  "docs/backlog.md",
   "loomcode.config.json",
 ] as const;
 

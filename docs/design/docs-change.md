@@ -55,12 +55,14 @@ deterministic docs PR title/body.
   across local plus remote-tracking branches wins, otherwise `main`; multiple
   release branches fail closed. Both the push scan diff and the PR changed
   paths use `refs/remotes/<remote>/<base>`.
-- `approvalLockedDocsTouched` intersects changed paths with the three
-  planning docs (`docs/requirements.md`, `docs/architecture.md`,
-  `docs/backlog.md`); `loomcode.config.json` is approval-locked but not a docs
-  path, so it cannot appear in a docs-only change. Touching planning docs is
-  advisory: the PR opens and reports a warning that merging makes approval
-  stale and `/loomcode:approve` is needed before the next story.
+- `approvalLockedDocsTouched` intersects changed paths with the two
+  approval-locked planning docs (`docs/requirements.md`,
+  `docs/architecture.md`); `docs/backlog.md` is not approval-locked and does
+  not warn or invalidate approval. `loomcode.config.json` is approval-locked
+  but not a docs path, so it cannot appear in a docs-only change. Touching an
+  approval-locked planning doc is advisory: the PR opens and reports a warning
+  that merging makes approval stale and `/loomcode:approve` is needed before
+  the next story.
 - A disabled `secretScan` still requires an `approved` record for docs pushes
   (no Walking Skeleton exception, which is task-branch specific).
 
@@ -69,8 +71,10 @@ deterministic docs PR title/body.
 - `docsPullRequestTitle(branch)` is `Docs: <name>` where the `docs/` suffix's
   `-` and `_` runs collapse to single spaces.
 - `renderDocsPullRequestBody(paths)` re-validates paths, then renders a fixed
-  Summary, a Changed files list, and (only when planning docs are touched) an
-  Approval impact section ending with the `/loomcode:approve` reminder. It
+  Summary, a Changed files list, and (only when approval-locked planning docs
+  are touched) an Approval impact section ending with the `/loomcode:approve`
+  reminder. Editing `docs/backlog.md` alone produces no Approval impact
+  section and no warning. It
   contains no timestamps or environment data, so the same paths always render
   the same bytes and idempotent re-runs update the same PR with stable content.
 

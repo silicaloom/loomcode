@@ -66,7 +66,7 @@ const CONFIG_FILE = "loomcode.config.json";
 const APPROVAL_COMMIT_MESSAGE = "chore: record LoomCode approval";
 const APPROVAL_PR_TITLE = "chore: record LoomCode approval";
 const APPROVAL_PR_BODY =
-  "Records content-hash approval of the planning documents and `loomcode.config.json` in `loomcode.approvals.json`.\n";
+  "Records content-hash approval of `docs/requirements.md`, `docs/architecture.md`, and `loomcode.config.json` in `loomcode.approvals.json`.\n";
 
 async function readApprovalRecord(
   fs: FsPort,

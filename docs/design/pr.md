@@ -200,12 +200,14 @@ HEAD)` (merge-base diff). `core/docs-change` validates them as non-empty and
   from the validated paths: a Summary section stating the developer merges
   docs PRs, a Changed files list with inline-code-rendered paths, and an
   Approval impact section only when an approval-locked planning doc
-  (`docs/requirements.md`, `docs/architecture.md`, `docs/backlog.md`) is
-  touched. No timestamp is included, so re-rendering produces identical bytes.
-- When planning docs are touched the result carries a warning (printed by the
-  CLI and also reflected in the body): merging the PR makes approval stale and
-  `/loomcode:approve` is required before starting the next story. The command
-  still succeeds; the warning is advisory. The CLI never merges docs PRs.
+  (`docs/requirements.md` or `docs/architecture.md`) is touched. Editing
+  `docs/backlog.md` alone does not warn or invalidate approval. No timestamp
+  is included, so re-rendering produces identical bytes.
+- When an approval-locked planning doc is touched the result carries a warning
+  (printed by the CLI and also reflected in the body): merging the PR makes
+  approval stale and `/loomcode:approve` is required before starting the next
+  story. The command still succeeds; the warning is advisory. The CLI never
+  merges docs PRs.
 
 ## CLI and tests
 

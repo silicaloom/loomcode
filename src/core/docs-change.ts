@@ -1,10 +1,9 @@
-export const PLANNING_DOCS = [
+export const APPROVAL_LOCKED_PLANNING_DOCS = [
   "docs/requirements.md",
   "docs/architecture.md",
-  "docs/backlog.md",
 ] as const;
 
-const PLANNING_DOC_SET = new Set<string>(PLANNING_DOCS);
+const APPROVAL_LOCKED_PLANNING_DOC_SET = new Set<string>(APPROVAL_LOCKED_PLANNING_DOCS);
 const EXECUTABLE_PREFIXES = ["commands/", "skills/", "agents/"] as const;
 const DOCS_BRANCH = /^docs\/[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const CONTROL_CHARACTER = /[\p{Cc}\u2028\u2029]/u;
@@ -116,7 +115,7 @@ export function isDocsBranchName(branch: string): boolean {
 }
 
 export function approvalLockedDocsTouched(paths: readonly string[]): string[] {
-  return [...new Set(paths.filter((path) => PLANNING_DOC_SET.has(path)))].sort();
+  return [...new Set(paths.filter((path) => APPROVAL_LOCKED_PLANNING_DOC_SET.has(path)))].sort();
 }
 
 export function docsPullRequestTitle(branch: string): string {

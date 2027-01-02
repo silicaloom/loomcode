@@ -2,16 +2,21 @@
 
 This note records the non-obvious module-level decisions for content-hash
 approval, the story-start approval gate, and the simple AI write guard.
+Story 13 removed `docs/backlog.md` from the approval hash lock so backlog
+refinements do not invalidate approval or require re-approval.
 
 ## Approval record (`core/approval`)
 
 - The approval record lives in the tracked `loomcode.approvals.json` at the
   repository root. It has exactly `{ schemaVersion: 1, files }` where `files`
-  maps the four approval targets (`docs/requirements.md`,
-  `docs/architecture.md`, `docs/backlog.md`, `loomcode.config.json`) to their
-  content hashes. Unknown fields, unknown/missing paths, and non-lowercase
-  64-character hex values are rejected; invalid JSON and schema errors fail
-  closed rather than being treated as draft.
+  maps the three approval targets (`docs/requirements.md`,
+  `docs/architecture.md`, `loomcode.config.json`) to their content hashes.
+  `docs/backlog.md` is not approval-locked and has no key in the record.
+  Unknown fields, unknown/missing paths, and non-lowercase 64-character hex
+  values are rejected; invalid JSON and schema errors fail closed rather than
+  being treated as draft. A legacy four-key record that still includes
+  `docs/backlog.md` fails closed as invalid (unknown path) until
+  `/loomcode:approve` replaces it cleanly with the three-key format.
 - Hashes are SHA-256 of the UTF-8 file content with CRLF (`\r\n`) line endings
   normalized to LF (`\n`) — no config reserialization — so checkout line-ending
   conversion (such as `core.autocrlf`) does not invalidate approval across
@@ -25,9 +30,10 @@ approval, the story-start approval gate, and the simple AI write guard.
   idempotency check compares the existing record after CRLF normalization so a
   CRLF checkout (such as `core.autocrlf=true`) is also treated as unchanged.
 - Derived state is computed by comparing recorded hashes to current file
-  contents: no record means `draft`, all four hashes matching means `approved`,
+  contents: no record means `draft`, all three hashes matching means `approved`,
   and any mismatch or missing target file means `stale` with the drifted paths
-  listed. Planning documents are never edited to carry a status field.
+  listed. `docs/backlog.md` changes or removal do not affect derived state.
+  Planning documents are never edited to carry a status field.
 
 ## `app/approve` and CLI surfaces
 
@@ -64,7 +70,7 @@ approval, the story-start approval gate, and the simple AI write guard.
   content visible to clones. This also keeps approval compatible with
   PR-only branch protection rules that reject direct pushes to `main` and
   `release/*`.
-- All four targets must be regular files, must not traverse a symlinked
+- All three targets must be regular files, must not traverse a symlinked
   directory component, must already be tracked by Git, and their working-tree
   bytes must match `HEAD` (checked with `isFileCommittedClean`, so
   `assume-unchanged` or `skip-worktree` entries cannot smuggle uncommitted
@@ -93,7 +99,7 @@ approval, the story-start approval gate, and the simple AI write guard.
   merge it fetches and syncs the local base branch from the remote, verifies
   that `loomcode.approvals.json` is a regular file whose normalized bytes equal
   the desired record and is committed clean on the base branch, then re-reads
-  and re-hashes all four committed-clean targets on the synced base and fails
+  and re-hashes all three committed-clean targets on the synced base and fails
   closed if the landed record no longer matches them (catching a concurrent
   base-branch advance that makes the approval stale). It then deletes the local
   and remote `loomcode/approval`
@@ -139,6 +145,11 @@ approval, the story-start approval gate, and the simple AI write guard.
   new file is removed) before failing, and `adapters/git-cli` unstages the path
   so the clean-tree precondition holds for the retry; a branch created by this
   run is deleted and an existing pending branch is kept.
+- Replacing a legacy four-key record is intentionally allowed: `approveProject`
+  compares the existing record's normalized bytes with the canonical three-key
+  serialization rather than parsing it, so `/loomcode:approve` overwrites the
+  legacy record on the approval branch and lands the new format; `checkApproval`
+  and every other consumer fail closed on the legacy record in the meantime.
 - `checkApproval` is the read-only gate used by story start (Story 5) and by
   the plan skill. When a record exists it must be tracked and its worktree blob
   hash must equal the `HEAD` blob hash (`rev-parse --verify HEAD:<path>` versus
@@ -162,7 +173,9 @@ approval, the story-start approval gate, and the simple AI write guard.
 ## Developer-only command and permissions
 
 - `commands/approve.md` sets `disable-model-invocation: true` in its
-  frontmatter and requires the agent to list the four files, show the active
+  frontmatter and requires the agent to list the three locked files
+  (`docs/requirements.md`, `docs/architecture.md`, `loomcode.config.json`),
+  note that `docs/backlog.md` is not approval-locked, show the active
   base branch (determined from the current branch and selected remote's
   `release/vX.Y.Z` refs, otherwise `main`), and wait for explicit developer
   confirmation before running the CLI. It runs the CLI as a normal Bash
@@ -261,7 +274,7 @@ approval, the story-start approval gate, and the simple AI write guard.
   They verify approval branch commit/push/merge, fresh-clone visibility, release
   branches, remote fetch/prune resolution, named remotes, re-approval,
   dirty-tree rejection, target working-tree mismatch rejection, symlink
-  rejection, untracked-target and untracked-record rejection, extra non-GitHub
+  rejection, legacy four-key rejection and clean replacement, untracked-target and untracked-record rejection, extra non-GitHub
   push URLs, push-failure retry, manual-merge rerun, rejecting pending branches
   with unexpected whitespace paths and non-regular record entries, re-approval
   fast-forwarding a lingering merged remote branch, merging a pending PR after
