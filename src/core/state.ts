@@ -13,11 +13,22 @@ export interface BacklogStory {
 export type ParseBacklogResult =
   { ok: true; stories: BacklogStory[] } | { ok: false; error: string };
 
-export interface StoryHistoryCommit {
-  sha: string;
-  parents: readonly string[];
-  message: string;
+export interface MergedPullRequestRecord {
+  number: number;
+  url: string;
+  headRefName: string;
+  baseRefName: string;
+  isCrossRepository: boolean;
+  mergeCommitOid: string | null;
 }
+
+export interface MergedCompletionCandidate {
+  storyId: number;
+  mergeCommitOid: string;
+}
+
+export type ValidateMergedPullRequestsResult =
+  { ok: true; candidates: MergedCompletionCandidate[] } | { ok: false; error: string };
 
 export interface ActiveStoryState {
   id: number;
@@ -54,26 +65,9 @@ export type ParseStateResult = { ok: true; state: LoomCodeState } | { ok: false;
 export type CompletionBaseResult =
   { ok: true; baseTag: string | null } | { ok: false; error: string };
 
-export type CompletedStoriesResult =
-  { ok: true; completedIds: number[] } | { ok: false; error: string };
-
-export type ParseTrailersResult = { ok: true; storyIds: number[] } | { ok: false; error: string };
-
 const STORY_TYPE_SET = new Set<string>(STORY_TYPES);
 const STORY_TABLE_COLUMNS = ["#", "Story", "Type"] as const;
 const SEPARATOR_CELL = /^:?-+:?$/;
-const TRAILER_LINE = /^([A-Za-z][A-Za-z0-9-]*):[ \t]*(.*)$/;
-const RECOGNIZED_TRAILER_KEYS = new Set<string>([
-  "loomcode-story",
-  "co-authored-by",
-  "signed-off-by",
-  "reviewed-by",
-  "acked-by",
-  "tested-by",
-  "reported-by",
-  "helped-by",
-]);
-const STORY_TRAILER_KEY = "loomcode-story";
 const STATE_FIELDS = new Set([
   "schemaVersion",
   "releaseBranch",
@@ -96,6 +90,7 @@ const SHA256_HEX = /^[0-9a-f]{64}$/;
 const TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const RELEASE_RUN_STATUSES = new Set<string>(["in-progress", "completed"]);
 const TASK_BRANCH = /^task\/([1-9]\d*)-[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const TASK_BRANCH_PREFIX = /^task\/([1-9]\d*)-/;
 const MAX_SLUG_LENGTH = 60;
 
 function parsePositiveId(raw: string): number | null {
@@ -277,96 +272,98 @@ export function parseBacklog(text: string): ParseBacklogResult {
   return { ok: true, stories };
 }
 
-interface TrailerEntry {
-  key: string;
-  value: string;
+export function storyIdFromTaskBranch(branch: string): number | null {
+  const match = TASK_BRANCH_PREFIX.exec(branch);
+  if (match?.[1] === undefined) {
+    return null;
+  }
+  return parsePositiveId(match[1]);
 }
 
-function trailerEntries(paragraph: readonly string[]): TrailerEntry[] | null {
-  const entries: TrailerEntry[] = [];
-  let sawRecognized = false;
-  for (const line of paragraph) {
-    const match = TRAILER_LINE.exec(line);
-    if (match !== null) {
-      const key = match[1] as string;
-      const normalizedKey = key.toLowerCase();
-      const recognized = RECOGNIZED_TRAILER_KEYS.has(normalizedKey);
-      if (!recognized && !sawRecognized) {
-        return null;
-      }
-      if (recognized) {
-        sawRecognized = true;
-      }
-      entries.push({ key, value: match[2] as string });
+function isMergedPullRequestRecord(value: unknown): value is MergedPullRequestRecord {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function validateMergedPullRequests(
+  records: readonly MergedPullRequestRecord[],
+  expectedBaseBranch: string,
+): ValidateMergedPullRequestsResult {
+  if (!Array.isArray(records)) {
+    return { ok: false, error: "Merged pull requests must be an array." };
+  }
+  const candidates: MergedCompletionCandidate[] = [];
+  for (const [index, value] of records.entries()) {
+    if (!isMergedPullRequestRecord(value)) {
+      return { ok: false, error: `Merged pull request at index ${index} must be an object.` };
+    }
+    const record = value;
+    if (
+      typeof record.number !== "number" ||
+      !Number.isSafeInteger(record.number) ||
+      record.number <= 0
+    ) {
+      return {
+        ok: false,
+        error: `Merged pull request at index ${index} must have a positive integer number.`,
+      };
+    }
+    if (typeof record.url !== "string" || record.url.trim().length === 0) {
+      return {
+        ok: false,
+        error: `Merged pull request #${record.number} must have a non-empty URL.`,
+      };
+    }
+    if (typeof record.headRefName !== "string" || record.headRefName.trim().length === 0) {
+      return {
+        ok: false,
+        error: `Merged pull request #${record.number} must have a non-empty head branch name.`,
+      };
+    }
+    if (typeof record.baseRefName !== "string" || record.baseRefName.trim().length === 0) {
+      return {
+        ok: false,
+        error: `Merged pull request #${record.number} must have a non-empty base branch name.`,
+      };
+    }
+    if (typeof record.isCrossRepository !== "boolean" || record.isCrossRepository) {
+      return {
+        ok: false,
+        error: `Merged pull request #${record.number} has an invalid or cross-repository flag; cross-repository pull requests cannot confirm story completion.`,
+      };
+    }
+    if (record.baseRefName !== expectedBaseBranch) {
+      return {
+        ok: false,
+        error: `Merged pull request #${record.number} targets base branch '${record.baseRefName}', expected '${expectedBaseBranch}'.`,
+      };
+    }
+    if (typeof record.mergeCommitOid !== "string" || !COMMIT_SHA.test(record.mergeCommitOid)) {
+      return {
+        ok: false,
+        error: `Merged pull request #${record.number} is missing a valid merge commit SHA.`,
+      };
+    }
+    const storyId = storyIdFromTaskBranch(record.headRefName);
+    if (storyId === null) {
       continue;
     }
-    if (/^[ \t]/.test(line)) {
-      const previous = entries.at(-1);
-      if (previous === undefined) {
-        return null;
-      }
-      previous.value = `${previous.value} ${line.trim()}`.trim();
-      continue;
-    }
-    return null;
+    candidates.push({ storyId, mergeCommitOid: record.mergeCommitOid });
   }
-  if (entries.length === 0) {
-    return null;
-  }
-  if (!entries.some((entry) => entry.key.toLowerCase() === STORY_TRAILER_KEY)) {
-    return null;
-  }
-  return entries;
+  return { ok: true, candidates };
 }
 
-export function parseStoryTrailers(message: string): ParseTrailersResult {
-  const storyIds: number[] = [];
-  const paragraphs: string[][] = [];
-  let current: string[] = [];
-  for (const line of message.split(/\r?\n/)) {
-    if (line.trim().length === 0) {
-      if (current.length > 0) paragraphs.push(current);
-      current = [];
-    } else {
-      current.push(line);
-    }
-  }
-  if (current.length > 0) paragraphs.push(current);
-
-  for (const paragraph of paragraphs) {
-    const entries = trailerEntries(paragraph);
-    if (entries === null) continue;
-    for (const entry of entries) {
-      if (entry.key.toLowerCase() !== STORY_TRAILER_KEY) continue;
-      const value = entry.value.trim();
-      const id = parsePositiveId(value);
-      if (id === null) {
-        return {
-          ok: false,
-          error: `Invalid LoomCode-Story trailer value '${value}'.`,
-        };
-      }
-      storyIds.push(id);
-    }
-  }
-  return { ok: true, storyIds };
-}
-
-export function completedStoryIds(commits: readonly StoryHistoryCommit[]): CompletedStoriesResult {
+export function completedStoryIdsFromMergedPullRequests(
+  candidates: readonly MergedCompletionCandidate[],
+  eligibleMergeCommitOids: readonly string[],
+): number[] {
+  const eligible = new Set(eligibleMergeCommitOids);
   const completed = new Set<number>();
-  for (const commit of commits) {
-    if (commit.parents.length < 2) {
-      continue;
-    }
-    const parsed = parseStoryTrailers(commit.message);
-    if (!parsed.ok) {
-      return { ok: false, error: `Commit ${commit.sha}: ${parsed.error}` };
-    }
-    for (const id of parsed.storyIds) {
-      completed.add(id);
+  for (const candidate of candidates) {
+    if (eligible.has(candidate.mergeCommitOid)) {
+      completed.add(candidate.storyId);
     }
   }
-  return { ok: true, completedIds: [...completed].sort((a, b) => a - b) };
+  return [...completed].sort((a, b) => a - b);
 }
 
 export function selectCompletionBaseTag(

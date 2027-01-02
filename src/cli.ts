@@ -6,6 +6,7 @@ import { ProcessNode } from "./adapters/process-node.ts";
 import { GitCli } from "./adapters/git-cli.ts";
 import { approveProject, checkApproval } from "./app/approve.ts";
 import { initProject } from "./app/init.ts";
+import { mergeStory } from "./app/merge.ts";
 import { openDocsPullRequest, openStoryPullRequest } from "./app/pr.ts";
 import { pushBranch } from "./app/push.ts";
 import { getReviewStatus, openReviewRound } from "./app/review.ts";
@@ -36,6 +37,7 @@ const USAGE = [
   "  pr               Open or update the story pull request with notes and evidence, or a docs-only pull request with --docs",
   "  review           Open a local review round and write its fixed review packet",
   "  review --status  Report the recorded review verdict and findings",
+  "  merge            Merge the verified story pull request and clean up the task branches",
   "",
   "Verify options:",
   "  --red    Run only test checks and record failing red-test evidence (TDD red phase)",
@@ -321,7 +323,10 @@ async function runStory(args: string[]): Promise<number> {
   }
 
   if (parsedArgs.abort) {
-    const result = await abortStory({ fs: new FsNode(), git: new GitCli() }, process.cwd());
+    const result = await abortStory(
+      { fs: new FsNode(), git: new GitCli(), github: new GhCli() },
+      process.cwd(),
+    );
     if (!result.ok) {
       process.stderr.write(`Error: ${result.message}\n`);
       return 1;
@@ -339,7 +344,7 @@ async function runStory(args: string[]): Promise<number> {
   }
 
   const result = await startStory(
-    { fs: new FsNode(), git: new GitCli() },
+    { fs: new FsNode(), git: new GitCli(), github: new GhCli() },
     process.cwd(),
     parsedArgs.options,
   );
@@ -645,6 +650,37 @@ async function runReview(args: string[]): Promise<number> {
   return 0;
 }
 
+async function runMerge(args: string[]): Promise<number> {
+  const optionError = rejectOptions(args);
+  if (optionError !== null) {
+    process.stderr.write(`Error: ${optionError}\n${USAGE}\n`);
+    return 1;
+  }
+
+  const result = await mergeStory(
+    { fs: new FsNode(), git: new GitCli(), github: new GhCli() },
+    process.cwd(),
+  );
+  if (!result.ok) {
+    process.stderr.write(`Error: ${result.message}\n`);
+    return 1;
+  }
+
+  const lines = [
+    `Merged story ${result.story.id} pull request #${result.prNumber}`,
+    `  pull request ${result.prUrl}`,
+    `  Merge commit: ${result.mergeCommitSha}`,
+    `  Synced ${result.releaseBranch} to ${result.releaseHeadSha}`,
+    `  local task branch ${result.story.branch} ${result.deletedLocalBranch ? "deleted" : "already absent"}`,
+    `  remote task branch ${result.remote}/${result.story.branch} ${result.deletedRemoteBranch ? "deleted" : "already absent"}`,
+    "  Cleared activeStory and reviewRound in .loomcode/state.json",
+    `  Inspect evidence at ${result.evidenceDir}/ and the PR review comment on pull request #${result.prNumber}`,
+    `Stopped after this merged story; it does not start the next story automatically. Inspect ${result.evidenceDir}/ and the PR review comment before continuing.`,
+  ];
+  process.stdout.write(`${lines.join("\n")}\n`);
+  return 0;
+}
+
 async function main(argv: string[]): Promise<number> {
   const [command, ...args] = argv;
   if (command === "init") {
@@ -670,6 +706,9 @@ async function main(argv: string[]): Promise<number> {
   }
   if (command === "review") {
     return runReview(args);
+  }
+  if (command === "merge") {
+    return runMerge(args);
   }
   process.stderr.write(`${USAGE}\n`);
   return 1;

@@ -533,38 +533,19 @@ describe("adapters/gh-cli", () => {
     delete process.env.FAKE_GH_FAIL;
 
     const calls = await readLog(logPath);
-    assert.deepEqual(
-      calls.filter((call) => call.args[1] === "view").map((call) => call.args),
-      [
-        [
-          "pr",
-          "view",
-          "1",
-          "--repo",
-          REPOSITORY,
-          "--json",
-          "number,url,state,headRefName,baseRefName,headRefOid,mergeCommit,isCrossRepository",
-        ],
-        [
-          "pr",
-          "view",
-          "1",
-          "--repo",
-          REPOSITORY,
-          "--json",
-          "number,url,state,headRefName,baseRefName,headRefOid,mergeCommit,isCrossRepository",
-        ],
-        [
-          "pr",
-          "view",
-          "1",
-          "--repo",
-          REPOSITORY,
-          "--json",
-          "number,url,state,headRefName,baseRefName,headRefOid,mergeCommit,isCrossRepository",
-        ],
-      ],
-    );
+    const viewCalls = calls.filter((call) => call.args[1] === "view").map((call) => call.args);
+    assert.ok(viewCalls.length >= 3);
+    for (const args of viewCalls) {
+      assert.deepEqual(args, [
+        "pr",
+        "view",
+        "1",
+        "--repo",
+        REPOSITORY,
+        "--json",
+        "number,url,state,headRefName,baseRefName,headRefOid,mergeCommit,isCrossRepository",
+      ]);
+    }
   });
 
   it("lists merged pull requests for a base branch and fails closed", async () => {

@@ -255,7 +255,7 @@ describe("app/story", () => {
         [mergeCommitSha]: [TAG_SHA, oldTagSha],
         [TAG_SHA]: [oldTagSha],
       },
-      mergedPullRequests: [mergedPullRequest(1)],
+      mergedPullRequests: [mergedPullRequest(1, { base: "release/v0.2.0" })],
     });
     const result = await startStory(deps, ROOT, { version: "v0.2.0" });
     assert.equal(result.ok, true);
@@ -502,7 +502,7 @@ describe("app/story", () => {
     assert.equal(await existingTask.git.resolveRef(ROOT, "refs/heads/release/v0.1.0"), null);
 
     const badHistory = setup({
-      mergedPullRequests: [mergedPullRequest(1, { mergeCommitOid: null })],
+      mergedPullRequests: [mergedPullRequest(1, { mergeCommitOid: null, base: "main" })],
     });
     const badHistoryResult = await startStory(badHistory.deps, ROOT);
     assert.equal(badHistoryResult.ok, false);
@@ -523,7 +523,7 @@ describe("app/story", () => {
 
   it("fails closed on cross-repository completion data and remote repository mismatches", async () => {
     const crossRepo = setup({
-      mergedPullRequests: [mergedPullRequest(1, { isCrossRepository: true })],
+      mergedPullRequests: [mergedPullRequest(1, { isCrossRepository: true, base: "main" })],
       reachableShas: [mergeSha(1)],
     });
     const crossRepoResult = await startStory(crossRepo.deps, ROOT);

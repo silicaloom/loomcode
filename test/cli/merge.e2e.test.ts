@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, afterEach, before, describe, it } from "node:test";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { hashConfig } from "../../src/core/config.ts";
 import {
@@ -281,6 +281,7 @@ describe("cli merge e2e", () => {
 
   it("requires red-test evidence for behavior stories before merging", async () => {
     const { dir, head } = await repo({ storyType: "behavior" });
+    await rm(join(dir, `.loomcode/evidence/${REVIEW_STORY_ID}/red.json`));
     await seedReviewEvidence(dir, head);
     const result = await runReviewCli(dir, "merge");
     assert.equal(result.code, 1);

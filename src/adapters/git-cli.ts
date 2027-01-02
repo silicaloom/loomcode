@@ -2,7 +2,6 @@ import { execFile } from "node:child_process";
 import { lstat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import type {
-  GitCommit,
   GitPort,
   GitRemote,
   GitTag,
@@ -418,41 +417,6 @@ export class GitCli implements GitPort {
     throw new Error(
       `git merge-base --is-ancestor ${ancestor} ${descendant} failed: ${failureDetail(result)}`,
     );
-  }
-
-  async getFirstParentCommits(
-    cwd: string,
-    toRef: string,
-    excludeRef?: string,
-  ): Promise<GitCommit[]> {
-    const revision = excludeRef === undefined ? toRef : `${excludeRef}..${toRef}`;
-    const result = await runGit(
-      ["log", "-z", "--first-parent", "--format=%H%x00%P%x00%B", revision, "--"],
-      cwd,
-    );
-    if (result.code !== 0) {
-      throw new Error(`git log failed: ${failureDetail(result)}`);
-    }
-    if (result.stdout.length === 0) {
-      return [];
-    }
-    const tokens = result.stdout.split("\0");
-    if (tokens[tokens.length - 1] === "") {
-      tokens.pop();
-    }
-    if (tokens.length % 3 !== 0) {
-      throw new Error("git log returned an unexpected record layout");
-    }
-    const commits: GitCommit[] = [];
-    for (let index = 0; index < tokens.length; index += 3) {
-      const sha = tokens[index] as string;
-      const parents = (tokens[index + 1] as string)
-        .split(" ")
-        .filter((parent) => parent.length > 0);
-      const message = tokens[index + 2] as string;
-      commits.push({ sha, parents, message });
-    }
-    return commits;
   }
 
   async getChangedPaths(cwd: string, fromRef: string, toRef: string): Promise<string[]> {

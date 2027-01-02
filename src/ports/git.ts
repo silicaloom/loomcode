@@ -9,12 +9,6 @@ export interface GitTag {
   commit: string;
 }
 
-export interface GitCommit {
-  sha: string;
-  parents: string[];
-  message: string;
-}
-
 export type WorkingTreeChangeKind = "modified" | "deleted" | "untracked" | "added" | "conflicted";
 
 export interface WorkingTreeChange {
@@ -41,7 +35,6 @@ export interface GitPort {
   readFileAtRef(cwd: string, ref: string, relativePath: string): Promise<string | null>;
   resolveRef(cwd: string, ref: string): Promise<string | null>;
   isAncestor(cwd: string, ancestor: string, descendant: string): Promise<boolean>;
-  getFirstParentCommits(cwd: string, toRef: string, excludeRef?: string): Promise<GitCommit[]>;
   getChangedPaths(cwd: string, fromRef: string, toRef: string): Promise<string[]>;
   getDiff(cwd: string, fromRef: string, toRef: string): Promise<string>;
   createLocalBranch(cwd: string, branch: string, startRef: string): Promise<void>;

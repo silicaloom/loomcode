@@ -3,9 +3,14 @@ import type {
   AddPullRequestCommentInput,
   CreatePullRequestInput,
   FindOpenPullRequestInput,
+  GetPullRequestInput,
   GitHubPort,
+  ListMergedPullRequestsInput,
   MergePullRequestInput,
+  MergedPullRequest,
+  PullRequestDetails,
   PullRequestRef,
+  PullRequestState,
   UpdatePullRequestInput,
 } from "../ports/github.ts";
 
@@ -53,19 +58,19 @@ function failureDetail(result: GhRunResult): string {
   return stdout.length > 0 ? stdout : `gh exited with code ${result.code}`;
 }
 
-interface ListedPullRequest {
-  number: unknown;
-  url: unknown;
-  headRefName: unknown;
-  baseRefName: unknown;
-  isCrossRepository: unknown;
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isFullCommitOid(value: unknown): value is string {
+  return typeof value === "string" && /^[0-9a-f]{40}$/.test(value);
 }
 
 function parsePullRequest(value: unknown, repository: string): PullRequestRef {
-  if (typeof value !== "object" || value === null) {
+  if (!isPlainObject(value)) {
     throw new Error("gh returned an unexpected pull request shape");
   }
-  const entry = value as ListedPullRequest;
+  const entry = value;
   if (
     typeof entry.number !== "number" ||
     !Number.isInteger(entry.number) ||
@@ -84,6 +89,111 @@ function parsePullRequest(value: unknown, repository: string): PullRequestRef {
     );
   }
   return { number: entry.number, url: entry.url };
+}
+
+function parseMergeCommitOid(value: unknown, context: string): string | null {
+  if (value === null) {
+    return null;
+  }
+  if (!isPlainObject(value) || !isFullCommitOid(value.oid)) {
+    throw new Error(`${context} returned an unexpected merge commit shape`);
+  }
+  return value.oid;
+}
+
+function isPullRequestState(value: unknown): value is PullRequestState {
+  return value === "OPEN" || value === "MERGED" || value === "CLOSED";
+}
+
+function parsePullRequestDetails(
+  value: unknown,
+  repository: string,
+  expectedNumber: number,
+): PullRequestDetails {
+  const context = `gh pr view ${expectedNumber}`;
+  if (!isPlainObject(value)) {
+    throw new Error(`${context} returned an unexpected payload`);
+  }
+  const entry = value;
+  if (typeof entry.number !== "number" || !Number.isInteger(entry.number) || entry.number <= 0) {
+    throw new Error("gh returned an unexpected pull request shape");
+  }
+  if (entry.number !== expectedNumber) {
+    throw new Error(
+      `${context} returned pull request number ${entry.number}, which does not match ${expectedNumber}`,
+    );
+  }
+  if (
+    typeof entry.state !== "string" ||
+    !isPullRequestState(entry.state) ||
+    typeof entry.headRefName !== "string" ||
+    entry.headRefName.length === 0 ||
+    typeof entry.baseRefName !== "string" ||
+    entry.baseRefName.length === 0 ||
+    !isFullCommitOid(entry.headRefOid) ||
+    entry.isCrossRepository !== false
+  ) {
+    throw new Error("gh returned an unexpected pull request shape");
+  }
+  const ref = parsePullRequest(value, repository);
+  const mergeCommitOid = parseMergeCommitOid(entry.mergeCommit, context);
+  return {
+    number: ref.number,
+    url: ref.url,
+    state: entry.state,
+    headRefName: entry.headRefName,
+    baseRefName: entry.baseRefName,
+    headRefOid: entry.headRefOid,
+    isCrossRepository: false,
+    mergeCommitOid,
+  };
+}
+
+function parseMergedPullRequest(
+  value: unknown,
+  repository: string,
+  expectedBase: string,
+): MergedPullRequest {
+  const context = "gh pr list";
+  if (!isPlainObject(value)) {
+    throw new Error("gh returned an unexpected pull request shape");
+  }
+  const entry = value;
+  if (typeof entry.isCrossRepository !== "boolean") {
+    throw new Error("gh returned an unexpected pull request shape");
+  }
+  if (entry.isCrossRepository) {
+    throw new Error(`${context} returned a cross-repository pull request`);
+  }
+  if (entry.state !== "MERGED") {
+    throw new Error(`${context} returned a pull request that is not merged`);
+  }
+  if (
+    typeof entry.headRefName !== "string" ||
+    entry.headRefName.length === 0 ||
+    typeof entry.baseRefName !== "string" ||
+    entry.baseRefName.length === 0
+  ) {
+    throw new Error("gh returned an unexpected pull request shape");
+  }
+  if (entry.baseRefName !== expectedBase) {
+    throw new Error(
+      `${context} returned a pull request for base branch ${entry.baseRefName}, expected ${expectedBase}`,
+    );
+  }
+  const ref = parsePullRequest(value, repository);
+  const mergeCommitOid = parseMergeCommitOid(entry.mergeCommit, context);
+  if (mergeCommitOid === null) {
+    throw new Error(`${context} returned an unexpected merge commit shape`);
+  }
+  return {
+    number: ref.number,
+    url: ref.url,
+    headRefName: entry.headRefName,
+    baseRefName: entry.baseRefName,
+    isCrossRepository: false,
+    mergeCommitOid,
+  };
 }
 
 function pullRequestUrlMatchesRepository(
@@ -158,7 +268,7 @@ export class GhCli implements GitHubPort {
       if (typeof item !== "object" || item === null) {
         throw new Error("gh returned an unexpected pull request shape");
       }
-      const entry = item as ListedPullRequest;
+      const entry = item;
       if (typeof entry.isCrossRepository !== "boolean") {
         throw new Error("gh returned an unexpected pull request shape");
       }
@@ -176,6 +286,78 @@ export class GhCli implements GitHubPort {
       );
     }
     return matches[0] ?? null;
+  }
+
+  async getPullRequest(cwd: string, input: GetPullRequestInput): Promise<PullRequestDetails> {
+    const result = await runGh(
+      [
+        "pr",
+        "view",
+        String(input.number),
+        "--repo",
+        input.repository,
+        "--json",
+        "number,url,state,headRefName,baseRefName,headRefOid,mergeCommit,isCrossRepository",
+      ],
+      cwd,
+    );
+    if (result.code !== 0) {
+      throw new Error(`gh pr view ${input.number} failed: ${failureDetail(result)}`);
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(result.stdout);
+    } catch (error) {
+      throw new Error(
+        `gh pr view ${input.number} returned invalid JSON: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error },
+      );
+    }
+    return parsePullRequestDetails(parsed, input.repository, input.number);
+  }
+
+  async listMergedPullRequests(
+    cwd: string,
+    input: ListMergedPullRequestsInput,
+  ): Promise<MergedPullRequest[]> {
+    const result = await runGh(
+      [
+        "pr",
+        "list",
+        "--repo",
+        input.repository,
+        "--base",
+        input.base,
+        "--state",
+        "merged",
+        "--json",
+        "number,url,state,headRefName,baseRefName,isCrossRepository,mergeCommit",
+        "--limit",
+        "1000",
+      ],
+      cwd,
+    );
+    if (result.code !== 0) {
+      throw new Error(`gh pr list failed: ${failureDetail(result)}`);
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(result.stdout);
+    } catch (error) {
+      throw new Error(
+        `gh pr list returned invalid JSON: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error },
+      );
+    }
+    if (!Array.isArray(parsed)) {
+      throw new Error("gh pr list returned an unexpected payload");
+    }
+    if (parsed.length >= 1000) {
+      throw new Error(
+        "gh pr list returned 1000 merged pull requests; the result may be truncated by the limit",
+      );
+    }
+    return parsed.map((item) => parseMergedPullRequest(item, input.repository, input.base));
   }
 
   async createPullRequest(cwd: string, input: CreatePullRequestInput): Promise<PullRequestRef> {

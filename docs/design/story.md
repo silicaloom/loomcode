@@ -83,8 +83,8 @@ state.
   (equality short-circuits). Only remote tags count (R5.1/R7.1): local-only
   tags are preserved locally by fetch but ignored for version selection,
   fail-closed checks, and base selection, so a stale local tag cannot block a
-  first cycle or hide completed history. If remote version tags exist but none
-  is reachable from the active base branch, the command fails closed (R8.2)
+  first cycle or hide completed history. If remote version tags exist but none is reachable
+  from the active base branch, the command fails closed (R8.2)
   instead of scanning unrelated history. When no remote `vX.Y.Z` tag exists at
   all, all merged story PR history on the active base branch is in scope. When
   no release branch exists, tag and reachability scope is evaluated against
