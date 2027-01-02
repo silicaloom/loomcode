@@ -181,13 +181,15 @@ refinements do not invalidate approval or require re-approval.
   confirmation before running the CLI. It runs the CLI as a normal Bash
   command (not via inline `!` injection) so the `ask` permission rule prompts
   the developer.
-- `README.md` recommends `permissions.ask` rules
-  `Bash(node *src/cli.ts*approve*)` and `Bash(node *src/cli.ts*release*)`.
-  Wildcards absorb the install path and quoting because
-  `${CLAUDE_PLUGIN_ROOT}` is not expanded in `settings.json` permission rules;
-  `ask` rules apply in auto mode and also prompt when the developer-invoked
-  slash command runs the CLI. Skills and other commands never invoke the
-  developer-only `approve`/`release` CLI subcommands.
+- `README.md` documents the `permissions.ask` rules scaffolded by
+  `/loomcode:init` into tracked `.claude/settings.json`:
+  `Bash(node *src/cli.ts*approve*)`, `Bash(node *src/cli.ts*release*)`,
+  `Bash(git push*)`, and `Bash(gh pr merge*)` (see
+  `docs/design/claude-settings.md`). Wildcards absorb the install path and
+  quoting because `${CLAUDE_PLUGIN_ROOT}` is not expanded in `settings.json`
+  permission rules; `ask` rules apply in auto mode and also prompt when the
+  developer-invoked slash command runs the CLI. Skills and other commands never
+  invoke the developer-only `approve`/`release` CLI subcommands.
 
 ## PreToolUse path guard
 
@@ -210,8 +212,8 @@ refinements do not invalidate approval or require re-approval.
   normalizes separators, dot segments, Windows drive, drive-relative,
   root-relative, UNC, long-path, trailing-dot/space, and stream-suffix forms,
   and compares root-relative paths case-insensitively. It denies paths whose
-  root-relative path is `loomcode.approvals.json` or
-  `.loomcode`/`.loomcode/...`.
+  root-relative path is `loomcode.approvals.json`, `.claude/settings.json`,
+  `.claude/settings.local.json`, or `.loomcode`/`.loomcode/...`.
 - The entrypoint also canonicalizes the repository root, payload cwd, and each
   target through `realpath` (walking up until an existing ancestor for a target
   that does not exist yet, while preserving the final component; dangling final

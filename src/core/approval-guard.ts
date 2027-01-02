@@ -1,6 +1,8 @@
 const WRITE_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
 const APPROVAL_FILE = "loomcode.approvals.json";
 const STATE_DIR = ".loomcode";
+const CLAUDE_SETTINGS_FILE = ".claude/settings.json";
+const CLAUDE_SETTINGS_LOCAL_FILE = ".claude/settings.local.json";
 const PATH_KEYS = ["file_path", "notebook_path"] as const;
 
 export interface GuardContext {
@@ -179,6 +181,8 @@ export function isProtectedRelativePath(relativePath: string): boolean {
   const normalized = toPosixPath(relativePath).toLowerCase();
   return (
     normalized === APPROVAL_FILE ||
+    normalized === CLAUDE_SETTINGS_FILE ||
+    normalized === CLAUDE_SETTINGS_LOCAL_FILE ||
     normalized === STATE_DIR ||
     normalized.startsWith(`${STATE_DIR}/`)
   );
@@ -198,7 +202,7 @@ export function isProtectedGuardTarget(targetPath: string, context: GuardContext
 export function guardDenyDecision(): GuardDecision {
   return {
     decision: "deny",
-    reason: `LoomCode protects ${APPROVAL_FILE} and ${STATE_DIR}/ from AI file-tool writes.`,
+    reason: `LoomCode protects ${APPROVAL_FILE}, ${STATE_DIR}/, ${CLAUDE_SETTINGS_FILE}, and ${CLAUDE_SETTINGS_LOCAL_FILE} from AI file-tool writes.`,
   };
 }
 

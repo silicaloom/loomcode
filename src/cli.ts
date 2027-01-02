@@ -9,10 +9,12 @@ import { initProject } from "./app/init.ts";
 import { openDocsPullRequest, openStoryPullRequest } from "./app/pr.ts";
 import { pushBranch } from "./app/push.ts";
 import { getReviewStatus, openReviewRound } from "./app/review.ts";
+import { readState } from "./app/state-file.ts";
 import { startStory, type StoryOptions } from "./app/story.ts";
 import { verifyRedStory, verifyStory } from "./app/verify.ts";
 import type { CheckInput } from "./core/config.ts";
 import { formatCheckStatus } from "./core/evidence.ts";
+import { ensureClaudeSettings, shouldSkipClaudeSettings } from "./hosts/claude-code/settings.ts";
 
 const USAGE = [
   "Usage: loomcode <command> [options]",
@@ -114,12 +116,51 @@ async function runInit(args: string[]): Promise<number> {
     return 1;
   }
 
-  const result = await initProject({ fs: new FsNode(), git: new GitCli() }, process.cwd(), {
+  const fs = new FsNode();
+  const git = new GitCli();
+  const result = await initProject({ fs, git }, process.cwd(), {
     checks: parsedArgs.checks,
   });
   if (!result.ok) {
     process.stderr.write(`Error: ${result.message}\n`);
     return 1;
+  }
+
+  const checksProvided = parsedArgs.checks.length > 0;
+  let skipSettings = false;
+  if (checksProvided) {
+    let currentBranch: string | null;
+    try {
+      currentBranch = await git.getCurrentBranch(result.root);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      process.stderr.write(`Error: Cannot determine current branch: ${detail}\n`);
+      return 1;
+    }
+    if (currentBranch !== null && currentBranch.startsWith("task/")) {
+      const stateResult = await readState(fs, result.root);
+      if (!stateResult.ok) {
+        process.stderr.write(`Error: ${stateResult.message}\n`);
+        return 1;
+      }
+      skipSettings = shouldSkipClaudeSettings({
+        checksProvided,
+        currentBranch,
+        hasActiveStory: stateResult.state.activeStory !== null,
+      });
+    }
+  }
+
+  let settingsLine: string;
+  if (skipSettings) {
+    settingsLine = "  preserved .claude/settings.json (skipped: active story on task branch)";
+  } else {
+    const settings = await ensureClaudeSettings(fs, result.root);
+    if (!settings.ok) {
+      process.stderr.write(`Error: ${settings.message}\n`);
+      return 1;
+    }
+    settingsLine = `  ${settings.status} ${settings.path}`;
   }
 
   const lines = [`Initialized LoomCode at ${result.root}`];
@@ -132,6 +173,7 @@ async function runInit(args: string[]): Promise<number> {
   for (const path of result.updated) {
     lines.push(`  updated ${path}`);
   }
+  lines.push(settingsLine);
   for (const check of result.recordedChecks) {
     lines.push(`  recorded check ${check.name} (${check.kind}): ${check.command}`);
   }

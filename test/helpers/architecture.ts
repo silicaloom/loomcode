@@ -1,7 +1,7 @@
 import { posix } from "node:path";
 import ts from "typescript";
 
-export type Layer = "core" | "ports" | "adapters" | "app" | "entrypoint";
+export type Layer = "core" | "ports" | "adapters" | "app" | "host" | "entrypoint";
 
 export interface Violation {
   file: string;
@@ -22,6 +22,7 @@ export function layerOf(file: string): Layer | null {
   if (file.startsWith("src/ports/")) return "ports";
   if (file.startsWith("src/adapters/")) return "adapters";
   if (file.startsWith("src/app/")) return "app";
+  if (file.startsWith("src/hosts/")) return "host";
   return null;
 }
 
@@ -110,7 +111,8 @@ const ALLOWED_TARGETS: Record<Layer, ReadonlySet<Layer>> = {
   ports: new Set(["core"]),
   adapters: new Set(["ports", "core"]),
   app: new Set(["app", "ports", "core"]),
-  entrypoint: new Set(["app", "ports", "core", "adapters"]),
+  host: new Set(["ports", "core"]),
+  entrypoint: new Set(["app", "ports", "core", "adapters", "host"]),
 };
 
 const ALLOWED_NODE_BUILTINS: Record<Layer, ReadonlySet<string> | "any" | "none"> = {
@@ -118,10 +120,11 @@ const ALLOWED_NODE_BUILTINS: Record<Layer, ReadonlySet<string> | "any" | "none">
   ports: "none",
   adapters: "any",
   app: "none",
+  host: "any",
   entrypoint: "any",
 };
 
-const PROCESS_FORBIDDEN: ReadonlySet<Layer> = new Set(["core", "ports", "adapters", "app"]);
+const PROCESS_FORBIDDEN: ReadonlySet<Layer> = new Set(["core", "ports", "adapters", "app", "host"]);
 
 export function validateSourceFiles(files: ReadonlyMap<string, string>): Violation[] {
   const violations: Violation[] = [];
