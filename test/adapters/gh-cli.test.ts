@@ -285,9 +285,7 @@ describe("adapters/gh-cli", () => {
     const state = JSON.parse(await readFile(join(dir, ".git/loomcode-fake-gh.json"), "utf8")) as {
       comments: Array<{ number: number; repository: string; body: string }>;
     };
-    assert.deepEqual(state.comments, [
-      { number: created.number, repository: REPOSITORY, body },
-    ]);
+    assert.deepEqual(state.comments, [{ number: created.number, repository: REPOSITORY, body }]);
 
     process.env.FAKE_GH_FAIL = "comment";
     await assert.rejects(

@@ -506,9 +506,6 @@ export interface ReviewFinding {
 }
 
 export interface ReviewerVerdict {
-  storyId: number;
-  round: number;
-  commit: string;
   verdict: ReviewVerdict;
   findings: ReviewFinding[];
 }
@@ -527,18 +524,6 @@ export type ParseReviewerVerdictResult =
 export type ParseReviewVerdictEvidenceResult =
   { ok: true; evidence: ReviewVerdictEvidence } | { ok: false; error: string };
 
-export interface ExpectedReviewerVerdictBinding {
-  storyId: number;
-  round: number;
-  commit: string;
-}
-
-export type ReviewVerdictBindingFailureReason =
-  "story-mismatch" | "round-mismatch" | "commit-mismatch";
-
-export type ValidateReviewerVerdictBindingResult =
-  { ok: true } | { ok: false; reason: ReviewVerdictBindingFailureReason; message: string };
-
 export interface ExpectedReviewVerdictEvidence {
   storyId: number;
   commit: string;
@@ -553,7 +538,7 @@ export type ValidateReviewVerdictEvidenceResult =
 
 const BLOCKING_CATEGORY_SET = new Set<string>(BLOCKING_CATEGORIES);
 const NON_BLOCKING_CATEGORY_SET = new Set<string>(NON_BLOCKING_CATEGORIES);
-const REVIEW_VERDICT_FIELDS = new Set(["storyId", "round", "commit", "verdict", "findings"]);
+const REVIEW_VERDICT_FIELDS = new Set(["verdict", "findings"]);
 const REVIEW_FINDING_FIELDS = new Set(["severity", "category", "summary", "citation"]);
 const REVIEW_VERDICT_EVIDENCE_FIELDS = [
   "round",
@@ -703,22 +688,9 @@ export function parseReviewerVerdict(text: string): ParseReviewerVerdictResult {
     return { ok: false, error: "Reviewer verdict must be a JSON object" };
   }
   const errors: string[] = [];
-  const unknownFields = Object.keys(value).filter((key) => !REVIEW_VERDICT_FIELDS.has(key));
-  if (unknownFields.length > 0) {
-    errors.push(`Unknown field(s): ${unknownFields.join(", ")}`);
-  }
   const missingFields = [...REVIEW_VERDICT_FIELDS].filter((key) => !(key in value));
   if (missingFields.length > 0) {
     errors.push(`missing field(s): ${missingFields.join(", ")}`);
-  }
-  if ("storyId" in value && !POSITIVE_INTEGER(value.storyId)) {
-    errors.push("storyId must be a positive integer");
-  }
-  if ("round" in value && !POSITIVE_INTEGER(value.round)) {
-    errors.push("round must be a positive integer");
-  }
-  if ("commit" in value && (typeof value.commit !== "string" || !COMMIT_SHA.test(value.commit))) {
-    errors.push("commit must be a lowercase 40-character commit SHA");
   }
   if ("verdict" in value && value.verdict !== "PASS" && value.verdict !== "BLOCKING") {
     errors.push("verdict must be PASS or BLOCKING");
@@ -736,41 +708,10 @@ export function parseReviewerVerdict(text: string): ParseReviewerVerdictResult {
   return {
     ok: true,
     verdict: {
-      storyId: value.storyId as number,
-      round: value.round as number,
-      commit: value.commit as string,
       verdict: value.verdict as ReviewVerdict,
       findings: findings as ReviewFinding[],
     },
   };
-}
-
-export function validateReviewerVerdictBinding(
-  verdict: ReviewerVerdict,
-  expected: ExpectedReviewerVerdictBinding,
-): ValidateReviewerVerdictBindingResult {
-  if (verdict.storyId !== expected.storyId) {
-    return {
-      ok: false,
-      reason: "story-mismatch",
-      message: `Verdict is bound to story ${verdict.storyId}, expected ${expected.storyId}.`,
-    };
-  }
-  if (verdict.round !== expected.round) {
-    return {
-      ok: false,
-      reason: "round-mismatch",
-      message: `Verdict is bound to round ${verdict.round}, expected ${expected.round}.`,
-    };
-  }
-  if (verdict.commit !== expected.commit) {
-    return {
-      ok: false,
-      reason: "commit-mismatch",
-      message: `Verdict is bound to commit ${verdict.commit}, expected ${expected.commit}.`,
-    };
-  }
-  return { ok: true };
 }
 
 interface ReviewVerdictPayload {

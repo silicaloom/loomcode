@@ -1,5 +1,6 @@
 import { ClockSystem } from "../../adapters/clock-system.ts";
 import { FsNode } from "../../adapters/fs-node.ts";
+import { GhCli } from "../../adapters/gh-cli.ts";
 import { GitCli } from "../../adapters/git-cli.ts";
 import { recordReviewVerdict } from "../../app/review.ts";
 import { errorDetail } from "../../app/errors.ts";
@@ -46,7 +47,7 @@ async function main(): Promise<number> {
 
   try {
     const result = await recordReviewVerdict(
-      { fs: new FsNode(), git: new GitCli(), clock: new ClockSystem() },
+      { fs: new FsNode(), git: new GitCli(), clock: new ClockSystem(), github: new GhCli() },
       cwd,
       { agentId, agentType, message },
     );

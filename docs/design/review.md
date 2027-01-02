@@ -229,7 +229,7 @@ agentType, verdict, findings }`, with the same envelope fields and strict
   verdict and all findings. A `PASS` verdict ends the review loop immediately
   (non-blocking findings are advisory and never require a fix or disposition
   gate to merge). A `BLOCKING` verdict leads back through fix, `loomcode
-  verify`, `loomcode push`, `loomcode pr`, and the next `loomcode review`
+verify`, `loomcode push`, `loomcode pr`, and the next `loomcode review`
   round; any new commit invalidates the prior verdict. Fixing a non-blocking
   finding is optional but, because it changes the commit, also requires new
   verification and a new round. After three recorded rounds without a valid

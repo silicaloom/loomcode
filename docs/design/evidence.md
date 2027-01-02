@@ -50,8 +50,9 @@ stderrDigest }] }`, with the same strict parsing and canonical two-space JSON
   validator because binding comes from the open round and observed repository
   state. Recorded verdict evidence lives in
   `.loomcode/evidence/<story-id>/review-<round>.json` and keeps the full
-  envelope `{ schemaVersion, storyId, commit, configHash, recordedAt, round,
-agentId, agentType, verdict, findings }`, where `agentType` must be
+  envelope with `schemaVersion`, `storyId`, `commit`, `configHash`,
+  `recordedAt`, `round`, `agentId`, `agentType`, `verdict`, and `findings`,
+  where `agentType` must be
   `loomcode:reviewer`; parsing, canonical serialization, and
   story/commit/config-hash validation follow the same strict rules as
   verification and red-test evidence. See `docs/design/review.md`.

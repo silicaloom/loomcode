@@ -840,7 +840,9 @@ function activeStoryState(overrides: Record<string, unknown> = {}): string {
   });
 }
 
-function abortSetup(options: SetupOptions & { remoteTaskBranch?: boolean; localTaskBranch?: boolean } = {}) {
+function abortSetup(
+  options: SetupOptions & { remoteTaskBranch?: boolean; localTaskBranch?: boolean } = {},
+) {
   const remoteTaskBranch = options.remoteTaskBranch ?? true;
   const localTaskBranch = options.localTaskBranch ?? true;
   const refs: Record<string, string> = {
@@ -891,10 +893,7 @@ describe("app/story abortStory", () => {
       { cwd: ROOT, remote: "origin", branch: TASK_BRANCH },
     ]);
     assert.equal(await git.resolveRef(ROOT, `refs/heads/${TASK_BRANCH}`), null);
-    assert.equal(
-      await git.resolveRef(ROOT, `refs/remotes/origin/${TASK_BRANCH}`),
-      null,
-    );
+    assert.equal(await git.resolveRef(ROOT, `refs/remotes/origin/${TASK_BRANCH}`), null);
     const state = stateOf(fs);
     assert.equal(state.activeStory, null);
     assert.equal(state.reviewRound, null);
@@ -934,7 +933,9 @@ describe("app/story abortStory", () => {
   });
 
   it("fails closed without mutating branches or state when gates fail", async () => {
-    const cases: Array<[SetupOptions & { remoteTaskBranch?: boolean; localTaskBranch?: boolean }, RegExp]> = [
+    const cases: Array<
+      [SetupOptions & { remoteTaskBranch?: boolean; localTaskBranch?: boolean }, RegExp]
+    > = [
       [{ workingTreeClean: false }, /uncommitted changes/i],
       [{ stateText: activeState() }, /No active story/i],
       [{ stateText: activeState({ releaseBranch: null, activeStory: null }) }, /No active story/i],
@@ -993,7 +994,10 @@ describe("app/story abortStory", () => {
     switchFail.git.switchError = "checkout refused";
     const switchResult = await abortStory(switchFail.deps, ROOT);
     assert.equal(switchResult.ok, false);
-    assert.match(switchResult.ok ? "" : switchResult.message, /Cannot switch to release\/v0\.1\.0.*checkout refused/i);
+    assert.match(
+      switchResult.ok ? "" : switchResult.message,
+      /Cannot switch to release\/v0\.1\.0.*checkout refused/i,
+    );
     assert.equal(switchFail.git.calls.deleteLocalBranch.length, 0);
     assert.notEqual(stateOf(switchFail.fs).activeStory, null);
 
@@ -1008,13 +1012,19 @@ describe("app/story abortStory", () => {
     remoteCheckFail.git.remoteBranchShaError = "ls-remote failed";
     const remoteCheckResult = await abortStory(remoteCheckFail.deps, ROOT);
     assert.equal(remoteCheckResult.ok, false);
-    assert.match(remoteCheckResult.ok ? "" : remoteCheckResult.message, /Cannot check the remote branch/i);
+    assert.match(
+      remoteCheckResult.ok ? "" : remoteCheckResult.message,
+      /Cannot check the remote branch/i,
+    );
 
     const localDeleteFail = abortSetup();
     localDeleteFail.git.deleteBranchError = "locked";
     const localDeleteResult = await abortStory(localDeleteFail.deps, ROOT);
     assert.equal(localDeleteResult.ok, false);
-    assert.match(localDeleteResult.ok ? "" : localDeleteResult.message, /Cannot delete local branch/i);
+    assert.match(
+      localDeleteResult.ok ? "" : localDeleteResult.message,
+      /Cannot delete local branch/i,
+    );
     assert.equal(localDeleteFail.git.calls.deleteRemoteBranch.length, 0);
     assert.notEqual(stateOf(localDeleteFail.fs).activeStory, null);
 
@@ -1022,7 +1032,10 @@ describe("app/story abortStory", () => {
     remoteDeleteFail.git.deleteRemoteError = "protected";
     const remoteDeleteResult = await abortStory(remoteDeleteFail.deps, ROOT);
     assert.equal(remoteDeleteResult.ok, false);
-    assert.match(remoteDeleteResult.ok ? "" : remoteDeleteResult.message, /Cannot delete remote branch/i);
+    assert.match(
+      remoteDeleteResult.ok ? "" : remoteDeleteResult.message,
+      /Cannot delete remote branch/i,
+    );
     assert.notEqual(stateOf(remoteDeleteFail.fs).activeStory, null);
     assert.equal(remoteDeleteFail.git.currentBranch, RELEASE);
 
@@ -1044,7 +1057,10 @@ describe("app/story abortStory", () => {
     fs.writeError = "disk full";
     const first = await abortStory(deps, ROOT);
     assert.equal(first.ok, false);
-    assert.match(first.ok ? "" : first.message, /Failed to write \.loomcode\/state\.json.*disk full/i);
+    assert.match(
+      first.ok ? "" : first.message,
+      /Failed to write \.loomcode\/state\.json.*disk full/i,
+    );
     assert.notEqual(stateOf(fs).activeStory, null);
     assert.equal(git.currentBranch, RELEASE);
 

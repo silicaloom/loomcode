@@ -249,7 +249,11 @@ describe("core/review-packet rendering", () => {
     assert.ok(first.includes("Round 2 — PASS"));
     assert.ok(first.includes(`Reviewed commit: \`${"1".repeat(40)}\``));
     assert.ok(first.includes(`Reviewed commit: \`${"2".repeat(40)}\``));
-    assert.ok(first.includes("**blocking** (`correctness`): The verdict is recorded after the round is cleared."));
+    assert.ok(
+      first.includes(
+        "**blocking** (`correctness`): The verdict is recorded after the round is cleared.",
+      ),
+    );
     assert.ok(first.includes("src/app/review.ts:98"));
     assert.ok(first.includes("**non-blocking** (`naming`): Prefer a clearer helper name."));
     assert.ok(first.includes("src/app/review.ts:12"));

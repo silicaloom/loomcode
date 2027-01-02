@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import type {
+  AddPullRequestCommentInput,
   CreatePullRequestInput,
   FindOpenPullRequestInput,
   GitHubPort,
@@ -252,6 +253,17 @@ export class GhCli implements GitHubPort {
     );
     if (result.code !== 0) {
       throw new Error(`gh pr merge ${input.number} failed: ${failureDetail(result)}`);
+    }
+  }
+
+  async addPullRequestComment(cwd: string, input: AddPullRequestCommentInput): Promise<void> {
+    const result = await runGh(
+      ["pr", "comment", String(input.number), "--repo", input.repository, "--body-file", "-"],
+      cwd,
+      input.body,
+    );
+    if (result.code !== 0) {
+      throw new Error(`gh pr comment ${input.number} failed: ${failureDetail(result)}`);
     }
   }
 }

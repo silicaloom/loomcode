@@ -1,9 +1,22 @@
-import { formatCheckStatus, type VerificationEvidence } from "./evidence.ts";
+import {
+  formatCheckStatus,
+  type ReviewFinding,
+  type ReviewVerdict,
+  type ReviewVerdictEvidence,
+  type VerificationEvidence,
+} from "./evidence.ts";
 
 export interface ReviewPacketStory {
   id: number;
   title: string;
   type: string;
+}
+
+export interface ReviewPriorRound {
+  round: number;
+  commit: string;
+  verdict: ReviewVerdict;
+  findings: readonly ReviewFinding[];
 }
 
 export interface ReviewPacketInput {
@@ -16,6 +29,7 @@ export interface ReviewPacketInput {
   storySection: string;
   verification: VerificationEvidence;
   packetFiles: readonly string[];
+  priorRounds: readonly ReviewPriorRound[];
 }
 
 interface Fence {
@@ -107,6 +121,35 @@ function bulletList(values: readonly string[]): string {
   return values.map((value) => `- ${inlineCode(value)}`).join("\n");
 }
 
+function renderFinding(finding: ReviewFinding): string {
+  return `- **${finding.severity}** (${inlineCode(finding.category)}): ${finding.summary} (${inlineCode(finding.citation)})`;
+}
+
+function renderFindings(findings: readonly ReviewFinding[]): string[] {
+  if (findings.length === 0) {
+    return ["- No findings."];
+  }
+  return findings.map(renderFinding);
+}
+
+function renderPriorRounds(priorRounds: readonly ReviewPriorRound[]): string[] {
+  if (priorRounds.length === 0) {
+    return [];
+  }
+  const lines = ["", "## Previous review rounds"];
+  for (const prior of priorRounds) {
+    lines.push(
+      "",
+      `### Round ${prior.round} — ${prior.verdict}`,
+      "",
+      `Reviewed commit: ${inlineCode(prior.commit)}`,
+      "",
+      ...renderFindings(prior.findings),
+    );
+  }
+  return lines;
+}
+
 export function renderReviewPacket(input: ReviewPacketInput): string {
   const { story } = input;
   const lines = [
@@ -137,6 +180,22 @@ export function renderReviewPacket(input: ReviewPacketInput): string {
     ...input.verification.checks.map(
       (check) => `- ${inlineCode(check.name)} (${check.kind}): ${formatCheckStatus(check)}`,
     ),
+    ...renderPriorRounds(input.priorRounds),
+  ];
+  return `${lines.join("\n").trimEnd()}\n`;
+}
+
+export function renderReviewComment(evidence: ReviewVerdictEvidence): string {
+  const lines = [
+    `## LoomCode review — round ${evidence.round}`,
+    "",
+    `Round: ${evidence.round}`,
+    `Reviewed commit: ${inlineCode(evidence.commit)}`,
+    `Verdict: ${evidence.verdict}`,
+    "",
+    "### Findings",
+    "",
+    ...renderFindings(evidence.findings),
   ];
   return `${lines.join("\n").trimEnd()}\n`;
 }

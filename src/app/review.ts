@@ -1,19 +1,23 @@
 import type { ClockPort } from "../ports/clock.ts";
 import type { FsPort } from "../ports/fs.ts";
 import type { GitPort } from "../ports/git.ts";
+import type { GitHubPort } from "../ports/github.ts";
 import {
   REVIEWER_AGENT_TYPE,
   parseReviewVerdictEvidence,
   parseReviewerVerdict,
   serializeReviewVerdictEvidence,
   validateReviewVerdictEvidence,
-  validateReviewerVerdictBinding,
   type ReviewFinding,
   type ReviewVerdict,
   type ReviewVerdictEvidence,
   type VerificationEvidence,
 } from "../core/evidence.ts";
-import { extractStorySection, renderReviewPacket } from "../core/review-packet.ts";
+import {
+  extractStorySection,
+  renderReviewComment,
+  renderReviewPacket,
+} from "../core/review-packet.ts";
 import type { LoomCodeState } from "../core/state.ts";
 import { errorDetail } from "./errors.ts";
 import {
@@ -24,7 +28,7 @@ import {
   loadVerificationEvidence,
   type EvidenceGate,
 } from "./evidence-gate.ts";
-import { resolveGitHubRepository } from "./github-remote.ts";
+import { resolveGitHubRepository, type ResolveGitHubRepositoryResult } from "./github-remote.ts";
 import { readState, writeState } from "./state-file.ts";
 import { loadActiveStoryGate, loadProjectConfig } from "./story-gate.ts";
 import { enforceTaskProtectedDiff } from "./task-diff-guard.ts";
@@ -33,6 +37,10 @@ export interface ReviewDeps {
   fs: FsPort;
   git: GitPort;
   clock: ClockPort;
+}
+
+export interface RecordReviewVerdictDeps extends ReviewDeps {
+  github: GitHubPort;
 }
 
 export interface RecordReviewVerdictInput {
@@ -103,7 +111,7 @@ export type ReviewStatusResult =
     }
   | { ok: false; message: string };
 
-const MAX_REVIEW_ROUND = 999;
+const MAX_REVIEW_ROUND = 3;
 const PLANNING_CONTEXT_FILES = [
   "docs/requirements.md",
   "docs/architecture.md",
@@ -162,6 +170,19 @@ async function loadRepositoryState(deps: ReviewDeps, cwd: string): Promise<Repos
     return fail(stateResult.message);
   }
   return { ok: true, root, state: stateResult.state };
+}
+
+async function resolveRepositoryRemote(
+  git: GitPort,
+  root: string,
+): Promise<ResolveGitHubRepositoryResult> {
+  let remotes;
+  try {
+    remotes = await git.getRemotes(root);
+  } catch (error) {
+    return fail(`Cannot read Git remotes: ${errorDetail(error)}`);
+  }
+  return resolveGitHubRepository(remotes);
 }
 
 async function inspectDirectories(
@@ -224,6 +245,61 @@ async function createDirectories(
   return { ok: true };
 }
 
+interface RecordedReview {
+  relativePath: string;
+  evidence: ReviewVerdictEvidence;
+}
+
+type ReadRecordedReviewsResult =
+  { ok: true; reviews: RecordedReview[] } | { ok: false; message: string };
+
+async function readRecordedReviews(
+  fs: FsPort,
+  root: string,
+  storyId: number,
+): Promise<ReadRecordedReviewsResult> {
+  const reviews: RecordedReview[] = [];
+  for (let round = 1; round <= MAX_REVIEW_ROUND + 1; round += 1) {
+    const relativePath = reviewEvidenceRelativePath(storyId, round);
+    let kind;
+    try {
+      kind = await fs.entryKind(`${root}/${relativePath}`);
+    } catch (error) {
+      return fail(`Cannot inspect review verdict evidence ${relativePath}: ${errorDetail(error)}`);
+    }
+    if (kind === "missing") {
+      break;
+    }
+    if (kind !== "file") {
+      return fail(
+        `Invalid review verdict evidence ${relativePath}: expected a regular file but found ${kind}.`,
+      );
+    }
+    let raw: string;
+    try {
+      raw = await fs.readFile(`${root}/${relativePath}`);
+    } catch (error) {
+      return fail(`Cannot read review verdict evidence ${relativePath}: ${errorDetail(error)}`);
+    }
+    const parsed = parseReviewVerdictEvidence(raw);
+    if (!parsed.ok) {
+      return fail(`Review verdict evidence ${relativePath} is corrupted: ${parsed.error}.`);
+    }
+    if (parsed.evidence.storyId !== storyId) {
+      return fail(
+        `Review verdict evidence ${relativePath} is bound to story ${parsed.evidence.storyId}, expected ${storyId}.`,
+      );
+    }
+    if (parsed.evidence.round !== round) {
+      return fail(
+        `Review verdict evidence ${relativePath} records round ${parsed.evidence.round}, expected ${round}.`,
+      );
+    }
+    reviews.push({ relativePath, evidence: parsed.evidence });
+  }
+  return { ok: true, reviews };
+}
+
 export async function openReviewRound(
   deps: ReviewDeps,
   cwd: string,
@@ -257,15 +333,9 @@ export async function openReviewRound(
     return fail(verification.message);
   }
 
-  let remotes;
-  try {
-    remotes = await git.getRemotes(root);
-  } catch (error) {
-    return fail(`Cannot read Git remotes: ${errorDetail(error)}`);
-  }
-  const resolved = resolveGitHubRepository(remotes);
+  const resolved = await resolveRepositoryRemote(git, root);
   if (!resolved.ok) {
-    return fail(resolved.message);
+    return resolved;
   }
   const remote = resolved.remote;
 
@@ -371,28 +441,33 @@ export async function openReviewRound(
   const baseInspection = await inspectDirectories(fs, root, baseDirs, "review");
   if (!baseInspection.ok) return baseInspection;
 
-  let round = 0;
-  for (let candidate = 1; candidate <= MAX_REVIEW_ROUND + 1; candidate += 1) {
-    if (candidate > MAX_REVIEW_ROUND) {
-      return fail(`Review round number exceeds the maximum of ${MAX_REVIEW_ROUND}.`);
-    }
-    const relativePath = reviewEvidenceRelativePath(story.id, candidate);
-    let kind;
-    try {
-      kind = await fs.entryKind(`${root}/${relativePath}`);
-    } catch (error) {
-      return fail(`Cannot inspect review evidence ${relativePath}: ${errorDetail(error)}`);
-    }
-    if (kind === "missing") {
-      round = candidate;
-      break;
-    }
-    if (kind !== "file") {
-      return fail(
-        `Invalid review verdict evidence ${relativePath}: expected a regular file but found ${kind}.`,
-      );
-    }
+  const recorded = await readRecordedReviews(fs, root, story.id);
+  if (!recorded.ok) return recorded;
+  const reviews = recorded.reviews;
+  if (
+    reviews.some(
+      (review) =>
+        review.evidence.verdict === "PASS" &&
+        review.evidence.commit === headSha &&
+        review.evidence.configHash === configHash,
+    )
+  ) {
+    return fail(
+      `The review loop already ended with a valid PASS verdict bound to the current commit ${headSha} and config hash; a new commit is required to open another review round.`,
+    );
   }
+  if (reviews.length >= MAX_REVIEW_ROUND) {
+    return fail(
+      `Review loop stopped: three review rounds have already been recorded for story ${story.id}; the developer must decide how to proceed (for example split the story or run loomcode story --abort).`,
+    );
+  }
+  const round = reviews.length + 1;
+  const priorRounds = reviews.map((review) => ({
+    round: review.evidence.round,
+    commit: review.evidence.commit,
+    verdict: review.evidence.verdict,
+    findings: review.evidence.findings,
+  }));
 
   const packetDir = reviewPacketDirRelative(story.id, round);
   const snapshotDir = `${packetDir}/docs`;
@@ -431,6 +506,7 @@ export async function openReviewRound(
       storySection,
       verification: verification.evidence as VerificationEvidence,
       packetFiles,
+      priorRounds,
     });
   } catch (error) {
     return fail(`Cannot render review packet: ${errorDetail(error)}`);
@@ -484,7 +560,7 @@ export async function openReviewRound(
 }
 
 export async function recordReviewVerdict(
-  deps: ReviewDeps,
+  deps: RecordReviewVerdictDeps,
   cwd: string,
   input: RecordReviewVerdictInput,
 ): Promise<RecordReviewVerdictResult> {
@@ -516,14 +592,6 @@ export async function recordReviewVerdict(
   const parsed = parseReviewerVerdict(input.message);
   if (!parsed.ok) {
     return ignore(`Invalid reviewer verdict: ${parsed.error}`);
-  }
-  const binding = validateReviewerVerdictBinding(parsed.verdict, {
-    storyId: story.id,
-    round: round.round,
-    commit: round.commit,
-  });
-  if (!binding.ok) {
-    return ignore(binding.message);
   }
 
   let branch: string | null;
@@ -608,6 +676,31 @@ export async function recordReviewVerdict(
     );
   }
 
+  if (state.releaseBranch === null) {
+    return fail(
+      "Cannot record a review verdict: no release branch is recorded in .loomcode/state.json.",
+    );
+  }
+  const resolved = await resolveRepositoryRemote(git, root);
+  if (!resolved.ok) {
+    return resolved;
+  }
+  let pullRequest;
+  try {
+    pullRequest = await deps.github.findOpenPullRequest(root, {
+      repository: resolved.repository,
+      head: story.branch,
+      base: state.releaseBranch,
+    });
+  } catch (error) {
+    return fail(`Cannot find the story pull request: ${errorDetail(error)}`);
+  }
+  if (pullRequest === null) {
+    return fail(
+      `Cannot post the review comment: no open pull request found for ${story.branch} -> ${state.releaseBranch}.`,
+    );
+  }
+
   const recordedAt = deps.clock.now();
   const evidence: ReviewVerdictEvidence = {
     schemaVersion: 1,
@@ -621,6 +714,17 @@ export async function recordReviewVerdict(
     verdict: parsed.verdict.verdict,
     findings: parsed.verdict.findings,
   };
+  try {
+    await deps.github.addPullRequestComment(root, {
+      repository: resolved.repository,
+      number: pullRequest.number,
+      body: renderReviewComment(evidence),
+    });
+  } catch (error) {
+    return fail(
+      `Cannot post the review comment to pull request #${pullRequest.number}: ${errorDetail(error)}`,
+    );
+  }
   const created = await createDirectories(fs, root, directories.missing);
   if (!created.ok) return created;
   try {
@@ -707,41 +811,13 @@ export async function getReviewStatus(deps: ReviewDeps, cwd: string): Promise<Re
   const inspected = await inspectDirectories(fs, root, baseDirs, "evidence");
   if (!inspected.ok) return inspected;
 
-  let latest = 0;
-  for (let candidate = 1; candidate <= MAX_REVIEW_ROUND; candidate += 1) {
-    const relativePath = reviewEvidenceRelativePath(story.id, candidate);
-    let kind;
-    try {
-      kind = await fs.entryKind(`${root}/${relativePath}`);
-    } catch (error) {
-      return fail(`Cannot inspect review verdict evidence ${relativePath}: ${errorDetail(error)}`);
-    }
-    if (kind === "missing") {
-      break;
-    }
-    if (kind !== "file") {
-      return fail(
-        `Invalid review verdict evidence ${relativePath}: expected a regular file but found ${kind}.`,
-      );
-    }
-    latest = candidate;
-  }
-  if (latest === 0) {
+  const recorded = await readRecordedReviews(fs, root, story.id);
+  if (!recorded.ok) return recorded;
+  const latest = recorded.reviews.at(-1);
+  if (latest === undefined) {
     return fail(
       `No review round has been opened for story ${story.id}; open one with loomcode review.`,
     );
-  }
-
-  const relativePath = reviewEvidenceRelativePath(story.id, latest);
-  let raw: string;
-  try {
-    raw = await fs.readFile(`${root}/${relativePath}`);
-  } catch (error) {
-    return fail(`Cannot read review verdict evidence ${relativePath}: ${errorDetail(error)}`);
-  }
-  const parsed = parseReviewVerdictEvidence(raw);
-  if (!parsed.ok) {
-    return fail(`Review verdict evidence ${relativePath} is corrupted: ${parsed.error}.`);
   }
 
   let headSha: string | null;
@@ -757,7 +833,7 @@ export async function getReviewStatus(deps: ReviewDeps, cwd: string): Promise<Re
   if (!loadedConfig.ok) {
     return fail(loadedConfig.message);
   }
-  const validated = validateReviewVerdictEvidence(parsed.evidence, {
+  const validated = validateReviewVerdictEvidence(latest.evidence, {
     storyId: story.id,
     commit: headSha,
     configHash: loadedConfig.hash,
@@ -765,25 +841,20 @@ export async function getReviewStatus(deps: ReviewDeps, cwd: string): Promise<Re
   if (!validated.ok) {
     return fail(validated.message);
   }
-  if (parsed.evidence.round !== latest) {
-    return fail(
-      `Review verdict evidence ${relativePath} records round ${parsed.evidence.round}, expected ${latest}.`,
-    );
-  }
 
   return {
     ok: true,
     status: "recorded",
     root,
     storyId: story.id,
-    round: parsed.evidence.round,
-    commit: parsed.evidence.commit,
-    configHash: parsed.evidence.configHash,
-    agentId: parsed.evidence.agentId,
-    agentType: parsed.evidence.agentType,
-    verdict: parsed.evidence.verdict,
-    findings: parsed.evidence.findings,
-    evidencePath: relativePath,
-    recordedAt: parsed.evidence.recordedAt,
+    round: latest.evidence.round,
+    commit: latest.evidence.commit,
+    configHash: latest.evidence.configHash,
+    agentId: latest.evidence.agentId,
+    agentType: latest.evidence.agentType,
+    verdict: latest.evidence.verdict,
+    findings: latest.evidence.findings,
+    evidencePath: latest.relativePath,
+    recordedAt: latest.evidence.recordedAt,
   };
 }

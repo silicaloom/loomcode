@@ -343,7 +343,9 @@ function addPullRequestComment(args: string[]): void {
   }
   state.comments.push({ number, repository: pr.repository, body });
   saveState(cwd, state);
-  process.stdout.write(`https://github.com/${pr.repository}/pull/${number}#issuecomment-${state.comments.length}\n`);
+  process.stdout.write(
+    `https://github.com/${pr.repository}/pull/${number}#issuecomment-${state.comments.length}\n`,
+  );
 }
 
 function mergePullRequest(args: string[]): void {

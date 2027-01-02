@@ -544,9 +544,7 @@ describe("app/review openReviewRound", () => {
     if (olderCommitResult.ok) assert.equal(olderCommitResult.round, 2);
 
     const olderConfig = setup({
-      existingReviews: [
-        { round: 1, verdict: "PASS", configHash: "f".repeat(64), findings: [] },
-      ],
+      existingReviews: [{ round: 1, verdict: "PASS", configHash: "f".repeat(64), findings: [] }],
     });
     const olderConfigResult = await openReviewRound(olderConfig.deps, ROOT);
     assert.equal(olderConfigResult.ok, true, olderConfigResult.ok ? "" : olderConfigResult.message);
@@ -557,18 +555,24 @@ describe("app/review openReviewRound", () => {
     const cases: Array<[ExistingReview, RegExp]> = [
       [{ round: 1, raw: "{not json" }, /corrupted/i],
       [{ round: 1, storyId: 12 }, /story 12, expected 11/i],
-      [{ round: 1, raw: serializeReviewVerdictEvidence({
-        schemaVersion: 1,
-        storyId: STORY_ID,
-        commit: HEAD_SHA,
-        configHash: CONFIG_HASH,
-        recordedAt: CLOCK,
-        round: 2,
-        agentId: "agent-old",
-        agentType: REVIEWER_AGENT_TYPE,
-        verdict: "BLOCKING",
-        findings: [BLOCKING_FINDING],
-      }) }, /round 2, expected 1/i],
+      [
+        {
+          round: 1,
+          raw: serializeReviewVerdictEvidence({
+            schemaVersion: 1,
+            storyId: STORY_ID,
+            commit: HEAD_SHA,
+            configHash: CONFIG_HASH,
+            recordedAt: CLOCK,
+            round: 2,
+            agentId: "agent-old",
+            agentType: REVIEWER_AGENT_TYPE,
+            verdict: "BLOCKING",
+            findings: [BLOCKING_FINDING],
+          }),
+        },
+        /round 2, expected 1/i,
+      ],
     ];
     for (const [existing, expected] of cases) {
       const { deps, fs } = setup({ existingReviews: [existing] });
@@ -1114,7 +1118,12 @@ describe("app/review recordReviewVerdict", () => {
 
     const noRepo = new InMemoryGit(null, []);
     const noRepoResult = await recordReviewVerdict(
-      { fs: new InMemoryFs(), git: noRepo, clock: new InMemoryClock(CLOCK), github: new InMemoryGitHub() },
+      {
+        fs: new InMemoryFs(),
+        git: noRepo,
+        clock: new InMemoryClock(CLOCK),
+        github: new InMemoryGitHub(),
+      },
       ROOT,
       { agentId: "agent-1", agentType: REVIEWER_AGENT_TYPE, message: verdictMessage() },
     );

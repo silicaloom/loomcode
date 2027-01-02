@@ -234,9 +234,7 @@ describe("SubagentStop hook", () => {
       assert.equal(result.stdout, "");
       assert.match(result.stderr, /review comment/i);
       assert.notEqual((await readStateFile(dir)).reviewRound, null);
-      await assert.rejects(
-        readFile(join(dir, ".loomcode/evidence/11/review-1.json"), "utf8"),
-      );
+      await assert.rejects(readFile(join(dir, ".loomcode/evidence/11/review-1.json"), "utf8"));
       assert.equal((await readFakeGhState(dir)).comments.length, 0);
     } finally {
       delete process.env.FAKE_GH_FAIL;

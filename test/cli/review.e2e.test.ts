@@ -258,7 +258,10 @@ describe("cli review e2e", () => {
     const commentsAfterRoundTwo = (await readFakeGhState(dir)).comments;
     assert.equal(commentsAfterRoundTwo.length, 2);
     assert.match(commentsAfterRoundTwo[1]?.body ?? "", /Round: 2/);
-    assert.match(commentsAfterRoundTwo[1]?.body ?? "", new RegExp(`Reviewed commit: \`${roundTwoHead}\``));
+    assert.match(
+      commentsAfterRoundTwo[1]?.body ?? "",
+      new RegExp(`Reviewed commit: \`${roundTwoHead}\``),
+    );
     assert.match(commentsAfterRoundTwo[1]?.body ?? "", /Verdict: BLOCKING/);
     assert.match(commentsAfterRoundTwo[1]?.body ?? "", /A secret is written into the packet\./);
 
@@ -302,7 +305,10 @@ describe("cli review e2e", () => {
       ),
     );
     assert.equal(blockingRoundThree.code, 0, blockingRoundThree.stderr);
-    assert.match(blockingRoundThree.stdout, /Recorded review verdict for story 11 round 3: BLOCKING/);
+    assert.match(
+      blockingRoundThree.stdout,
+      /Recorded review verdict for story 11 round 3: BLOCKING/,
+    );
     assert.equal((await readFakeGhState(dir)).comments.length, 3);
 
     await commitVerifyAndPush(dir, "changed for round four\n");

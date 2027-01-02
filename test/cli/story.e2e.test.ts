@@ -465,10 +465,7 @@ describe("cli story e2e", () => {
     assert.match(aborted.stdout, /local task branch deleted/);
     assert.match(aborted.stdout, /remote task branch deleted/);
 
-    assert.equal(
-      (await runGit(["branch", "--show-current"], dir)).stdout.trim(),
-      "release/v0.1.0",
-    );
+    assert.equal((await runGit(["branch", "--show-current"], dir)).stdout.trim(), "release/v0.1.0");
     assert.equal((await runGit(["branch", "--list", "task/*"], dir)).stdout.trim(), "");
     // Local tracking refs may remain until pruned; check the remote itself.
     const remoteHeads = await runGit(["for-each-ref", "--format=%(refname)", "refs/heads"], origin);
@@ -507,9 +504,7 @@ describe("cli story e2e", () => {
       (await runGit(["branch", "--show-current"], dirty.dir)).stdout.trim(),
       "task/1-walking-skeleton",
     );
-    const dirtyState = JSON.parse(
-      await readFile(join(dirty.dir, ".loomcode/state.json"), "utf8"),
-    );
+    const dirtyState = JSON.parse(await readFile(join(dirty.dir, ".loomcode/state.json"), "utf8"));
     assert.equal(dirtyState.activeStory.id, 1);
 
     const unpushed = await setupRepo();

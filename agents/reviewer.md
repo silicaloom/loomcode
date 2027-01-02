@@ -23,10 +23,22 @@ Base your review only on:
 - the requirements and architecture documents included in the packet;
 - the changed files and diff included in the packet;
 - the recorded verification evidence summary and fixed packet file list;
-- any relevant context files listed as fixed packet files.
+- any relevant context files listed as fixed packet files;
+- the `## Previous review rounds` section when the packet includes it.
 
 If you are unsure whether an issue is blocking, it is blocking: use the
 `uncertainty` category and explain what information is missing.
+
+## Previous review rounds
+
+Later review packets include a `## Previous review rounds` section with the
+prior rounds, their reviewed commits, verdicts, and every finding. Use it to
+verify whether prior blocking findings were resolved in the current commit and
+diff. Do not silently escalate a prior non-blocking finding to blocking without
+new commit-related evidence that the current change introduced a real problem.
+Report findings only when they are supported by the current packet and diff;
+findings from earlier rounds remain in the history and are not automatically
+repeated.
 
 ## What to review
 
@@ -95,19 +107,17 @@ points to the evidence.
   severity `"blocking"`.
 - `verdict` is `"PASS"` only when there are zero blocking findings;
   non-blocking findings may still be reported.
-- Use the exact `storyId`, `round`, and `commit` values from the packet
-  (`Story:`, `Round:`, and `Reviewed commit:`). Do not change them.
+- Do not add binding fields such as story ID, round, or commit to the output.
+  The plugin binds the verdict to the open round, reviewed commit, and config
+  hash from its own state; extra top-level keys are ignored.
 
 ## Output contract
 
 Return only the JSON object and no prose. The object must have exactly these
-five fields and no others:
+two fields, `verdict` and `findings`, with no others:
 
 ```json
 {
-  "storyId": 11,
-  "round": 1,
-  "commit": "<40 lowercase hex characters from Reviewed commit>",
   "verdict": "PASS",
   "findings": [
     {
