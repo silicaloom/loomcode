@@ -56,10 +56,23 @@ describe("plugin packaging", () => {
         /do not invoke the Skill tool/i,
         `commands/${name}.md should not rely on the Skill tool`,
       );
+      assert.match(
+        command,
+        /CLAUDE_PLUGIN_ROOT`? plugin-root placeholder.*plugin root directory/i,
+        `commands/${name}.md should explain how to resolve the plugin-root placeholder`,
+      );
+      assert.match(
+        command,
+        /resolve relative skill references against/i,
+        `commands/${name}.md should replace the skill loader base-directory context`,
+      );
       assert.doesNotMatch(
         command,
-        new RegExp(`Follow the \`loomcode:${name}\` skill`, "i"),
-        `commands/${name}.md must not ask to follow the same-named skill via the Skill tool`,
+        new RegExp(
+          `\\b(?:follow|use|invoke|launch|call)\\s+the\\s+\\S*loomcode:${name}\\S*\\s+skill\\b`,
+          "i",
+        ),
+        `commands/${name}.md must not ask to load the same-named skill via the Skill tool`,
       );
     }
   });

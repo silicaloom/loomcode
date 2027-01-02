@@ -63,6 +63,8 @@ describe("plan command and skill", () => {
     assert.match(plan, /loomcode:init/);
     assert.match(plan, /preserv|untouched/i);
     assert.match(plan, /\$\{CLAUDE_PLUGIN_ROOT\}\/skills\/init\/SKILL\.md/);
+    assert.match(plan, /do not invoke the Skill tool/i);
+    assert.match(plan, /CLAUDE_PLUGIN_ROOT` plugin-root placeholder/i);
     assert.doesNotMatch(plan, /following the `loomcode:init` skill/i);
 
     const initSkill = await read("skills/init/SKILL.md");

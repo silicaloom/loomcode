@@ -135,6 +135,13 @@ state-writing story).
   SKILL.md body, leaving the agent without the procedure. Direct reads sidestep
   that launcher deduplication; `test/plugin/packaging.test.ts` guards the
   wrapper contract.
+- Because Read returns raw Markdown, each wrapper also instructs the agent to
+  substitute the expanded plugin-root directory for any `CLAUDE_PLUGIN_ROOT`
+  placeholder in the skill text and to resolve relative skill references
+  against `${CLAUDE_PLUGIN_ROOT}/skills/<name>/`. Direct Read does not supply
+  Claude Code's skill-loader base-directory context, so the wrapper supplies
+  it; the plan skill's template references are plugin-root paths after
+  substitution.
 - The skill instructs the agent to inspect manifests, task runners, CI
   workflows and source layout, propose concrete checks with one recommendation
   per item, and wait for explicit developer confirmation before calling the

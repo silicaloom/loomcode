@@ -8,8 +8,8 @@ deterministic changes still belong to the stories that introduce them.
 
 - `commands/plan.md` is a thin human-facing command: it tells the agent to
   read `skills/plan/SKILL.md` directly with the Read tool (not via the Skill
-  tool, see `docs/design/init.md`), passes the idea to the `loomcode:plan`
-  skill, and stops after drafts for developer review.
+  tool, see `docs/design/init.md`), applies the `loomcode:plan` procedure to
+  the developer's idea, and stops after drafts for developer review.
 - `skills/plan/SKILL.md` holds the brainstorming, clarification, drafting and
   re-run procedure; `skills/plan/references/` holds the requirements, thin
   architecture and vertical backlog templates.
