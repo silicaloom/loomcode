@@ -1,7 +1,14 @@
 import { execFile } from "node:child_process";
 import { lstat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import type { GitCommit, GitPort, GitRemote, GitTag } from "../ports/git.ts";
+import type {
+  GitCommit,
+  GitPort,
+  GitRemote,
+  GitTag,
+  WorkingTreeChange,
+  WorkingTreeChangeKind,
+} from "../ports/git.ts";
 
 interface GitRunResult {
   code: number;
@@ -60,6 +67,33 @@ function failureDetail(result: GitRunResult): string {
   }
   const stdout = result.stdout.trim();
   return stdout.length > 0 ? stdout : `git exited with code ${result.code}`;
+}
+
+async function isStagedDeletion(cwd: string, relativePath: string): Promise<boolean> {
+  const status = await runGit(
+    ["status", "--porcelain=v1", "-z", "--no-renames", "--", relativePath],
+    cwd,
+  );
+  if (status.code !== 0) {
+    return false;
+  }
+  const entry = status.stdout.split("\0")[0] ?? "";
+  return entry.length >= 4 && entry.slice(0, 2) === "D " && entry[2] === " ";
+}
+
+const CONFLICT_CODES = new Set(["DD", "AU", "UD", "UA", "DU", "AA", "UU"]);
+
+function classifyWorkingTreeCode(code: string): WorkingTreeChangeKind {
+  if (CONFLICT_CODES.has(code)) {
+    return "conflicted";
+  }
+  if (code === "??" || code[0] === "A") {
+    return "untracked";
+  }
+  if (code[0] === "D" || code[1] === "D") {
+    return "deleted";
+  }
+  return "modified";
 }
 
 export class GitCli implements GitPort {
@@ -184,6 +218,32 @@ export class GitCli implements GitPort {
     return result.stdout.trim().length === 0;
   }
 
+  async getWorkingTreeChanges(cwd: string): Promise<WorkingTreeChange[]> {
+    const result = await runGit(
+      ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"],
+      cwd,
+    );
+    if (result.code !== 0) {
+      throw new Error(`git status failed: ${failureDetail(result)}`);
+    }
+    if (result.stdout.length === 0) {
+      return [];
+    }
+    const entries = result.stdout.split("\0");
+    if (entries[entries.length - 1] === "") {
+      entries.pop();
+    }
+    const changes: WorkingTreeChange[] = [];
+    for (const entry of entries) {
+      if (entry.length < 4 || entry[2] !== " ") {
+        continue;
+      }
+      const code = entry.slice(0, 2);
+      changes.push({ path: entry.slice(3), kind: classifyWorkingTreeCode(code) });
+    }
+    return changes;
+  }
+
   async isFileTracked(cwd: string, relativePath: string): Promise<boolean> {
     const result = await runGit(["ls-files", "--error-unmatch", "--", relativePath], cwd);
     if (result.code === 0) {
@@ -217,15 +277,25 @@ export class GitCli implements GitPort {
   }
 
   async commitFile(cwd: string, relativePath: string, message: string): Promise<void> {
-    const added = await runGit(["add", "--", relativePath], cwd);
+    await this.commitPaths(cwd, [relativePath], message);
+  }
+
+  async commitPaths(cwd: string, relativePaths: string[], message: string): Promise<void> {
+    const added = await runGit(["add", "-A", "--", ...relativePaths], cwd);
     if (added.code !== 0) {
-      throw new Error(`git add ${relativePath} failed: ${failureDetail(added)}`);
+      for (const relativePath of relativePaths) {
+        const single = await runGit(["add", "-A", "--", relativePath], cwd);
+        if (single.code === 0 || (await isStagedDeletion(cwd, relativePath))) {
+          continue;
+        }
+        throw new Error(`git add ${relativePaths.join(" ")} failed: ${failureDetail(single)}`);
+      }
     }
-    const committed = await runGit(["commit", "-m", message, "--", relativePath], cwd);
+    const committed = await runGit(["commit", "-m", message, "--", ...relativePaths], cwd);
     if (committed.code !== 0) {
-      const reset = await runGit(["reset", "-q", "HEAD", "--", relativePath], cwd);
+      const reset = await runGit(["reset", "-q", "HEAD", "--", ...relativePaths], cwd);
       if (reset.code !== 0) {
-        await runGit(["rm", "--cached", "-q", "--force", "--", relativePath], cwd);
+        await runGit(["rm", "--cached", "-r", "-q", "--force", "--", ...relativePaths], cwd);
       }
       throw new Error(`git commit failed: ${failureDetail(committed)}`);
     }
@@ -451,6 +521,13 @@ export class GitCli implements GitPort {
     const result = await runGit(["switch", branch], cwd);
     if (result.code !== 0) {
       throw new Error(`git switch ${branch} failed: ${failureDetail(result)}`);
+    }
+  }
+
+  async forceSwitchBranch(cwd: string, branch: string): Promise<void> {
+    const result = await runGit(["switch", "--force", branch], cwd);
+    if (result.code !== 0) {
+      throw new Error(`git switch --force ${branch} failed: ${failureDetail(result)}`);
     }
   }
 

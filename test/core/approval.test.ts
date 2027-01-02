@@ -101,7 +101,7 @@ describe("core/approval", () => {
       {
         ok: false,
         reason: "outside",
-        paths: [`${APPROVAL_FILE} `, "evil.txt", "nested/secret.txt"],
+        paths: ["evil.txt", `${APPROVAL_FILE} `, "nested/secret.txt"],
       },
     );
   });

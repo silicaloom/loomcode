@@ -3,8 +3,10 @@ import {
   APPROVAL_TARGETS,
   createApprovalRecord,
   deriveApprovalState,
+  isApprovalBundlePath,
   parseApprovalRecord,
   serializeApprovalRecord,
+  validatePendingApprovalPaths,
   type ApprovalFileState,
   type ApprovalRecord,
   type ApprovalStatus,
@@ -15,7 +17,7 @@ import { normalizeLineEndings } from "../core/hash.ts";
 import { findActiveReleaseBranch } from "../core/version.ts";
 import type { FsPort } from "../ports/fs.ts";
 import type { GitHubPort, PullRequestRef } from "../ports/github.ts";
-import type { GitPort, GitRemote } from "../ports/git.ts";
+import type { GitPort, GitRemote, WorkingTreeChange } from "../ports/git.ts";
 import { errorDetail } from "./errors.ts";
 import { resolveGitHubRepository } from "./github-remote.ts";
 import { readOptionalFile, readRequiredFile } from "./state-file.ts";
@@ -193,6 +195,8 @@ interface ApprovalBase {
   remote: GitRemote;
   repository: string;
   baseBranch: string;
+  allowlistedChanges: WorkingTreeChange[];
+  bundleMode: boolean;
 }
 
 async function resolveApprovalBase(
@@ -277,22 +281,41 @@ async function resolveApprovalBase(
     };
   }
 
-  let clean: boolean;
+  let changes: WorkingTreeChange[];
   try {
-    clean = await git.isWorkingTreeClean(root);
+    changes = await git.getWorkingTreeChanges(root);
   } catch (error) {
     return {
       ok: false,
       message: `Cannot check working tree status: ${errorDetail(error)}`,
     };
   }
-  if (!clean) {
+  const conflicted = [
+    ...new Set(
+      changes.filter((change) => change.kind === "conflicted").map((change) => change.path),
+    ),
+  ].sort();
+  if (conflicted.length > 0) {
+    return {
+      ok: false,
+      message: `Working tree has unresolved conflicts: ${conflicted.join(", ")}. Resolve them before running /loomcode:approve.`,
+    };
+  }
+  const outside = [
+    ...new Set(
+      changes.filter((change) => !isApprovalBundlePath(change.path)).map((change) => change.path),
+    ),
+  ].sort();
+  if (outside.length > 0) {
     return {
       ok: false,
       message:
-        "Working tree has uncommitted changes; commit or stash them before running /loomcode:approve.",
+        `Working tree has uncommitted or untracked changes outside the planning/init allowlist: ${outside.join(", ")}. ` +
+        "Commit, stash, or remove them before running /loomcode:approve.",
     };
   }
+  const allowlistedChanges = changes.filter((change) => isApprovalBundlePath(change.path));
+  const bundleMode = allowlistedChanges.length > 0;
 
   try {
     await git.syncBranchFromRemote(root, remote.name, baseBranch);
@@ -303,7 +326,33 @@ async function resolveApprovalBase(
     };
   }
 
-  return { ok: true, root, remote, repository, baseBranch };
+  return { ok: true, root, remote, repository, baseBranch, allowlistedChanges, bundleMode };
+}
+
+interface DraftSnapshot {
+  path: string;
+  content: string | null;
+}
+
+async function captureDraftSnapshots(
+  fs: FsPort,
+  root: string,
+  changes: WorkingTreeChange[],
+): Promise<{ ok: true; snapshots: DraftSnapshot[] } | ApprovalFailure> {
+  const snapshots: DraftSnapshot[] = [];
+  for (const change of changes) {
+    let loaded: Awaited<ReturnType<typeof readOptionalFile>>;
+    try {
+      loaded = await readOptionalFile(fs, root, change.path, "Cannot approve");
+    } catch (error) {
+      return { ok: false, message: `Cannot read ${change.path}: ${errorDetail(error)}` };
+    }
+    if (!loaded.ok) {
+      return loaded;
+    }
+    snapshots.push({ path: change.path, content: loaded.content });
+  }
+  return { ok: true, snapshots };
 }
 
 interface PreparedApprovalRecord {
@@ -312,12 +361,19 @@ interface PreparedApprovalRecord {
   serialized: string;
   recordPath: string;
   recordMatches: boolean;
+  existingRecord: string | null;
+}
+
+interface PrepareApprovalOptions {
+  allowLocalChanges: boolean;
+  changedPaths: ReadonlySet<string>;
 }
 
 async function prepareApprovalRecord(
   fs: FsPort,
   git: GitPort,
   root: string,
+  options: PrepareApprovalOptions,
 ): Promise<PreparedApprovalRecord | ApprovalFailure> {
   const contents = {} as Record<ApprovalTarget, string>;
   for (const target of APPROVAL_TARGETS) {
@@ -333,35 +389,38 @@ async function prepareApprovalRecord(
     if (!loadedTarget.ok) {
       return loadedTarget;
     }
-    let tracked: boolean;
-    try {
-      tracked = await git.isFileTracked(root, target);
-    } catch (error) {
-      return {
-        ok: false,
-        message: `Cannot check whether ${target} is tracked by Git: ${errorDetail(error)}`,
-      };
-    }
-    if (!tracked) {
-      return {
-        ok: false,
-        message: `Cannot approve: ${target} is not tracked by Git; commit it before approving.`,
-      };
-    }
-    let committedClean: boolean;
-    try {
-      committedClean = await git.isFileCommittedClean(root, target);
-    } catch (error) {
-      return {
-        ok: false,
-        message: `Cannot verify committed state of ${target}: ${errorDetail(error)}`,
-      };
-    }
-    if (!committedClean) {
-      return {
-        ok: false,
-        message: `Cannot approve: ${target} in the working tree does not match HEAD; commit or restore it before approving.`,
-      };
+    const localChangeAllowed = options.allowLocalChanges && options.changedPaths.has(target);
+    if (!localChangeAllowed) {
+      let tracked: boolean;
+      try {
+        tracked = await git.isFileTracked(root, target);
+      } catch (error) {
+        return {
+          ok: false,
+          message: `Cannot check whether ${target} is tracked by Git: ${errorDetail(error)}`,
+        };
+      }
+      if (!tracked) {
+        return {
+          ok: false,
+          message: `Cannot approve: ${target} is not tracked by Git; commit it before approving.`,
+        };
+      }
+      let committedClean: boolean;
+      try {
+        committedClean = await git.isFileCommittedClean(root, target);
+      } catch (error) {
+        return {
+          ok: false,
+          message: `Cannot verify committed state of ${target}: ${errorDetail(error)}`,
+        };
+      }
+      if (!committedClean) {
+        return {
+          ok: false,
+          message: `Cannot approve: ${target} in the working tree does not match HEAD; commit or restore it before approving.`,
+        };
+      }
     }
     contents[target] = loadedTarget.content;
   }
@@ -411,12 +470,18 @@ async function prepareApprovalRecord(
     }
   }
   const recordMatches = existing !== null && normalizeLineEndings(existing) === serialized;
-  return { ok: true, record, serialized, recordPath, recordMatches };
+  return { ok: true, record, serialized, recordPath, recordMatches, existingRecord: existing };
 }
 
 type ReconciledApprovalBranch =
   | { ok: true; status: "already-approved"; warnings: string[] }
-  | { ok: true; status: "ready"; createdLocalApprovalBranch: boolean; warnings: string[] };
+  | {
+      ok: true;
+      status: "ready";
+      createdLocalApprovalBranch: boolean;
+      reusedPendingBranch: boolean;
+      warnings: string[];
+    };
 
 async function reconcileApprovalBranch(
   git: GitPort,
@@ -424,6 +489,7 @@ async function reconcileApprovalBranch(
   remoteName: string,
   baseBranch: string,
   recordMatches: boolean,
+  hasLocalChanges: boolean,
 ): Promise<ReconciledApprovalBranch | ApprovalFailure> {
   let baseHead: string | null;
   try {
@@ -501,7 +567,21 @@ async function reconcileApprovalBranch(
     }
   }
 
-  if (recordMatches && pendingLocalBranch === null && pendingRemoteBranch === null) {
+  if (hasLocalChanges && (pendingLocalBranch !== null || pendingRemoteBranch !== null)) {
+    return {
+      ok: false,
+      message:
+        `Cannot bundle local changes while a pending approval branch exists (${APPROVAL_BRANCH}); ` +
+        "finish or delete the pending approval branch and re-run /loomcode:approve.",
+    };
+  }
+
+  if (
+    recordMatches &&
+    !hasLocalChanges &&
+    pendingLocalBranch === null &&
+    pendingRemoteBranch === null
+  ) {
     let recordCommittedClean: boolean;
     try {
       recordCommittedClean = await git.isFileCommittedClean(root, APPROVAL_FILE);
@@ -541,6 +621,7 @@ async function reconcileApprovalBranch(
     ok: true,
     status: "ready",
     createdLocalApprovalBranch: prepared.createdLocalApprovalBranch,
+    reusedPendingBranch: prepared.reusedPendingBranch,
     warnings,
   };
 }
@@ -553,8 +634,11 @@ async function preparePendingApprovalBranch(
   baseHead: string,
   pendingLocalBranch: string | null,
   pendingRemoteBranch: string | null,
-): Promise<{ ok: true; createdLocalApprovalBranch: boolean } | ApprovalFailure> {
+): Promise<
+  { ok: true; createdLocalApprovalBranch: boolean; reusedPendingBranch: boolean } | ApprovalFailure
+> {
   let createdLocalApprovalBranch = false;
+  let reusedPendingBranch = false;
   try {
     if (pendingLocalBranch !== null && pendingRemoteBranch !== null) {
       if (pendingLocalBranch === pendingRemoteBranch) {
@@ -567,6 +651,7 @@ async function preparePendingApprovalBranch(
         );
         if (invalid !== null) return { ok: false, message: invalid };
         await git.switchBranch(root, APPROVAL_BRANCH);
+        reusedPendingBranch = true;
       } else if (await git.isAncestor(root, pendingLocalBranch, pendingRemoteBranch)) {
         const invalid = await inspectPendingApprovalBranch(
           git,
@@ -611,6 +696,7 @@ async function preparePendingApprovalBranch(
           };
         }
         createdLocalApprovalBranch = true;
+        reusedPendingBranch = true;
       } else if (await git.isAncestor(root, pendingRemoteBranch, pendingLocalBranch)) {
         const invalid = await inspectPendingApprovalBranch(
           git,
@@ -621,6 +707,7 @@ async function preparePendingApprovalBranch(
         );
         if (invalid !== null) return { ok: false, message: invalid };
         await git.switchBranch(root, APPROVAL_BRANCH);
+        reusedPendingBranch = true;
       } else {
         return {
           ok: false,
@@ -639,6 +726,7 @@ async function preparePendingApprovalBranch(
       );
       if (invalid !== null) return { ok: false, message: invalid };
       await git.switchBranch(root, APPROVAL_BRANCH);
+      reusedPendingBranch = true;
     } else if (pendingRemoteBranch !== null) {
       const invalid = await inspectPendingApprovalBranch(
         git,
@@ -654,6 +742,7 @@ async function preparePendingApprovalBranch(
         `refs/remotes/${remoteName}/${APPROVAL_BRANCH}`,
       );
       createdLocalApprovalBranch = true;
+      reusedPendingBranch = true;
     } else {
       await git.createAndSwitchBranch(root, APPROVAL_BRANCH, `refs/heads/${baseBranch}`);
       createdLocalApprovalBranch = true;
@@ -664,7 +753,7 @@ async function preparePendingApprovalBranch(
       message: `Failed to prepare approval branch '${APPROVAL_BRANCH}': ${errorDetail(error)}`,
     };
   }
-  return { ok: true, createdLocalApprovalBranch };
+  return { ok: true, createdLocalApprovalBranch, reusedPendingBranch };
 }
 
 interface CommitApprovalInput {
@@ -673,6 +762,8 @@ interface CommitApprovalInput {
   recordPath: string;
   serialized: string;
   createdLocalApprovalBranch: boolean;
+  bundleMode: boolean;
+  bundledPaths: string[];
 }
 
 async function commitApprovalOnBranch(
@@ -680,13 +771,24 @@ async function commitApprovalOnBranch(
   git: GitPort,
   input: CommitApprovalInput,
 ): Promise<{ ok: true; committed: boolean; headSha: string } | ApprovalFailure> {
-  const { root, baseBranch, recordPath, serialized, createdLocalApprovalBranch } = input;
+  const {
+    root,
+    baseBranch,
+    recordPath,
+    serialized,
+    createdLocalApprovalBranch,
+    bundleMode,
+    bundledPaths,
+  } = input;
   let branchExisting: string | null = null;
   let wroteBranchRecord = false;
   let committed = false;
   let headSha: string | null;
 
   const cleanupAfterBranchFailure = async (): Promise<string> => {
+    if (bundleMode) {
+      return "";
+    }
     const problems: string[] = [];
     if (wroteBranchRecord && !committed) {
       try {
@@ -732,6 +834,13 @@ async function commitApprovalOnBranch(
       branchOperation = "write";
       await fs.writeFile(recordPath, serialized);
       wroteBranchRecord = true;
+    }
+    if (bundleMode) {
+      branchOperation = "commit";
+      const paths = [...new Set([...bundledPaths, APPROVAL_FILE])].sort();
+      await git.commitPaths(root, paths, APPROVAL_COMMIT_MESSAGE);
+      committed = true;
+    } else if (branchChanged) {
       branchOperation = "commit";
       await git.commitFile(root, APPROVAL_FILE, APPROVAL_COMMIT_MESSAGE);
       committed = true;
@@ -781,6 +890,11 @@ interface SubmitApprovalPrInput {
   serialized: string;
   committed: boolean;
   headSha: string;
+  bundleMode: boolean;
+}
+
+interface SubmitApprovalPrFailure extends ApprovalFailure {
+  pushed: boolean;
 }
 
 async function submitAndMergeApprovalPr(
@@ -788,17 +902,34 @@ async function submitAndMergeApprovalPr(
   git: GitPort,
   github: GitHubPort,
   input: SubmitApprovalPrInput,
-): Promise<{ ok: true; prUrl: string } | ApprovalFailure> {
-  const { root, remoteName, repository, baseBranch, recordPath, serialized, committed, headSha } =
-    input;
+): Promise<{ ok: true; prUrl: string } | SubmitApprovalPrFailure> {
+  const {
+    root,
+    remoteName,
+    repository,
+    baseBranch,
+    recordPath,
+    serialized,
+    committed,
+    headSha,
+    bundleMode,
+  } = input;
   try {
     await git.pushBranch(root, remoteName, APPROVAL_BRANCH);
   } catch (error) {
+    if (bundleMode) {
+      return {
+        ok: false,
+        pushed: false,
+        message: `Failed to push approval branch ${APPROVAL_BRANCH} to ${remoteName}: ${errorDetail(error)}`,
+      };
+    }
     const prefix = committed
       ? `Approval was committed locally on ${APPROVAL_BRANCH} but pushing it to ${remoteName} failed`
       : `Failed to push approval branch ${APPROVAL_BRANCH} to ${remoteName}`;
     return {
       ok: false,
+      pushed: false,
       message: `${prefix}: ${errorDetail(error)}. Re-run /loomcode:approve to retry the push.`,
     };
   }
@@ -813,6 +944,7 @@ async function submitAndMergeApprovalPr(
   } catch (error) {
     return {
       ok: false,
+      pushed: true,
       message: `Approval branch ${APPROVAL_BRANCH} was pushed but querying pull requests failed: ${errorDetail(error)}`,
     };
   }
@@ -828,7 +960,23 @@ async function submitAndMergeApprovalPr(
     } catch (error) {
       return {
         ok: false,
+        pushed: true,
         message: `Approval branch ${APPROVAL_BRANCH} was pushed but opening a pull request failed: ${errorDetail(error)}. Re-run /loomcode:approve to retry.`,
+      };
+    }
+  } else {
+    try {
+      await github.updatePullRequest(root, {
+        repository,
+        number: pullRequest.number,
+        title: APPROVAL_PR_TITLE,
+        body: APPROVAL_PR_BODY,
+      });
+    } catch (error) {
+      return {
+        ok: false,
+        pushed: true,
+        message: `Approval branch ${APPROVAL_BRANCH} was pushed but updating pull request failed: ${errorDetail(error)}`,
       };
     }
   }
@@ -842,6 +990,7 @@ async function submitAndMergeApprovalPr(
   } catch (error) {
     return {
       ok: false,
+      pushed: true,
       message: `Approval pull request ${pullRequest.url} was not merged: ${errorDetail(error)}. Merge it or resolve the branch protection issue, then re-run /loomcode:approve to retry.`,
     };
   }
@@ -851,6 +1000,7 @@ async function submitAndMergeApprovalPr(
   } catch (error) {
     return {
       ok: false,
+      pushed: true,
       message: `Approval pull request ${pullRequest.url} was merged, but fetching ${remoteName} failed: ${errorDetail(error)}. Re-run /loomcode:approve to sync ${baseBranch}.`,
     };
   }
@@ -859,6 +1009,7 @@ async function submitAndMergeApprovalPr(
   } catch (error) {
     return {
       ok: false,
+      pushed: true,
       message: `Approval pull request ${pullRequest.url} was merged, but updating local ${baseBranch} failed: ${errorDetail(error)}. Re-run /loomcode:approve to retry.`,
     };
   }
@@ -874,6 +1025,7 @@ async function submitAndMergeApprovalPr(
   if (landedError !== null) {
     return {
       ok: false,
+      pushed: true,
       message: `Approval pull request ${pullRequest.url} was merged, but ${landedError}. Inspect the merge on ${baseBranch} and re-run /loomcode:approve.`,
     };
   }
@@ -919,16 +1071,86 @@ async function cleanupMergedApprovalBranches(
   }
 }
 
+interface BundleRollbackInput {
+  root: string;
+  baseBranch: string;
+  recordPath: string;
+  snapshots: DraftSnapshot[];
+  baseRecordContent: string | null;
+  deleteBranch: boolean;
+}
+
+async function rollbackBundledApproval(
+  fs: FsPort,
+  git: GitPort,
+  input: BundleRollbackInput,
+): Promise<string> {
+  const { root, baseBranch, recordPath, snapshots, baseRecordContent, deleteBranch } = input;
+  const problems: string[] = [];
+  let switched = false;
+  try {
+    await git.forceSwitchBranch(root, baseBranch);
+    switched = true;
+  } catch (error) {
+    problems.push(`returning to ${baseBranch} failed: ${errorDetail(error)}`);
+  }
+  for (const snapshot of snapshots) {
+    try {
+      const fullPath = `${root}/${snapshot.path}`;
+      if (snapshot.content === null) {
+        await fs.remove(fullPath);
+      } else {
+        const slash = snapshot.path.lastIndexOf("/");
+        if (slash !== -1) {
+          await fs.mkdir(`${root}/${snapshot.path.slice(0, slash)}`);
+        }
+        await fs.writeFile(fullPath, snapshot.content);
+      }
+    } catch (error) {
+      problems.push(`restoring ${snapshot.path} failed: ${errorDetail(error)}`);
+    }
+  }
+  try {
+    if (baseRecordContent === null) {
+      await fs.remove(recordPath);
+    } else {
+      await fs.writeFile(recordPath, baseRecordContent);
+    }
+  } catch (error) {
+    problems.push(`restoring ${APPROVAL_FILE} failed: ${errorDetail(error)}`);
+  }
+  if (deleteBranch && switched) {
+    try {
+      await git.deleteLocalBranch(root, APPROVAL_BRANCH);
+    } catch (error) {
+      problems.push(`deleting local ${APPROVAL_BRANCH} failed: ${errorDetail(error)}`);
+    }
+  }
+  return problems.length === 0 ? "" : ` Rollback issues: ${problems.join("; ")}.`;
+}
+
 export async function approveProject(deps: ApproveDeps, cwd: string): Promise<ApproveResult> {
   const { fs, git, github } = deps;
 
   const base = await resolveApprovalBase(git, cwd);
   if (!base.ok) return base;
-  const { root, remote, repository, baseBranch } = base;
+  const { root, remote, repository, baseBranch, allowlistedChanges, bundleMode } = base;
 
-  const preparedRecord = await prepareApprovalRecord(fs, git, root);
+  let snapshots: DraftSnapshot[] = [];
+  if (bundleMode) {
+    const captured = await captureDraftSnapshots(fs, root, allowlistedChanges);
+    if (!captured.ok) return captured;
+    snapshots = captured.snapshots;
+  }
+
+  const preparedRecord = await prepareApprovalRecord(fs, git, root, {
+    allowLocalChanges: bundleMode,
+    changedPaths: new Set(allowlistedChanges.map((change) => change.path)),
+  });
   if (!preparedRecord.ok) return preparedRecord;
-  const { record, serialized, recordPath, recordMatches } = preparedRecord;
+  let { record, serialized } = preparedRecord;
+  const { recordPath, recordMatches } = preparedRecord;
+  const baseRecordContent = preparedRecord.existingRecord;
 
   const branchState = await reconcileApprovalBranch(
     git,
@@ -936,6 +1158,7 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
     remote.name,
     baseBranch,
     recordMatches,
+    bundleMode,
   );
   if (!branchState.ok) return branchState;
   const { warnings } = branchState;
@@ -955,14 +1178,54 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
     };
   }
 
+  if (branchState.reusedPendingBranch) {
+    const recomputed = await prepareApprovalRecord(fs, git, root, {
+      allowLocalChanges: false,
+      changedPaths: new Set<string>(),
+    });
+    if (!recomputed.ok) {
+      const switchBackError = await returnToBaseBranch(git, root, baseBranch);
+      return {
+        ok: false,
+        message:
+          recomputed.message +
+          (switchBackError === null
+            ? ""
+            : ` Returning to ${baseBranch} failed: ${switchBackError}.`),
+      };
+    }
+    record = recomputed.record;
+    serialized = recomputed.serialized;
+  }
+
+  const rollback = async (): Promise<string> =>
+    bundleMode
+      ? rollbackBundledApproval(fs, git, {
+          root,
+          baseBranch,
+          recordPath,
+          snapshots,
+          baseRecordContent,
+          deleteBranch: branchState.createdLocalApprovalBranch,
+        })
+      : "";
+
   const branchCommit = await commitApprovalOnBranch(fs, git, {
     root,
     baseBranch,
     recordPath,
     serialized,
     createdLocalApprovalBranch: branchState.createdLocalApprovalBranch,
+    bundleMode,
+    bundledPaths: allowlistedChanges.map((change) => change.path),
   });
-  if (!branchCommit.ok) return branchCommit;
+  if (!branchCommit.ok) {
+    if (bundleMode) {
+      const rollbackProblems = await rollback();
+      return { ok: false, message: branchCommit.message + rollbackProblems };
+    }
+    return branchCommit;
+  }
 
   const submitted = await submitAndMergeApprovalPr(fs, git, github, {
     root,
@@ -973,8 +1236,15 @@ export async function approveProject(deps: ApproveDeps, cwd: string): Promise<Ap
     serialized,
     committed: branchCommit.committed,
     headSha: branchCommit.headSha,
+    bundleMode,
   });
-  if (!submitted.ok) return submitted;
+  if (!submitted.ok) {
+    if (bundleMode && !submitted.pushed) {
+      const rollbackProblems = await rollback();
+      return { ok: false, message: submitted.message + rollbackProblems };
+    }
+    return submitted;
+  }
 
   await cleanupMergedApprovalBranches(git, root, remote.name, warnings);
 
@@ -1053,12 +1323,12 @@ async function inspectPendingApprovalBranch(
   } catch (error) {
     return `Cannot inspect pending ${label} before merging: ${errorDetail(error)}`;
   }
-  const unexpected = paths.filter((path) => path !== APPROVAL_FILE).sort();
-  if (unexpected.length > 0) {
-    return `Refusing to merge pending ${label}: it contains changes outside ${APPROVAL_FILE} (${unexpected.join(", ")}). Delete the pending approval branch or restore it to only ${APPROVAL_FILE}, then re-run /loomcode:approve.`;
-  }
-  if (!paths.includes(APPROVAL_FILE)) {
-    return `Refusing to merge pending ${label}: it does not change ${APPROVAL_FILE}. Delete the pending approval branch and re-run /loomcode:approve.`;
+  const validation = validatePendingApprovalPaths(paths);
+  if (!validation.ok) {
+    if (validation.reason === "empty") {
+      return `Refusing to merge pending ${label}: it does not change any allowlisted path or ${APPROVAL_FILE}. Delete the pending approval branch and re-run /loomcode:approve.`;
+    }
+    return `Refusing to merge pending ${label}: it contains changes outside the approval allowlist (${validation.paths.join(", ")}). Delete the pending approval branch or restore it to allowlisted changes and ${APPROVAL_FILE}, then re-run /loomcode:approve.`;
   }
   return null;
 }

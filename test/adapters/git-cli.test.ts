@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
-import { chmod, mkdir, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { GitCli } from "../../src/adapters/git-cli.ts";
 import { initGitRepo, makeTempDir, removeTempDir, runGit } from "../helpers/temp.ts";
@@ -169,8 +169,7 @@ describe("adapters/git-cli", () => {
     await writeFile(join(dir, "tracked.txt"), "modified\n");
     await writeFile(join(dir, "staged.txt"), "staged\n");
     assert.equal((await runGit(["add", "staged.txt"], dir)).code, 0);
-    await writeFile(join(dir, "deleted.txt"), "");
-    assert.equal((await runGit(["rm", "-q", "deleted.txt"], dir)).code, 0);
+    await rm(join(dir, "deleted.txt"));
     await writeFile(join(dir, "untracked.txt"), "untracked\n");
     await writeFile(join(dir, "a b.txt"), "spaced\n");
 
@@ -182,7 +181,10 @@ describe("adapters/git-cli", () => {
     assert.equal(byPath.get("deleted.txt"), "deleted");
     assert.equal(byPath.get("untracked.txt"), "untracked");
     assert.equal(byPath.get("a b.txt"), "untracked");
-    assert.equal(changes.some((change) => change.path === "file.txt"), false);
+    assert.equal(
+      changes.some((change) => change.path === "file.txt"),
+      false,
+    );
 
     await assert.rejects(new GitCli().getWorkingTreeChanges(join(dir, "missing")));
   });
@@ -221,11 +223,7 @@ describe("adapters/git-cli", () => {
     await writeFile(join(dir, "outside.txt"), "leave me too\n");
 
     const git = new GitCli();
-    await git.commitPaths(
-      dir,
-      ["file.txt", "deleted.txt", "new file.txt"],
-      "chore: commit bundle",
-    );
+    await git.commitPaths(dir, ["file.txt", "deleted.txt", "new file.txt"], "chore: commit bundle");
     const committed = await runGit(["show", "--name-only", "--format=%s", "HEAD"], dir);
     assert.match(committed.stdout, /chore: commit bundle/);
     assert.match(committed.stdout, /file\.txt/);
@@ -234,7 +232,7 @@ describe("adapters/git-cli", () => {
     assert.doesNotMatch(committed.stdout, /untouched\.txt/);
     assert.doesNotMatch(committed.stdout, /outside\.txt/);
     const status = (await runGit(["status", "--porcelain"], dir)).stdout;
-    assert.match(status, /^A  untouched\.txt$/m);
+    assert.match(status, /^A {2}untouched\.txt$/m);
     assert.match(status, /^\?\? outside\.txt$/m);
   });
 

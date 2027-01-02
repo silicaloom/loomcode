@@ -986,10 +986,7 @@ describe("app/approve", () => {
     const remoteResult = await approveProject(remoteOnly.deps, ROOT);
     assert.equal(remoteResult.ok, false);
     if (remoteResult.ok) return;
-    assert.match(
-      remoteResult.message,
-      /changes outside the approval allowlist \(evil\.txt\)/,
-    );
+    assert.match(remoteResult.message, /changes outside the approval allowlist \(evil\.txt\)/);
     assert.equal(remoteOnly.git.calls.createAndSwitchBranch.length, 0);
     assert.equal(remoteOnly.git.calls.commitFile.length, 0);
     assert.equal(remoteOnly.git.calls.pushBranch.length, 0);
@@ -1383,20 +1380,18 @@ describe("app/approve", () => {
     assert.equal(result.merged, true);
     assert.equal(result.baseBranch, "release/v0.1.0");
     assert.equal(result.prUrl, "https://github.com/acme/demo/pull/1");
-    assert.equal(fs.file(`${ROOT}/${APPROVAL_FILE}`), expectedRecordText({
-      "docs/requirements.md": "# Requirements edited\n",
-    }));
+    assert.equal(
+      fs.file(`${ROOT}/${APPROVAL_FILE}`),
+      expectedRecordText({
+        "docs/requirements.md": "# Requirements edited\n",
+      }),
+    );
 
     assert.equal(git.calls.commitFile.length, 0);
     assert.deepEqual(git.calls.commitPaths, [
       {
         cwd: ROOT,
-        paths: [
-          ".claude/settings.json",
-          "docs/backlog.md",
-          "docs/requirements.md",
-          APPROVAL_FILE,
-        ],
+        paths: [".claude/settings.json", "docs/backlog.md", "docs/requirements.md", APPROVAL_FILE],
         message: "chore: record LoomCode approval",
       },
     ]);
@@ -1419,13 +1414,13 @@ describe("app/approve", () => {
     const result = await approveProject(deps, ROOT);
     assert.equal(result.ok, true);
     if (!result.ok) return;
-    assert.equal(fs.file(`${ROOT}/${APPROVAL_FILE}`), expectedRecordText({
-      "docs/requirements.md": "# New requirements\n",
-    }));
-    assert.deepEqual(git.calls.commitPaths[0]?.paths, [
-      "docs/requirements.md",
-      APPROVAL_FILE,
-    ]);
+    assert.equal(
+      fs.file(`${ROOT}/${APPROVAL_FILE}`),
+      expectedRecordText({
+        "docs/requirements.md": "# New requirements\n",
+      }),
+    );
+    assert.deepEqual(git.calls.commitPaths[0]?.paths, ["docs/requirements.md", APPROVAL_FILE]);
   });
 
   it("bundles allowlisted changes even when the record already matches", async () => {
@@ -1544,9 +1539,7 @@ describe("app/approve", () => {
     if (result.ok) return;
     assert.match(result.message, /push|rejected/i);
     assert.equal(git.calls.commitPaths.length, 1);
-    assert.deepEqual(git.calls.forceSwitchBranch, [
-      { cwd: ROOT, branch: "release/v0.1.0" },
-    ]);
+    assert.deepEqual(git.calls.forceSwitchBranch, [{ cwd: ROOT, branch: "release/v0.1.0" }]);
     assert.equal(git.currentBranch, "release/v0.1.0");
     assert.equal(git.refs.has(`refs/heads/${APPROVAL_BRANCH}`), false);
     assert.equal(git.calls.deleteLocalBranch.length, 1);
@@ -1568,10 +1561,7 @@ describe("app/approve", () => {
     assert.match(commitResult.message, /Failed to commit.*commit failed/);
     assert.equal(commitFailure.git.currentBranch, "release/v0.1.0");
     assert.equal(commitFailure.git.refs.has(`refs/heads/${APPROVAL_BRANCH}`), false);
-    assert.equal(
-      commitFailure.fs.file(`${ROOT}/docs/requirements.md`),
-      "# Requirements edited\n",
-    );
+    assert.equal(commitFailure.fs.file(`${ROOT}/docs/requirements.md`), "# Requirements edited\n");
 
     const switchFailure = setup({
       contents: { "docs/requirements.md": "# Requirements edited\n" },
@@ -1584,10 +1574,7 @@ describe("app/approve", () => {
     if (switchResult.ok) return;
     assert.match(switchResult.message, /Failed to prepare approval branch.*switch failed/);
     assert.equal(switchFailure.git.refs.has(`refs/heads/${APPROVAL_BRANCH}`), false);
-    assert.equal(
-      switchFailure.fs.file(`${ROOT}/docs/requirements.md`),
-      "# Requirements edited\n",
-    );
+    assert.equal(switchFailure.fs.file(`${ROOT}/docs/requirements.md`), "# Requirements edited\n");
   });
 
   it("rejects bundling local changes alongside a pending approval branch", async () => {
@@ -1603,7 +1590,10 @@ describe("app/approve", () => {
       const result = await approveProject(deps, ROOT);
       assert.equal(result.ok, false);
       if (result.ok) continue;
-      assert.match(result.message, /pending approval branch.*local changes|local changes.*pending/i);
+      assert.match(
+        result.message,
+        /pending approval branch.*local changes|local changes.*pending/i,
+      );
       assert.equal(git.calls.createAndSwitchBranch.length, 0);
       assert.equal(git.calls.switchBranch.length, 0);
       assert.equal(git.calls.commitFile.length, 0);
@@ -1648,9 +1638,12 @@ describe("app/approve", () => {
     assert.equal(github.calls.mergePullRequest.length, 2);
     assert.equal(git.refs.has(`refs/heads/${APPROVAL_BRANCH}`), false);
     assert.equal(git.refs.has(`refs/remotes/origin/${APPROVAL_BRANCH}`), false);
-    assert.equal(fs.file(`${ROOT}/${APPROVAL_FILE}`), expectedRecordText({
-      "docs/requirements.md": "# Requirements edited\n",
-    }));
+    assert.equal(
+      fs.file(`${ROOT}/${APPROVAL_FILE}`),
+      expectedRecordText({
+        "docs/requirements.md": "# Requirements edited\n",
+      }),
+    );
   });
 
   it("fails closed when new local allowlisted edits appear alongside a pending approval branch", async () => {
@@ -1686,7 +1679,10 @@ describe("app/approve", () => {
     if (!result.ok) return;
     assert.equal(result.merged, true);
     assert.equal(git.calls.commitFile.length, 1);
-    assert.equal(git.calls.createAndSwitchBranch[0]?.startRef, "refs/remotes/origin/loomcode/approval");
+    assert.equal(
+      git.calls.createAndSwitchBranch[0]?.startRef,
+      "refs/remotes/origin/loomcode/approval",
+    );
   });
 
   it("reports pull request update failures after pushing", async () => {

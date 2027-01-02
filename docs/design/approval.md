@@ -43,14 +43,14 @@ one-step approval bundling of allowlisted local planning/config/init changes.
   `docs/backlog.md`, `loomcode.config.json`, `.gitignore`, and
   `.claude/settings.json`), `isApprovalBundlePath`, and
   `validatePendingApprovalPaths`. The allowlist is an exact path match (no
-  nested paths, case variants, or whitespace variants). Pending approval
-  branches are valid when their changed-path set is non-empty and every path
-  is in the allowlist or is `loomcode.approvals.json`; a subset does not have
-  to include `loomcode.approvals.json`, but any extra path (including an
-  empty diff) fails closed with the sorted outside paths.
+  nested paths, case variants, or whitespace variants). A pending approval
+  branch is valid when its changed-path set is non-empty and every path is in
+  the allowlist or is `loomcode.approvals.json`; a subset does not have to
+  include `loomcode.approvals.json`, but any extra path (including an empty
+  diff) fails closed with the sorted outside paths.
 - `resolveApprovalBase` replaces the clean-only precondition with a working
   tree inspection through `GitPort.getWorkingTreeChanges` (`git status
-  --porcelain=v1 -z --untracked-files=all --no-renames` parsed by NUL so
+--porcelain=v1 -z --untracked-files=all --no-renames` parsed by NUL so
   whitespace paths and deletions are exact). Conflicts, and any changed or
   non-ignored untracked path outside the allowlist, fail closed before the
   base sync, branch creation, or any file write. Ignored files outside the
@@ -74,12 +74,12 @@ one-step approval bundling of allowlisted local planning/config/init changes.
   written, and a single `commitPaths` commit stages and commits the sorted
   union of the local allowlisted changed paths and
   `loomcode.approvals.json` (`git add -A -- <paths>` then `git commit --
-  <paths>`; a commit failure unstages only those paths and leaves the
+<paths>`; a commit failure unstages only those paths and leaves the
   worktree intact). The existing early already-approved return is skipped
   whenever allowlisted local changes exist, even if the record bytes already
-  match. A pending local or remote unmerged `loomcode/approval` branch alongside
-  any local allowlisted change fails closed before switching branches, so a
-  retry cannot mix new drafts with a pending approval commit.
+  match. Any local allowlisted change alongside a pending approval branch
+  (local or remote, unmerged `loomcode/approval`) fails closed before switching
+  branches, so a retry cannot mix new drafts with a pending approval commit.
 - Bundle rollback for any failure before push completes force-switches back to
   the active base branch (`GitPort.forceSwitchBranch`, `git switch --force`),
   restores every snapshotted draft (writing regular files after ensuring the
@@ -159,7 +159,7 @@ one-step approval bundling of allowlisted local planning/config/init changes.
   active base branch, pushes `loomcode/approval` to the selected remote, finds
   an existing open pull request for `loomcode/approval -> <base branch>` and
   updates it (`updatePullRequest`) or creates one (`chore: record LoomCode
-  approval`), and merges it with an explicit merge commit matched to the exact
+approval`), and merges it with an explicit merge commit matched to the exact
   approval branch head SHA (`gh pr merge --merge --match-head-commit`), all
   scoped to the selected repository with `--repo`. Before reusing or merging
   any pending local or remote `loomcode/approval` branch, approve inspects
