@@ -133,6 +133,20 @@ describe("plan command and skill", () => {
     assert.match(skill, /stale/i);
   });
 
+  it("documents that docs/backlog.md is not approval-locked and can change without re-approval", async () => {
+    const skill = await read("skills/plan/SKILL.md");
+    assert.match(skill, /three locked files/i);
+    assert.match(skill, /docs\/backlog\.md` is not approval-locked/i);
+    assert.match(skill, /editing or splitting stories there does not make approval stale/i);
+    assert.match(skill, /Editing only `docs\/backlog\.md` does not invalidate approval/i);
+    assert.match(skill, /docs\/\*` PR/i);
+
+    const backlog = await read("skills/plan/references/backlog-template.md");
+    assert.match(backlog, /docs\/backlog\.md` is not approval-locked/i);
+    assert.match(backlog, /developer-merged `docs\/\*` PR/i);
+    assert.match(backlog, /without invalidating approval/i);
+  });
+
   it("handles unapproved revisions and approved requirements changes", async () => {
     const skill = await read("skills/plan/SKILL.md");
     assert.match(skill, /re-run|re-running/i);

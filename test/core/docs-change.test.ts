@@ -103,16 +103,18 @@ describe("core/docs-change", () => {
     }
   });
 
-  it("detects touched approval-locked planning documents", () => {
+  it("detects touched approval-locked planning documents but ignores docs/backlog.md", () => {
     assert.deepEqual(
       approvalLockedDocsTouched([
         "docs/backlog.md",
         "docs/design/pr.md",
         "docs/requirements.md",
-        "docs/backlog.md",
+        "docs/architecture.md",
+        "docs/requirements.md",
       ]),
-      ["docs/backlog.md", "docs/requirements.md"],
+      ["docs/architecture.md", "docs/requirements.md"],
     );
+    assert.deepEqual(approvalLockedDocsTouched(["docs/backlog.md", "README.md"]), []);
     assert.deepEqual(approvalLockedDocsTouched(["README.md", "docs/design/push.md"]), []);
   });
 
@@ -159,25 +161,36 @@ describe("core/docs-change", () => {
     assert.equal(body.includes("/loomcode:approve"), false);
   });
 
-  it("includes approval impact only when planning docs are touched", () => {
+  it("includes approval impact only when approval-locked planning docs are touched", () => {
     const body = renderDocsPullRequestBody([
       "docs/design/guide.md",
       "docs/requirements.md",
+      "docs/architecture.md",
       "docs/backlog.md",
     ]);
     assert.ok(body.includes("## Approval impact"));
-    assert.ok(body.includes("- `docs/backlog.md`"));
-    assert.ok(body.includes("- `docs/requirements.md`"));
-    assert.match(body, /stale/i);
-    assert.ok(body.includes("/loomcode:approve"));
+    const impact = body.slice(body.indexOf("## Approval impact"));
+    assert.ok(impact.includes("- `docs/requirements.md`"));
+    assert.ok(impact.includes("- `docs/architecture.md`"));
+    assert.equal(impact.includes("docs/backlog.md"), false);
+    assert.match(impact, /stale/i);
+    assert.ok(impact.includes("/loomcode:approve"));
     assert.equal(
       body,
       renderDocsPullRequestBody([
         "docs/backlog.md",
+        "docs/architecture.md",
         "docs/requirements.md",
         "docs/design/guide.md",
       ]),
     );
+  });
+
+  it("does not include approval impact for a docs/backlog.md-only change", () => {
+    const body = renderDocsPullRequestBody(["docs/backlog.md", "docs/design/guide.md"]);
+    assert.ok(body.includes("- `docs/backlog.md`"));
+    assert.equal(body.includes("## Approval impact"), false);
+    assert.equal(body.includes("/loomcode:approve"), false);
   });
 
   it("renders paths with backticks safely and rejects invalid paths", () => {

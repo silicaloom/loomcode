@@ -14,7 +14,7 @@ Stories are ordered, vertical, and each delivers one observable result the devel
 - Each story has one primary scenario, observable acceptance criteria, requirement references, and fits one focused PR.
 - For a greenfield project (no manifests, runners, or runnable toolchain), the Walking Skeleton story explicitly includes scaffolding the minimal toolchain with developer confirmation and recording the confirmed check commands through the LoomCode CLI `init` command before its red-test step (R2.2). Never invent check commands.
 - For a project with an existing toolchain, build the Walking Skeleton on that toolchain.
-- Do not add approval status fields to this document; approval state is recorded separately in `loomcode.approvals.json`.
+- Do not add approval status fields to this document; approval state is recorded separately in `loomcode.approvals.json`. `docs/backlog.md` is not approval-locked and can be refined or split through a developer-merged `docs/*` PR without invalidating approval.
 
 ## Story template
 

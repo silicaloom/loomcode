@@ -599,19 +599,42 @@ describe("cli pr docs e2e", () => {
   it("warns when a docs pull request touches approval-locked planning docs", async () => {
     const { dir } = await setupDocsRepo();
     await commitFile(dir, "docs/requirements.md", "# Requirements\n\nUpdated.\n");
+    await commitFile(dir, "docs/architecture.md", "# Architecture\n\nUpdated.\n");
+    await commitFile(dir, "docs/backlog.md", "# Backlog\n\nUpdated.\n");
     assert.equal((await runCli(dir, "push")).code, 0);
 
     const result = await runCli(dir, "pr", "--docs");
     assert.equal(result.code, 0, result.stderr);
     assert.match(result.stdout, /warning:/i);
     assert.match(result.stdout, /approval-locked planning document/i);
+    assert.match(result.stdout, /docs\/requirements\.md/);
+    assert.match(result.stdout, /docs\/architecture\.md/);
+    assert.equal(result.stdout.includes("docs/backlog.md"), false);
     assert.match(result.stdout, /stale/i);
     assert.match(result.stdout, /\/loomcode:approve/);
     const state = await readFakeState(dir);
     const body = state.pullRequests[0]?.body ?? "";
     assert.ok(body.includes("## Approval impact"));
-    assert.ok(body.includes("- `docs/requirements.md`"));
-    assert.ok(body.includes("/loomcode:approve"));
+    const impact = body.slice(body.indexOf("## Approval impact"));
+    assert.ok(impact.includes("- `docs/requirements.md`"));
+    assert.ok(impact.includes("- `docs/architecture.md`"));
+    assert.equal(impact.includes("docs/backlog.md"), false);
+    assert.ok(impact.includes("/loomcode:approve"));
+  });
+
+  it("does not warn when a docs pull request touches only docs/backlog.md", async () => {
+    const { dir } = await setupDocsRepo();
+    await commitFile(dir, "docs/backlog.md", "# Backlog\n\nUpdated.\n");
+    assert.equal((await runCli(dir, "push")).code, 0);
+
+    const result = await runCli(dir, "pr", "--docs");
+    assert.equal(result.code, 0, result.stderr);
+    assert.doesNotMatch(result.stdout, /warning:/i);
+    const state = await readFakeState(dir);
+    const body = state.pullRequests[0]?.body ?? "";
+    assert.ok(body.includes("- `docs/backlog.md`"));
+    assert.equal(body.includes("## Approval impact"), false);
+    assert.equal(body.includes("/loomcode:approve"), false);
   });
 
   it("rejects non-doc paths and executable Markdown before calling GitHub", async () => {

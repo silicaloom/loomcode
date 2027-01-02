@@ -11,6 +11,7 @@ import {
   type ApprovalTarget,
 } from "../../src/core/approval.ts";
 import { createDefaultConfig, serializeConfig } from "../../src/core/config.ts";
+import { sha256NormalizedHex } from "../../src/core/hash.ts";
 import { installFakeGh } from "../helpers/fake-gh-install.ts";
 import { makeTempDir, removeTempDir, runGit, runProcess } from "../helpers/temp.ts";
 
@@ -20,7 +21,6 @@ const cliPath = join(repoRoot, "src/cli.ts");
 const CONTENTS: Record<ApprovalTarget, string> = {
   "docs/requirements.md": "# Requirements\n",
   "docs/architecture.md": "# Architecture\n",
-  "docs/backlog.md": "# Backlog\n",
   "loomcode.config.json": serializeConfig(createDefaultConfig()),
 };
 
@@ -117,7 +117,7 @@ describe("cli approve e2e", () => {
     );
 
     const approval = await readApproval(dir);
-    assert.equal(Object.keys(approval.files).length, 4);
+    assert.equal(Object.keys(approval.files).length, 3);
     assert.equal((await runGit(["status", "--porcelain"], dir)).stdout, "");
     const commit = await runGit(["log", "-1", "--format=%s"], dir);
     assert.equal(commit.stdout.trim(), "Merge pull request #1 from loomcode/approval");
@@ -177,6 +177,32 @@ describe("cli approve e2e", () => {
     assert.equal(second.code, 0, second.stderr);
     const updated = await readApproval(dir);
     assert.notEqual(updated.files["docs/requirements.md"], first.files["docs/requirements.md"]);
+    assert.equal((await runCli(dir, "approval-status")).code, 0);
+  });
+
+  it("fails closed on a legacy four-key record and replaces it cleanly with the three-key format", async () => {
+    const { dir } = await setupRepo();
+    const legacyFiles = {
+      ...createApprovalRecord(CONTENTS).files,
+      "docs/backlog.md": sha256NormalizedHex("# Backlog\n"),
+    };
+    const legacyText = `${JSON.stringify({ schemaVersion: 1, files: legacyFiles }, null, 2)}\n`;
+    await writeFile(join(dir, APPROVAL_FILE), legacyText);
+    assert.equal((await runGit(["add", APPROVAL_FILE], dir)).code, 0);
+    assert.equal((await runGit(["commit", "-q", "-m", "legacy approval"], dir)).code, 0);
+    assert.equal((await runGit(["push", "-q", "origin", "main"], dir)).code, 0);
+
+    const status = await runCli(dir, "approval-status");
+    assert.equal(status.code, 1);
+    assert.match(
+      status.stderr,
+      /invalid loomcode\.approvals\.json.*unknown path\(s\): docs\/backlog\.md/i,
+    );
+
+    const approved = await runCli(dir, "approve");
+    assert.equal(approved.code, 0, approved.stderr);
+    const record = await readApproval(dir);
+    assert.deepEqual(Object.keys(record.files), [...APPROVAL_TARGETS]);
     assert.equal((await runCli(dir, "approval-status")).code, 0);
   });
 
@@ -519,15 +545,15 @@ describe("cli approve e2e", () => {
 
   it("fails closed when an approval target is ignored and untracked", async () => {
     const { dir } = await setupRepo();
-    assert.equal((await runGit(["rm", "--cached", "-q", "docs/backlog.md"], dir)).code, 0);
-    await writeFile(join(dir, ".gitignore"), "docs/backlog.md\n");
+    assert.equal((await runGit(["rm", "--cached", "-q", "docs/requirements.md"], dir)).code, 0);
+    await writeFile(join(dir, ".gitignore"), "docs/requirements.md\n");
     assert.equal((await runGit(["add", ".gitignore"], dir)).code, 0);
-    assert.equal((await runGit(["commit", "-q", "-m", "stop tracking backlog"], dir)).code, 0);
+    assert.equal((await runGit(["commit", "-q", "-m", "stop tracking requirements"], dir)).code, 0);
     assert.equal((await runGit(["push", "-q", "origin", "main"], dir)).code, 0);
 
     const result = await runCli(dir, "approve");
     assert.equal(result.code, 1);
-    assert.match(result.stderr, /docs\/backlog\.md.*not tracked/i);
+    assert.match(result.stderr, /docs\/requirements\.md.*not tracked/i);
     assert.equal(await readApprovalMissing(dir), true);
     assert.equal((await runGit(["status", "--porcelain"], dir)).stdout, "");
   });

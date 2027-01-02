@@ -89,7 +89,6 @@ async function setupRepo(
     const contents: Record<ApprovalTarget, string> = {
       "docs/requirements.md": "# Requirements\n",
       "docs/architecture.md": "# Architecture\n",
-      "docs/backlog.md": "# Backlog\n",
       "loomcode.config.json": configJson(secretScan),
     };
     for (const target of Object.keys(contents) as ApprovalTarget[]) {
@@ -261,7 +260,6 @@ describe("cli push e2e", () => {
     const contents: Record<ApprovalTarget, string> = {
       "docs/requirements.md": "# Requirements\n",
       "docs/architecture.md": "# Architecture\n",
-      "docs/backlog.md": "# Backlog\n",
       "loomcode.config.json": emptyConfig,
     };
     for (const target of Object.keys(contents) as ApprovalTarget[]) {
@@ -339,7 +337,6 @@ async function setupDocsRepo(
     const contents: Record<ApprovalTarget, string> = {
       "docs/requirements.md": "# Requirements\n",
       "docs/architecture.md": "# Architecture\n",
-      "docs/backlog.md": "# Backlog\n",
       "loomcode.config.json": configJson(secretScan),
     };
     for (const target of Object.keys(contents) as ApprovalTarget[]) {
@@ -484,6 +481,16 @@ describe("cli push docs branches e2e", () => {
     assert.equal(result.code, 0, result.stderr);
     assert.match(result.stdout, /secret scan: disabled \(loomcode\.config\.json\)/);
     assert.equal(result.stdout.includes(secret), false);
+    assert.equal(await remoteBranchExists(origin, DOCS_BRANCH), true);
+  });
+
+  it("allows docs pushes with secretScan disabled when only docs/backlog.md changed", async () => {
+    const { dir, origin } = await setupDocsRepo({ secretScan: false, approved: true });
+    await commitDocsFile(dir, "docs/backlog.md", "# Backlog changed\n");
+
+    const result = await runCli(dir, "push");
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stdout, /secret scan: disabled \(loomcode\.config\.json\)/);
     assert.equal(await remoteBranchExists(origin, DOCS_BRANCH), true);
   });
 

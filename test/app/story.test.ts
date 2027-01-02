@@ -30,7 +30,6 @@ const BACKLOG = `# Backlog
 const CONTENTS: Record<ApprovalTarget, string> = {
   "docs/requirements.md": "# Requirements\n",
   "docs/architecture.md": "# Architecture\n",
-  "docs/backlog.md": BACKLOG,
   "loomcode.config.json": serializeConfig(createDefaultConfig()),
 };
 
@@ -39,7 +38,6 @@ function approvalText(contents: Partial<Record<ApprovalTarget, string>> = {}): s
     createApprovalRecord({
       "docs/requirements.md": contents["docs/requirements.md"] ?? CONTENTS["docs/requirements.md"],
       "docs/architecture.md": contents["docs/architecture.md"] ?? CONTENTS["docs/architecture.md"],
-      "docs/backlog.md": contents["docs/backlog.md"] ?? CONTENTS["docs/backlog.md"],
       "loomcode.config.json": CONTENTS["loomcode.config.json"],
     }),
   );
@@ -65,12 +63,12 @@ function setup(options: SetupOptions = {}) {
   fs.seedDir(ROOT);
   const contents: Record<ApprovalTarget, string> = {
     ...CONTENTS,
-    ...(options.backlog === undefined ? {} : { "docs/backlog.md": options.backlog }),
     ...options.contents,
   };
   for (const target of APPROVAL_TARGETS) {
     fs.seedFile(`${ROOT}/${target}`, contents[target]);
   }
+  fs.seedFile(`${ROOT}/docs/backlog.md`, options.backlog ?? BACKLOG);
   if (options.approval !== null) {
     fs.seedFile(`${ROOT}/${APPROVAL_FILE}`, options.approval ?? approvalText(contents));
   }
@@ -86,7 +84,7 @@ function setup(options: SetupOptions = {}) {
     currentBranch: options.currentBranch === undefined ? "main" : options.currentBranch,
     branchNames: options.branchNames ?? ["main"],
     workingTreeClean: options.workingTreeClean ?? true,
-    trackedFiles: [...APPROVAL_TARGETS, APPROVAL_FILE],
+    trackedFiles: [...APPROVAL_TARGETS, "docs/backlog.md", APPROVAL_FILE],
     refs,
     tags: options.tags ?? [],
     historyCommits: options.historyCommits ?? [],
@@ -354,6 +352,16 @@ describe("app/story", () => {
     assert.equal(uncommittedResult.ok, false);
     if (uncommittedResult.ok) return;
     assert.match(uncommittedResult.message, /not committed/i);
+  });
+
+  it("starts a story when only docs/backlog.md differs from the approved state", async () => {
+    const editedBacklog = BACKLOG.replace("Walking skeleton", "Walking skeleton refined");
+    const { fs, deps } = setup({ backlog: editedBacklog });
+    const result = await startStory(deps, ROOT);
+    assert.equal(result.ok, true);
+    if (!result.ok || result.status !== "started") return assert.fail("expected started");
+    assert.equal(result.story.title, "Walking skeleton refined");
+    assert.match(fs.file(`${ROOT}/.loomcode/state.json`) ?? "", /Walking skeleton refined/);
   });
 
   it("refuses dirty trees, detached HEAD, active stories, and incomplete releases", async () => {

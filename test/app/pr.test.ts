@@ -1097,25 +1097,50 @@ describe("app/pr docs pull requests", () => {
 
   it("warns when approval-locked planning documents are touched", async () => {
     const { deps, github } = setupDocs({
-      changedPaths: ["docs/design/guide.md", "docs/requirements.md", "docs/backlog.md"],
+      changedPaths: [
+        "docs/design/guide.md",
+        "docs/requirements.md",
+        "docs/architecture.md",
+        "docs/backlog.md",
+      ],
     });
     const result = await openDocsPullRequest(deps, ROOT);
     assert.equal(result.ok, true);
     if (!result.ok) return;
     assert.deepEqual(result.paths, [
+      "docs/architecture.md",
       "docs/backlog.md",
       "docs/design/guide.md",
       "docs/requirements.md",
     ]);
     assert.equal(result.warnings.length, 1);
     assert.match(result.warnings[0] ?? "", /approval-locked planning document/i);
+    assert.ok((result.warnings[0] ?? "").includes("docs/requirements.md"));
+    assert.ok((result.warnings[0] ?? "").includes("docs/architecture.md"));
+    assert.equal((result.warnings[0] ?? "").includes("docs/backlog.md"), false);
     assert.match(result.warnings[0] ?? "", /stale/i);
     assert.ok((result.warnings[0] ?? "").includes("/loomcode:approve"));
     const body = github.calls.createPullRequest[0]?.input.body ?? "";
     assert.ok(body.includes("## Approval impact"));
+    const impact = body.slice(body.indexOf("## Approval impact"));
+    assert.ok(impact.includes("- `docs/requirements.md`"));
+    assert.ok(impact.includes("- `docs/architecture.md`"));
+    assert.equal(impact.includes("docs/backlog.md"), false);
+    assert.ok(impact.includes("/loomcode:approve"));
+  });
+
+  it("does not warn when a docs pull request touches only docs/backlog.md", async () => {
+    const { deps, github } = setupDocs({
+      changedPaths: ["docs/design/guide.md", "docs/backlog.md"],
+    });
+    const result = await openDocsPullRequest(deps, ROOT);
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    assert.deepEqual(result.warnings, []);
+    const body = github.calls.createPullRequest[0]?.input.body ?? "";
     assert.ok(body.includes("- `docs/backlog.md`"));
-    assert.ok(body.includes("- `docs/requirements.md`"));
-    assert.ok(body.includes("/loomcode:approve"));
+    assert.equal(body.includes("## Approval impact"), false);
+    assert.equal(body.includes("/loomcode:approve"), false);
   });
 
   it("rejects non-docs paths and executable Markdown before calling GitHub", async () => {

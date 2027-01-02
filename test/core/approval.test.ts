@@ -18,7 +18,6 @@ import { sha256Hex, sha256NormalizedHex } from "../../src/core/hash.ts";
 const CONTENTS: Record<ApprovalTarget, string> = {
   "docs/requirements.md": "# Requirements\n",
   "docs/architecture.md": "# Architecture\n",
-  "docs/backlog.md": "# Backlog\n",
   "loomcode.config.json": '{"checks":[]}\n',
 };
 
@@ -40,12 +39,13 @@ function expectInvalid(text: string, pattern: RegExp): void {
 }
 
 describe("core/approval", () => {
-  it("names the tracked approval file and the four approved targets", () => {
+  it("names the tracked approval file and the three approved targets", () => {
     assert.equal(APPROVAL_FILE, "loomcode.approvals.json");
     assert.deepEqual(
       [...APPROVAL_TARGETS],
-      ["docs/requirements.md", "docs/architecture.md", "docs/backlog.md", "loomcode.config.json"],
+      ["docs/requirements.md", "docs/architecture.md", "loomcode.config.json"],
     );
+    assert.equal((APPROVAL_TARGETS as readonly string[]).includes("docs/backlog.md"), false);
   });
 
   it("hashes content with lowercase SHA-256 hex", () => {
@@ -74,7 +74,6 @@ describe("core/approval", () => {
     const crlfContents: Record<ApprovalTarget, string> = {
       "docs/requirements.md": "# Requirements\r\n",
       "docs/architecture.md": "# Architecture\r\n",
-      "docs/backlog.md": "# Backlog\r\n",
       "loomcode.config.json": '{"checks":[]}\r\n',
     };
     const crlfRecord = createApprovalRecord(crlfContents);
@@ -105,7 +104,6 @@ describe("core/approval", () => {
         '  "files": {',
         `    "docs/requirements.md": "${record.files["docs/requirements.md"]}",`,
         `    "docs/architecture.md": "${record.files["docs/architecture.md"]}",`,
-        `    "docs/backlog.md": "${record.files["docs/backlog.md"]}",`,
         `    "loomcode.config.json": "${record.files["loomcode.config.json"]}"`,
         "  }",
         "}",
@@ -137,9 +135,12 @@ describe("core/approval", () => {
     const extraFile = { ...files, "docs/extra.md": EMPTY_SHA256 };
     expectInvalid(withFiles(extraFile), /unknown/i);
 
+    const legacyFile = { ...files, "docs/backlog.md": EMPTY_SHA256 };
+    expectInvalid(withFiles(legacyFile), /unknown path\(s\): docs\/backlog\.md/i);
+
     const missingFile = { ...files };
-    delete (missingFile as Record<string, string>)["docs/backlog.md"];
-    expectInvalid(withFiles(missingFile), /missing/i);
+    delete (missingFile as Record<string, string>)["loomcode.config.json"];
+    expectInvalid(withFiles(missingFile), /missing path\(s\): loomcode\.config\.json/i);
 
     expectInvalid(withFiles({ ...files, "docs/requirements.md": "abc" }), /sha-256/i);
     expectInvalid(withFiles({ ...files, "docs/requirements.md": "A".repeat(64) }), /sha-256/i);
@@ -188,21 +189,23 @@ describe("core/approval", () => {
     assert.equal(multiple.status, "stale");
     assert.deepEqual(multiple.drifted, ["docs/requirements.md", "loomcode.config.json"]);
 
-    const missing = deriveApprovalState(record, contentsOf({ "docs/backlog.md": null }));
+    const missing = deriveApprovalState(record, contentsOf({ "docs/architecture.md": null }));
     assert.equal(missing.status, "stale");
-    assert.deepEqual(missing.drifted, ["docs/backlog.md"]);
-    assert.equal(missing.files.find((file) => file.path === "docs/backlog.md")?.currentHash, null);
+    assert.deepEqual(missing.drifted, ["docs/architecture.md"]);
+    assert.equal(
+      missing.files.find((file) => file.path === "docs/architecture.md")?.currentHash,
+      null,
+    );
   });
 
   it("replaces recorded hashes when a changed file is re-approved", () => {
-    const changed = contentsOf({ "docs/requirements.md": "# Requirements v2\n" });
+    const changedContents: Record<ApprovalTarget, string> = {
+      ...CONTENTS,
+      "docs/requirements.md": "# Requirements v2\n",
+    };
+    const changed = contentsOf(changedContents);
     const original = recordFor();
-    const updated = recordFor({
-      "docs/requirements.md": changed["docs/requirements.md"] ?? "",
-      "docs/architecture.md": CONTENTS["docs/architecture.md"],
-      "docs/backlog.md": CONTENTS["docs/backlog.md"],
-      "loomcode.config.json": CONTENTS["loomcode.config.json"],
-    });
+    const updated = recordFor(changedContents);
     assert.notEqual(updated.files["docs/requirements.md"], original.files["docs/requirements.md"]);
     assert.equal(deriveApprovalState(updated, changed).status, "approved");
     assert.equal(deriveApprovalState(original, changed).status, "stale");

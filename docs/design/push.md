@@ -107,11 +107,12 @@ guard: scanning lines added by a story branch before pushing it.
   `getDiff`), so only lines added on the story branch relative to the release
   base are scanned; a missing `releaseBranch` fails closed when the scan is
   enabled. Before scanning, when `secretScan` is false, `checkApproval` must
-  report `approved` for the current `loomcode.config.json` and planning docs;
+  report `approved` for the current `loomcode.config.json` and approval-locked
+  planning docs (`docs/requirements.md`, `docs/architecture.md`);
   an unapproved or stale config (for example a config edit disabling the scan)
   fails closed and nothing is pushed. Exception (greenfield Walking Skeleton,
   R4.2/R8.1): when approval is `stale` with only `loomcode.config.json` drifted
-  and a `releaseBranch` is recorded, the push is allowed if all four approval
+  and a `releaseBranch` is recorded, the push is allowed if all three approval
   targets are committed clean, the committed `loomcode.config.json` on
   `releaseBranch` matches the recorded approved hash and parses with
   `secretScan: false` and `checks: []`, and the current config only populates
@@ -147,7 +148,7 @@ guard: scanning lines added by a story branch before pushing it.
   merge-base diff shape as story pushes), so added lines relative to `main` or
   the active release branch are scanned and findings block the push without
   echoing the secret. With `secretScan` disabled the approval record must be
-  `approved` for the current config and planning docs; the greenfield Walking
+  `approved` for the current config and approval-locked planning docs; the greenfield Walking
   Skeleton exception does not apply to docs branches. Docs pushes do not
   validate the docs-only path allowlist; that gate belongs to `loomcode pr
 --docs` so a docs branch can be pushed for inspection and the PR is refused

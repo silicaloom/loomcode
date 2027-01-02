@@ -10,6 +10,7 @@ import {
   type ApprovalTarget,
 } from "../../src/core/approval.ts";
 import { createDefaultConfig, serializeConfig } from "../../src/core/config.ts";
+import { sha256NormalizedHex } from "../../src/core/hash.ts";
 import type { GitRemote } from "../../src/ports/git.ts";
 import { InMemoryFs, InMemoryGit, InMemoryGitHub } from "../helpers/memory-deps.ts";
 
@@ -19,7 +20,6 @@ const GITHUB_URL = "https://github.com/acme/demo.git";
 const CONTENTS: Record<ApprovalTarget, string> = {
   "docs/requirements.md": "# Requirements\n",
   "docs/architecture.md": "# Architecture\n",
-  "docs/backlog.md": "# Backlog\n",
   "loomcode.config.json": serializeConfig(createDefaultConfig()),
 };
 
@@ -76,14 +76,13 @@ function expectedRecordText(records: Partial<Record<ApprovalTarget, string>> = {
     createApprovalRecord({
       "docs/requirements.md": records["docs/requirements.md"] ?? CONTENTS["docs/requirements.md"],
       "docs/architecture.md": records["docs/architecture.md"] ?? CONTENTS["docs/architecture.md"],
-      "docs/backlog.md": records["docs/backlog.md"] ?? CONTENTS["docs/backlog.md"],
       "loomcode.config.json": records["loomcode.config.json"] ?? CONTENTS["loomcode.config.json"],
     }),
   );
 }
 
 describe("app/approve", () => {
-  it("approves the four files on an approval branch and merges a pull request into the active release branch", async () => {
+  it("approves the three locked files on an approval branch and merges a pull request into the active release branch", async () => {
     const { fs, git, github, deps } = setup();
     const result = await approveProject(deps, `${ROOT}/nested/dir`);
 
@@ -122,7 +121,7 @@ describe("app/approve", () => {
           head: APPROVAL_BRANCH,
           base: "release/v0.1.0",
           title: "chore: record LoomCode approval",
-          body: "Records content-hash approval of the planning documents and `loomcode.config.json` in `loomcode.approvals.json`.\n",
+          body: "Records content-hash approval of `docs/requirements.md`, `docs/architecture.md`, and `loomcode.config.json` in `loomcode.approvals.json`.\n",
         },
       },
     ]);
@@ -246,14 +245,14 @@ describe("app/approve", () => {
 
   it("rejects target files whose working-tree content differs from HEAD", async () => {
     const { fs, git, github, deps } = setup();
-    fs.seedFile(`${ROOT}/docs/backlog.md`, "# Backlog edited\n");
-    git.dirtyFiles.add("docs/backlog.md");
+    fs.seedFile(`${ROOT}/docs/requirements.md`, "# Requirements edited\n");
+    git.dirtyFiles.add("docs/requirements.md");
     const result = await approveProject(deps, ROOT);
     assert.equal(result.ok, false);
     if (result.ok) return;
     assert.match(
       result.message,
-      /docs\/backlog\.md in the working tree does not match HEAD; commit or restore it/,
+      /docs\/requirements\.md in the working tree does not match HEAD; commit or restore it/,
     );
     assert.equal(fs.file(`${ROOT}/${APPROVAL_FILE}`), undefined);
     assert.equal(git.calls.commitFile.length, 0);
@@ -275,19 +274,72 @@ describe("app/approve", () => {
     assert.equal(approved.status, "approved");
     assert.deepEqual(approved.drifted, []);
 
-    fs.seedFile(`${ROOT}/docs/backlog.md`, "# Backlog changed\n");
+    fs.seedFile(`${ROOT}/docs/architecture.md`, "# Architecture changed\n");
     const stale = await checkApproval(deps, ROOT);
     assert.equal(stale.ok, true);
     if (!stale.ok) return;
     assert.equal(stale.status, "stale");
-    assert.deepEqual(stale.drifted, ["docs/backlog.md"]);
+    assert.deepEqual(stale.drifted, ["docs/architecture.md"]);
 
-    fs.removeFile(`${ROOT}/docs/backlog.md`);
+    fs.removeFile(`${ROOT}/docs/architecture.md`);
     const missing = await checkApproval(deps, ROOT);
     assert.equal(missing.ok, true);
     if (!missing.ok) return;
     assert.equal(missing.status, "stale");
-    assert.deepEqual(missing.drifted, ["docs/backlog.md"]);
+    assert.deepEqual(missing.drifted, ["docs/architecture.md"]);
+  });
+
+  it("does not treat docs/backlog.md changes or removal as approval drift", async () => {
+    const { fs, deps } = setup();
+    assert.equal((await approveProject(deps, ROOT)).ok, true);
+
+    fs.seedFile(`${ROOT}/docs/backlog.md`, "# Backlog changed\n");
+    const changed = await checkApproval(deps, ROOT);
+    assert.equal(changed.ok, true);
+    if (!changed.ok) return;
+    assert.equal(changed.status, "approved");
+    assert.deepEqual(changed.drifted, []);
+
+    fs.removeFile(`${ROOT}/docs/backlog.md`);
+    const removed = await checkApproval(deps, ROOT);
+    assert.equal(removed.ok, true);
+    if (!removed.ok) return;
+    assert.equal(removed.status, "approved");
+    assert.deepEqual(removed.drifted, []);
+  });
+
+  it("fails closed on a legacy four-key approval record and replaces it cleanly when re-approved", async () => {
+    const { fs, git, deps } = setup();
+    const legacyFiles = {
+      ...createApprovalRecord(CONTENTS).files,
+      "docs/backlog.md": sha256NormalizedHex("# Backlog\n"),
+    };
+    const legacyText = `${JSON.stringify({ schemaVersion: 1, files: legacyFiles }, null, 2)}\n`;
+    fs.seedFile(`${ROOT}/${APPROVAL_FILE}`, legacyText);
+    git.trackedFiles.add(APPROVAL_FILE);
+
+    const check = await checkApproval(deps, ROOT);
+    assert.equal(check.ok, false);
+    if (check.ok) return;
+    assert.match(
+      check.message,
+      /invalid loomcode\.approvals\.json.*unknown path\(s\): docs\/backlog\.md/i,
+    );
+
+    const result = await approveProject(deps, ROOT);
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    assert.equal(result.committed, true);
+    assert.equal(fs.file(`${ROOT}/${APPROVAL_FILE}`), expectedRecordText());
+    const parsed = parseApprovalRecord(fs.file(`${ROOT}/${APPROVAL_FILE}`) ?? "");
+    assert.equal(parsed.ok, true);
+    if (!parsed.ok) return;
+    assert.deepEqual(Object.keys(parsed.record.files), [...APPROVAL_TARGETS]);
+
+    const after = await checkApproval(deps, ROOT);
+    assert.equal(after.ok, true);
+    if (!after.ok) return;
+    assert.equal(after.status, "approved");
   });
 
   it("fails closed on a corrupted approval record", async () => {
@@ -528,7 +580,7 @@ describe("app/approve", () => {
     assert.equal(target.fs.writeLog.length, 0);
 
     const ancestor = setup();
-    for (const targetPath of ["docs/requirements.md", "docs/architecture.md", "docs/backlog.md"]) {
+    for (const targetPath of ["docs/requirements.md", "docs/architecture.md"]) {
       ancestor.fs.removeFile(`${ROOT}/${targetPath}`);
     }
     ancestor.fs.seedSymlink(`${ROOT}/docs`, "/outside/docs");
@@ -543,12 +595,12 @@ describe("app/approve", () => {
 
   it("fails closed when an approval target is not tracked by Git", async () => {
     const { fs, git, deps } = setup({
-      trackedFiles: APPROVAL_TARGETS.filter((target) => target !== "docs/backlog.md"),
+      trackedFiles: APPROVAL_TARGETS.filter((target) => target !== "docs/requirements.md"),
     });
     const result = await approveProject(deps, ROOT);
     assert.equal(result.ok, false);
     if (result.ok) return;
-    assert.match(result.message, /docs\/backlog\.md.*not tracked/i);
+    assert.match(result.message, /docs\/requirements\.md.*not tracked/i);
     assert.equal(fs.file(`${ROOT}/${APPROVAL_FILE}`), undefined);
     assert.equal(git.calls.commitFile.length, 0);
     assert.equal(git.calls.pushBranch.length, 0);
@@ -563,7 +615,7 @@ describe("app/approve", () => {
     assert.match(result.message, /invalid loomcode\.approvals\.json.*regular file/i);
 
     const ancestor = setup();
-    for (const targetPath of ["docs/requirements.md", "docs/architecture.md", "docs/backlog.md"]) {
+    for (const targetPath of ["docs/requirements.md", "docs/architecture.md"]) {
       ancestor.fs.removeFile(`${ROOT}/${targetPath}`);
     }
     ancestor.fs.seedSymlink(`${ROOT}/docs`, "/outside/docs");
@@ -596,13 +648,13 @@ describe("app/approve", () => {
   it("fails closed when an approved target is not committed clean", async () => {
     const { git, deps } = setup();
     assert.equal((await approveProject(deps, ROOT)).ok, true);
-    git.dirtyFiles.add("docs/backlog.md");
+    git.dirtyFiles.add("docs/architecture.md");
     const dirty = await checkApproval(deps, ROOT);
     assert.equal(dirty.ok, false);
     if (dirty.ok) return;
     assert.match(
       dirty.message,
-      /docs\/backlog\.md is not committed to the current branch; commit it before relying on approval/,
+      /docs\/architecture\.md is not committed to the current branch; commit it before relying on approval/,
     );
 
     const untracked = setup();

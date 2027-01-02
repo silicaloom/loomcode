@@ -40,11 +40,10 @@ async function configureIdentity(dir: string): Promise<void> {
   }
 }
 
-function planningContents(backlog: string): Record<ApprovalTarget, string> {
+function approvalContents(): Record<ApprovalTarget, string> {
   return {
     "docs/requirements.md": "# Requirements\n",
     "docs/architecture.md": "# Architecture\n",
-    "docs/backlog.md": backlog,
     "loomcode.config.json": serializeConfig(createDefaultConfig()),
   };
 }
@@ -66,7 +65,8 @@ async function setupRepo(
   assert.equal((await runGit(["remote", "add", "origin", GITHUB_REMOTE], dir)).code, 0);
   assert.equal((await runGit(["config", `url.${origin}.insteadOf`, GITHUB_REMOTE], dir)).code, 0);
   await mkdir(join(dir, "docs"), { recursive: true });
-  const contents = planningContents(backlog);
+  await writeFile(join(dir, "docs/backlog.md"), backlog);
+  const contents = approvalContents();
   for (const target of Object.keys(contents) as ApprovalTarget[]) {
     await writeFile(join(dir, target), contents[target]);
   }
@@ -153,6 +153,21 @@ describe("cli story e2e", () => {
     const second = await runCli(dir, "story");
     assert.equal(second.code, 1);
     assert.match(second.stderr, /story 1 is already in progress/i);
+  });
+
+  it("allows editing docs/backlog.md without invalidating approval", async () => {
+    const { dir } = await setupRepo();
+    await writeFile(
+      join(dir, "docs/backlog.md"),
+      DEFAULT_BACKLOG.replace("Walking skeleton", "Walking skeleton refined"),
+    );
+    assert.equal((await runGit(["add", "docs/backlog.md"], dir)).code, 0);
+    assert.equal((await runGit(["commit", "-q", "-m", "docs: refine backlog"], dir)).code, 0);
+    assert.equal((await runGit(["push", "-q", "origin", "main"], dir)).code, 0);
+
+    const result = await runCli(dir, "story");
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stdout, /Started story 1: Walking skeleton refined/);
   });
 
   it("derives completion from merged trailer commits and clears a completed release run", async () => {

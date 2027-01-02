@@ -63,7 +63,6 @@ interface SetupOptions {
 const APPROVAL_CONTENTS = {
   "docs/requirements.md": "# Requirements\n",
   "docs/architecture.md": "# Architecture\n",
-  "docs/backlog.md": "# Backlog\n",
 } as const;
 
 function approvalFor(configText: string): string {
@@ -634,6 +633,20 @@ describe("app/push docs branches", () => {
       scan: "disabled",
     });
     assert.equal(git.calls.getDiff.length, 0);
+    assert.equal(git.calls.pushBranch.length, 1);
+  });
+
+  it("allows docs pushes with secretScan disabled when only docs/backlog.md changed", async () => {
+    const { fs, deps, git } = setupDocs({ configText: configJson(false), approval: true });
+    fs.seedFile(`${ROOT}/docs/backlog.md`, "# Backlog changed\n");
+    const result = await pushBranch(deps, ROOT);
+    assert.deepEqual(result, {
+      ok: true,
+      root: ROOT,
+      remote: "origin",
+      branch: DOCS_BRANCH,
+      scan: "disabled",
+    });
     assert.equal(git.calls.pushBranch.length, 1);
   });
 

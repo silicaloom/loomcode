@@ -67,8 +67,9 @@ The command exits 1 for `draft` or `stale` (0 only for `approved`); read stdout 
 
 - `Approval state: draft` (or no record) means the documents are unapproved drafts;
 - `Approval state: approved` means all recorded hashes match current contents;
-- `Approval state: stale` means at least one approved file changed or is missing; list the drifted files and follow the requirements-change flow below.
+- `Approval state: stale` means at least one approval-locked file changed or is missing; list the drifted files and follow the requirements-change flow below.
   This read-only command never edits approval state; never call the developer-only `approve` CLI subcommand.
+- Approval hashes cover only the three locked files (`docs/requirements.md`, `docs/architecture.md`, and `loomcode.config.json`). `docs/backlog.md` is not approval-locked: editing or splitting stories there does not make approval stale and does not require `/loomcode:approve`.
 - Stop after writing or updating drafts: summarize the files, open questions, and in/out-of-scope decisions, and wait for developer review. Do not commit or push docs unless the developer asks.
 
 ## 6. Re-running plan
@@ -76,6 +77,6 @@ The command exits 1 for `draft` or `stale` (0 only for `approved`); read stdout 
 Re-running `/loomcode:plan` is safe and state-aware:
 
 - Unapproved/draft documents: revise the existing drafts instead of starting over. Show the proposed changes to the developer and wait for confirmation; never silently overwrite developer edits. Preserve stable requirement IDs where the meaning is unchanged.
-- Approved documents (requirements change): treat the run as a requirements change. Clarify the change and its impact across requirements, architecture, and backlog; present the impact and wait for confirmation; update only after confirmation. Do not modify `loomcode.approvals.json`; editing approved documents leaves their hashes mismatched so approval becomes stale automatically. Tell the developer that `/loomcode:approve` is required before starting new stories.
+- Approved documents (requirements change): treat the run as a requirements change. Clarify the change and its impact across requirements, architecture, and backlog; present the impact and wait for confirmation; update only after confirmation. Do not modify `loomcode.approvals.json`; editing `docs/requirements.md`, `docs/architecture.md`, or `loomcode.config.json` leaves their hashes mismatched so approval becomes stale automatically, and `/loomcode:approve` is required before starting new stories. Editing only `docs/backlog.md` does not invalidate approval and can be done through a developer-merged `docs/*` PR (`loomcode pr --docs`) without re-approval.
 - If a story is in progress or the working tree is dirty, do not edit already-approved planning documents in place; stop and ask the developer to finish or abort the story or clean the working tree first.
 - Never touch approval or evidence state owned by the deterministic core.

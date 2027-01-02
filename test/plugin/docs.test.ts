@@ -22,6 +22,8 @@ describe("docs-only flow documentation and design surface", () => {
     assert.match(readme, /release\/vX\.Y\.Z/);
     assert.match(readme, /\/loomcode:approve/);
     assert.match(readme, /warns?/i);
+    assert.match(readme, /Editing `docs\/backlog\.md` alone does not warn or invalidate approval/);
+    assert.match(readme, /legacy\s+four-key/i);
     assert.match(readme, /does not merge|never merges/i);
     assert.doesNotMatch(readme, /not part of this command yet/i);
   });
@@ -36,6 +38,8 @@ describe("docs-only flow documentation and design surface", () => {
     assert.match(design, /secretScan/);
     assert.match(design, /approval-locked|approval/i);
     assert.match(design, /\/loomcode:approve/);
+    assert.match(design, /docs\/backlog\.md` is not approval-locked/i);
+    assert.match(design, /not warn or invalidate approval/i);
   });
 
   it("documents docs push and PR behavior in the push and PR design notes", async () => {
@@ -51,5 +55,6 @@ describe("docs-only flow documentation and design surface", () => {
     assert.match(pr, /docs-only|docs-only change/i);
     assert.match(pr, /deterministic/i);
     assert.match(pr, /warning/i);
+    assert.match(pr, /docs\/backlog\.md` alone does not warn/i);
   });
 });

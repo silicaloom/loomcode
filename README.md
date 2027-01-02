@@ -34,13 +34,13 @@ claude --plugin-dir .
 
 ## Commands
 
-| Command             | Status             | Purpose                                                                                                                                                                                                                                                                |
-| ------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/loomcode:init`    | Available          | Create `loomcode.config.json` and `.loomcode/`, update `.gitignore` idempotently, and record developer-confirmed project checks (greenfield repositories keep `checks: []`).                                                                                           |
-| `/loomcode:plan`    | Available          | Brainstorm and clarify an idea, ensure the layout is initialized idempotently, and draft `docs/requirements.md`, `docs/architecture.md`, and `docs/backlog.md` without approving them.                                                                                 |
-| `/loomcode:approve` | Available          | Developer-only: record content-hash approval of the planning docs and config in `loomcode.approvals.json` through a pull request merged into the active base branch, and invalidate approval on drift.                                                                 |
-| `/loomcode:story`   | Available          | Start the next uncompleted backlog story on a `task/<id>-<slug>` branch targeting `release/vX.Y.Z`, deriving completion from Git trailers, then run the story TDD loop (just-in-time design, red-test evidence, green, mandatory refactor) and one local review round. |
-| `/loomcode:release` | Planned for v0.1.0 | Developer-only: verify all stories merged and release `vX.Y.Z`.                                                                                                                                                                                                        |
+| Command             | Status             | Purpose                                                                                                                                                                                                                                                                                        |
+| ------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/loomcode:init`    | Available          | Create `loomcode.config.json` and `.loomcode/`, update `.gitignore` idempotently, and record developer-confirmed project checks (greenfield repositories keep `checks: []`).                                                                                                                   |
+| `/loomcode:plan`    | Available          | Brainstorm and clarify an idea, ensure the layout is initialized idempotently, and draft `docs/requirements.md`, `docs/architecture.md`, and `docs/backlog.md` without approving them.                                                                                                         |
+| `/loomcode:approve` | Available          | Developer-only: record content-hash approval of `docs/requirements.md`, `docs/architecture.md`, and `loomcode.config.json` in `loomcode.approvals.json` through a pull request merged into the active base branch, and invalidate approval on drift. `docs/backlog.md` is not approval-locked. |
+| `/loomcode:story`   | Available          | Start the next uncompleted backlog story on a `task/<id>-<slug>` branch targeting `release/vX.Y.Z`, deriving completion from Git trailers, then run the story TDD loop (just-in-time design, red-test evidence, green, mandatory refactor) and one local review round.                         |
+| `/loomcode:release` | Planned for v0.1.0 | Developer-only: verify all stories merged and release `vX.Y.Z`.                                                                                                                                                                                                                                |
 
 ## `loomcode verify` CLI
 
@@ -99,8 +99,10 @@ or config queries fail closed.
 The scan is enabled by default and is controlled by the `secretScan` boolean in
 `loomcode.config.json`. Set `"secretScan": false` to skip the scan and push
 directly (the CLI reports the scan as disabled); a disabled scan is accepted
-only when `loomcode.approvals.json` approves the current config and planning
-documents, so an unapproved config edit cannot silently bypass the scan.
+only when `loomcode.approvals.json` approves the current config and the
+approval-locked planning documents (`docs/requirements.md` and
+`docs/architecture.md`), so an unapproved config edit cannot silently bypass
+the scan.
 `loomcode push` accepts no options or flags.
 
 `loomcode push` also pushes a `docs/*` branch when no story is in progress and
@@ -206,10 +208,13 @@ with a non-zero exit. No notes, config checks, or `.loomcode/` evidence are
 required or written.
 
 When the diff touches an approval-locked planning document
-(`docs/requirements.md`, `docs/architecture.md`, or `docs/backlog.md`), the PR
-body records the approval impact and the CLI warns that merging the pull
-request will make approval stale, requiring `/loomcode:approve` before starting
-new stories. The CLI does not merge docs pull requests: the agent opens or
+(`docs/requirements.md` or `docs/architecture.md`), the PR body records the
+approval impact and the CLI warns that merging the pull request will make
+approval stale, requiring `/loomcode:approve` before starting new stories.
+Editing `docs/backlog.md` alone does not warn or invalidate approval. A legacy
+four-key `loomcode.approvals.json` that still records `docs/backlog.md` fails
+closed as invalid until `/loomcode:approve` replaces it cleanly with the
+three-key format. The CLI does not merge docs pull requests: the agent opens or
 updates the PR and stops for the developer to merge it.
 
 ## `loomcode review` CLI
