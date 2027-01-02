@@ -55,10 +55,10 @@ backlog parsing, completion derived from Git trailers, and local state.
   and an empty table report their own error, while bad separator, wrong column
   count, malformed pipe-bearing row, invalid/duplicate/out-of-order ID, empty
   title, and invalid type errors include a line number. The approval gate runs
-  before this parser, so a user-edited unapproved backlog fails as stale
-  approval first; an approved backlog with an incompatible template still fails
-  as a parse error rather than being guessed at. `test/core/state.test.ts`
-  covers the template shapes and error cases.
+  before this parser, but `docs/backlog.md` is not approval-locked, so a
+  user-edited backlog does not fail as stale approval; a backlog with an
+  incompatible template fails as a parse error rather than being guessed at.
+  `test/core/state.test.ts` covers the template shapes and error cases.
 
 ## Story completion from Git history
 

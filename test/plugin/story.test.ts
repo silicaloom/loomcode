@@ -101,6 +101,8 @@ describe("story command and skill", () => {
     assert.match(design, /rollback/i);
     assert.match(design, /all-complete/i);
     assert.match(design, /--version <value>/);
+    assert.match(design, /docs\/backlog\.md` is not approval-locked/i);
+    assert.match(design, /does not fail as stale approval/i);
   });
 });
 
