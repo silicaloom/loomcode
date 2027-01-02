@@ -251,16 +251,19 @@ planning pass`); the former TDD sections shift down by one (`5.2`-`5.6`) and
   verify/push/pr/review commands, and stop points), because generic Plan Mode
   output does not know the LoomCode workflow.
 - Oversized-story US-splitting guidance stops the story and asks the developer
-  to manually abort and clean up the active `task/*` branch, because
-  `loomcode story --abort` arrives in Story 17; the skill must not switch or
-  delete Git branches itself. The proposed split is a vertical split
-  (independently deliverable slices that each deliver one observable result)
-  written to `docs/backlog.md` only on a `docs/<name>` branch after the task
-  branch is cleaned up, pushed with `loomcode push`, opened with
-  `loomcode pr --docs`, and left for the developer to merge; editing
-  `docs/backlog.md` does not invalidate approval, and the `task/*` branch never
-  edits `docs/backlog.md`. Story 17 later replaces the manual abort wording
-  with `loomcode story --abort`.
+  to manually abort and clean up the active `task/*` branch and clear
+  `activeStory` and `reviewRound` in `.loomcode/state.json` (or delete the
+  local state file), because `loomcode story --abort` arrives in Story 17; the
+  skill must not switch branches, delete branches, or edit state itself.
+  Clearing the active story is required because `loomcode push` and
+  `loomcode pr --docs` refuse to run while a story is recorded in progress.
+  The proposed split is a vertical split (independently deliverable slices
+  that each deliver one observable result) written to `docs/backlog.md` only
+  on a `docs/<name>` branch after the task branch is cleaned up, pushed with
+  `loomcode push`, opened with `loomcode pr --docs`, and left for the developer
+  to merge; editing `docs/backlog.md` does not invalidate approval, and the
+  `task/*` branch never edits `docs/backlog.md`. Story 17 later replaces the
+  manual abort wording with `loomcode story --abort`.
 
 ## Verification
 

@@ -185,8 +185,9 @@ describe("story skill autonomous planning pass", () => {
   it("guides vertical story splitting through a docs/* PR for oversized stories", async () => {
     const skill = await read("skills/story/SKILL.md");
     const planning = flatten(section(skill, /^### 5\.1 Autonomous read-only planning pass/));
-    assert.match(planning, /manually abort and clean up the task branch/i);
-    assert.match(planning, /do not switch or delete Git branches yourself/i);
+    assert.match(planning, /manually abort and clean up the story/i);
+    assert.match(planning, /clear `activeStory` and `reviewRound` in `\.loomcode\/state\.json`/i);
+    assert.match(planning, /do not switch branches, delete branches, or edit/i);
     assert.match(planning, /Story 17/);
     assert.match(planning, /vertical split/i);
     assert.match(planning, /independently deliverable/i);
@@ -216,6 +217,7 @@ describe("story skill autonomous planning pass", () => {
     assert.match(note, /vertical split/i);
     assert.match(note, /Story 17/);
     assert.match(note, /manual abort/i);
+    assert.match(note, /clear `activeStory` and `reviewRound`/i);
     assert.match(flatDesign, /structural/i);
     assert.match(flatDesign, /manual walkthrough/i);
   });

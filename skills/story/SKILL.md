@@ -96,16 +96,18 @@ nothing.
 - When any trigger fires, pause and resolve it with the developer before
   continuing:
   - **Oversized story (trigger 1):** stop. If a `task/*` branch is already
-    active, ask the developer to manually abort and clean up the task branch
-    (switch back to the release branch and delete the local `task/*` branch)
-    before continuing; do not switch or delete Git branches yourself. The
+    active, ask the developer to manually abort and clean up the story: switch
+    back to the active release branch, delete the local `task/*` branch, and
+    clear `activeStory` and `reviewRound` in `.loomcode/state.json` (or remove
+    the local state file) so no story is in progress; do not switch branches,
+    delete branches, or edit `.loomcode/state.json` yourself. The
     `loomcode story --abort` command (Story 17) later replaces this manual
     step. Then propose a vertical split on a `docs/*` branch: with a clean
     working tree and no story in progress, create `docs/<name>` from the active
     base branch, edit only `docs/backlog.md` to split the story into vertically
     sliced, independently deliverable stories with renumbered IDs and
     acceptance criteria (each split story must remain one observable result),
-    commit the change, push with `loomcode push` (section 5.5), open the PR with
+    commit the change, push with `loomcode push`, open the PR with
     `loomcode pr --docs`, and stop for the developer to merge. Editing
     `docs/backlog.md` does not invalidate approval. Never edit
     `docs/backlog.md` on the `task/*` branch. After the developer merges the
