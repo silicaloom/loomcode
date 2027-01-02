@@ -199,6 +199,13 @@ interface ApprovalBase {
   bundleMode: boolean;
 }
 
+function sortedChangePaths(
+  changes: readonly WorkingTreeChange[],
+  predicate: (change: WorkingTreeChange) => boolean,
+): string[] {
+  return [...new Set(changes.filter(predicate).map((change) => change.path))].sort();
+}
+
 async function resolveApprovalBase(
   git: GitPort,
   cwd: string,
@@ -290,22 +297,14 @@ async function resolveApprovalBase(
       message: `Cannot check working tree status: ${errorDetail(error)}`,
     };
   }
-  const conflicted = [
-    ...new Set(
-      changes.filter((change) => change.kind === "conflicted").map((change) => change.path),
-    ),
-  ].sort();
+  const conflicted = sortedChangePaths(changes, (change) => change.kind === "conflicted");
   if (conflicted.length > 0) {
     return {
       ok: false,
       message: `Working tree has unresolved conflicts: ${conflicted.join(", ")}. Resolve them before running /loomcode:approve.`,
     };
   }
-  const outside = [
-    ...new Set(
-      changes.filter((change) => !isApprovalBundlePath(change.path)).map((change) => change.path),
-    ),
-  ].sort();
+  const outside = sortedChangePaths(changes, (change) => !isApprovalBundlePath(change.path));
   if (outside.length > 0) {
     return {
       ok: false,
@@ -1080,6 +1079,23 @@ interface BundleRollbackInput {
   deleteBranch: boolean;
 }
 
+async function restoreDraftSnapshot(
+  fs: FsPort,
+  root: string,
+  snapshot: DraftSnapshot,
+): Promise<void> {
+  const fullPath = `${root}/${snapshot.path}`;
+  if (snapshot.content === null) {
+    await fs.remove(fullPath);
+    return;
+  }
+  const slash = snapshot.path.lastIndexOf("/");
+  if (slash !== -1) {
+    await fs.mkdir(`${root}/${snapshot.path.slice(0, slash)}`);
+  }
+  await fs.writeFile(fullPath, snapshot.content);
+}
+
 async function rollbackBundledApproval(
   fs: FsPort,
   git: GitPort,
@@ -1096,16 +1112,7 @@ async function rollbackBundledApproval(
   }
   for (const snapshot of snapshots) {
     try {
-      const fullPath = `${root}/${snapshot.path}`;
-      if (snapshot.content === null) {
-        await fs.remove(fullPath);
-      } else {
-        const slash = snapshot.path.lastIndexOf("/");
-        if (slash !== -1) {
-          await fs.mkdir(`${root}/${snapshot.path.slice(0, slash)}`);
-        }
-        await fs.writeFile(fullPath, snapshot.content);
-      }
+      await restoreDraftSnapshot(fs, root, snapshot);
     } catch (error) {
       problems.push(`restoring ${snapshot.path} failed: ${errorDetail(error)}`);
     }
