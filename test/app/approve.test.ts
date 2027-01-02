@@ -1499,7 +1499,7 @@ describe("app/approve", () => {
     }
   });
 
-  it("fails closed on bundled invalid config and ignored untracked targets before branch creation", async () => {
+  it("fails closed on invalid config in bundle mode and ignored untracked targets in clean-tree mode", async () => {
     const invalid = setup({
       configText: "{ not json",
       workingTreeChanges: [{ path: "loomcode.config.json", kind: "modified" }],
@@ -1546,6 +1546,26 @@ describe("app/approve", () => {
     assert.equal(git.calls.deleteLocalBranch[0]?.branch, APPROVAL_BRANCH);
     assert.equal(fs.file(`${ROOT}/docs/requirements.md`), "# Requirements edited\n");
     assert.equal(fs.file(`${ROOT}/.gitignore`), ".loomcode/\n");
+  });
+
+  it("rolls back a deleted allowlisted draft before push", async () => {
+    const { fs, git, deps } = setup({
+      trackedFiles: [...APPROVAL_TARGETS, "docs/backlog.md"],
+      workingTreeChanges: [{ path: "docs/backlog.md", kind: "deleted" }],
+    });
+    fs.seedFile(`${ROOT}/docs/backlog.md`, "# Backlog\n");
+    fs.removeFile(`${ROOT}/docs/backlog.md`);
+    git.pushError = "rejected by test";
+
+    const result = await approveProject(deps, ROOT);
+    assert.equal(result.ok, false);
+    if (result.ok) return;
+    assert.match(result.message, /push|rejected/i);
+    assert.deepEqual(git.calls.commitPaths[0]?.paths, ["docs/backlog.md", APPROVAL_FILE]);
+    assert.deepEqual(git.calls.forceSwitchBranch, [{ cwd: ROOT, branch: "release/v0.1.0" }]);
+    assert.equal(fs.file(`${ROOT}/docs/backlog.md`), undefined);
+    assert.equal(fs.removeLog.includes(`${ROOT}/docs/backlog.md`), true);
+    assert.equal(git.refs.has(`refs/heads/${APPROVAL_BRANCH}`), false);
   });
 
   it("rolls back bundled changes when branch preparation or commit fails", async () => {

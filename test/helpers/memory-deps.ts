@@ -26,6 +26,7 @@ export class InMemoryFs implements FsPort {
   readonly dirs = new Set<string>();
   readonly symlinks = new Map<string, string>();
   readonly writeLog: string[] = [];
+  readonly removeLog: string[] = [];
   writeError: string | null = null;
   entryKindError: string | null = null;
   readError: string | null = null;
@@ -103,6 +104,7 @@ export class InMemoryFs implements FsPort {
 
   async remove(path: string): Promise<void> {
     this.removeFile(path);
+    this.removeLog.push(stripTrailingSlash(path));
   }
 
   file(path: string): string | undefined {

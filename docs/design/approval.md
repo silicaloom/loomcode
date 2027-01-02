@@ -63,8 +63,9 @@ one-step approval bundling of allowlisted local planning/config/init changes.
   rejected when the entry is a symlink, directory, or other non-regular type
   (symlinked directory components are rejected by the existing file readers).
   Untracked non-ignored allowlisted targets are allowed and hashed from their
-  working-tree bytes; ignored untracked allowlisted files never appear in
-  status and still fail closed as not tracked. A tracked target that differs
+  working-tree bytes; ignored untracked allowlisted targets never appear in
+  status and still fail closed as not tracked, while ignored untracked
+  non-target allowlisted files are not bundled. A tracked target that differs
   from `HEAD` but is not listed in working-tree changes (for example hidden by
   `assume-unchanged`/`skip-worktree`) still fails closed. Deletions of
   non-target allowlisted files are bundled; a deleted required target fails as

@@ -636,16 +636,17 @@ describe("cli approve e2e", () => {
   it("rolls back bundled drafts and deletes a new approval branch when push fails", async () => {
     const { dir, origin } = await setupRepo();
     await writeFile(join(dir, "docs/backlog.md"), "# Backlog v1\n");
-    assert.equal((await runGit(["add", "docs/backlog.md"], dir)).code, 0);
+    await writeFile(join(dir, ".gitignore"), ".loomcode/\n");
+    assert.equal((await runGit(["add", "docs/backlog.md", ".gitignore"], dir)).code, 0);
     assert.equal((await runGit(["commit", "-q", "-m", "add backlog"], dir)).code, 0);
     assert.equal((await runGit(["push", "-q", "origin", "main"], dir)).code, 0);
     const baseHead = (await runGit(["rev-parse", "HEAD"], dir)).stdout.trim();
 
     await writeFile(join(dir, "docs/requirements.md"), "# Requirements draft\n");
     await writeFile(join(dir, "docs/backlog.md"), "# Backlog draft\n");
+    await rm(join(dir, ".gitignore"));
     await mkdir(join(dir, ".claude"), { recursive: true });
     await writeFile(join(dir, ".claude/settings.json"), '{"draft":true}\n');
-    await writeFile(join(dir, ".gitignore"), ".loomcode/\n");
 
     const hookPath = join(origin, "hooks", "pre-receive");
     await writeFile(hookPath, "#!/bin/sh\necho 'push rejected by test' >&2\nexit 1\n");
@@ -665,12 +666,12 @@ describe("cli approve e2e", () => {
     );
     assert.equal(await readFile(join(dir, "docs/backlog.md"), "utf8"), "# Backlog draft\n");
     assert.equal(await readFile(join(dir, ".claude/settings.json"), "utf8"), '{"draft":true}\n');
-    assert.equal(await readFile(join(dir, ".gitignore"), "utf8"), ".loomcode/\n");
+    await assert.rejects(readFile(join(dir, ".gitignore"), "utf8"), /ENOENT/);
     const status = (await runGit(["status", "--porcelain", "--untracked-files=all"], dir)).stdout;
     assert.match(status, /^ M docs\/backlog\.md$/m);
     assert.match(status, /^ M docs\/requirements\.md$/m);
+    assert.match(status, /^ D \.gitignore$/m);
     assert.match(status, /^\?\? \.claude\/settings\.json$/m);
-    assert.match(status, /^\?\? \.gitignore$/m);
   });
 
   it("keeps a pushed bundled branch after merge failure and rejects new local edits on retry", async () => {
