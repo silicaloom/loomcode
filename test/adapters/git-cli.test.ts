@@ -158,6 +158,98 @@ describe("adapters/git-cli", () => {
     assert.equal(await git.isFileCommittedClean(dir, "loomcode.approvals.json"), false);
   });
 
+  it("reports working tree changes with exact paths and kinds", async () => {
+    const dir = await makeCommittedRepo();
+    await writeFile(join(dir, "tracked.txt"), "tracked\n");
+    await writeFile(join(dir, "deleted.txt"), "deleted\n");
+    await writeFile(join(dir, "space name.txt"), "space\n");
+    assert.equal((await runGit(["add", "."], dir)).code, 0);
+    assert.equal((await runGit(["commit", "-q", "-m", "extra files"], dir)).code, 0);
+
+    await writeFile(join(dir, "tracked.txt"), "modified\n");
+    await writeFile(join(dir, "staged.txt"), "staged\n");
+    assert.equal((await runGit(["add", "staged.txt"], dir)).code, 0);
+    await writeFile(join(dir, "deleted.txt"), "");
+    assert.equal((await runGit(["rm", "-q", "deleted.txt"], dir)).code, 0);
+    await writeFile(join(dir, "untracked.txt"), "untracked\n");
+    await writeFile(join(dir, "a b.txt"), "spaced\n");
+
+    const git = new GitCli();
+    const changes = await git.getWorkingTreeChanges(dir);
+    const byPath = new Map(changes.map((change) => [change.path, change.kind]));
+    assert.equal(byPath.get("tracked.txt"), "modified");
+    assert.equal(byPath.get("staged.txt"), "untracked");
+    assert.equal(byPath.get("deleted.txt"), "deleted");
+    assert.equal(byPath.get("untracked.txt"), "untracked");
+    assert.equal(byPath.get("a b.txt"), "untracked");
+    assert.equal(changes.some((change) => change.path === "file.txt"), false);
+
+    await assert.rejects(new GitCli().getWorkingTreeChanges(join(dir, "missing")));
+  });
+
+  it("reports conflicted working tree changes", async () => {
+    const dir = await makeCommittedRepo();
+    await writeFile(join(dir, "conflict.txt"), "base\n");
+    assert.equal((await runGit(["add", "conflict.txt"], dir)).code, 0);
+    assert.equal((await runGit(["commit", "-q", "-m", "base"], dir)).code, 0);
+    assert.equal((await runGit(["checkout", "-q", "-b", "other"], dir)).code, 0);
+    await writeFile(join(dir, "conflict.txt"), "other\n");
+    assert.equal((await runGit(["add", "conflict.txt"], dir)).code, 0);
+    assert.equal((await runGit(["commit", "-q", "-m", "other"], dir)).code, 0);
+    assert.equal((await runGit(["checkout", "-q", "main"], dir)).code, 0);
+    await writeFile(join(dir, "conflict.txt"), "main\n");
+    assert.equal((await runGit(["add", "conflict.txt"], dir)).code, 0);
+    assert.equal((await runGit(["commit", "-q", "-m", "main"], dir)).code, 0);
+    const merge = await runGit(["merge", "other"], dir);
+    assert.notEqual(merge.code, 0);
+
+    const changes = await new GitCli().getWorkingTreeChanges(dir);
+    assert.deepEqual(changes, [{ path: "conflict.txt", kind: "conflicted" }]);
+  });
+
+  it("commits multiple requested paths including untracked and deleted files", async () => {
+    const dir = await makeCommittedRepo();
+    await writeFile(join(dir, "deleted.txt"), "deleted\n");
+    assert.equal((await runGit(["add", "."], dir)).code, 0);
+    assert.equal((await runGit(["commit", "-q", "-m", "extra"], dir)).code, 0);
+
+    await writeFile(join(dir, "file.txt"), "changed\n");
+    await runGit(["rm", "-q", "deleted.txt"], dir);
+    await writeFile(join(dir, "new file.txt"), "new\n");
+    await writeFile(join(dir, "untouched.txt"), "leave me\n");
+    assert.equal((await runGit(["add", "untouched.txt"], dir)).code, 0);
+    await writeFile(join(dir, "outside.txt"), "leave me too\n");
+
+    const git = new GitCli();
+    await git.commitPaths(
+      dir,
+      ["file.txt", "deleted.txt", "new file.txt"],
+      "chore: commit bundle",
+    );
+    const committed = await runGit(["show", "--name-only", "--format=%s", "HEAD"], dir);
+    assert.match(committed.stdout, /chore: commit bundle/);
+    assert.match(committed.stdout, /file\.txt/);
+    assert.match(committed.stdout, /deleted\.txt/);
+    assert.match(committed.stdout, /new file\.txt/);
+    assert.doesNotMatch(committed.stdout, /untouched\.txt/);
+    assert.doesNotMatch(committed.stdout, /outside\.txt/);
+    const status = (await runGit(["status", "--porcelain"], dir)).stdout;
+    assert.match(status, /^A  untouched\.txt$/m);
+    assert.match(status, /^\?\? outside\.txt$/m);
+  });
+
+  it("force switches branches and reports force switch failures", async () => {
+    const dir = await makeCommittedRepo();
+    const git = new GitCli();
+    assert.equal((await runGit(["switch", "-q", "-c", "other"], dir)).code, 0);
+    await writeFile(join(dir, "file.txt"), "dirty\n");
+    await git.forceSwitchBranch(dir, "main");
+    assert.equal(await git.getCurrentBranch(dir), "main");
+    assert.equal((await runGit(["status", "--porcelain"], dir)).stdout, "");
+    assert.equal((await runGit(["show", "HEAD:file.txt"], dir)).stdout, "initial\n");
+    await assert.rejects(git.forceSwitchBranch(dir, "missing"));
+  });
+
   it("commits only the requested path and fails without leaving it staged", async () => {
     const dir = await makeCommittedRepo();
     const git = new GitCli();
@@ -204,6 +296,8 @@ describe("adapters/git-cli", () => {
     await assert.rejects(git.getBranchNames(dir));
     await assert.rejects(git.fetchRemote(dir, "origin"));
     await assert.rejects(git.isWorkingTreeClean(dir));
+    await assert.rejects(git.getWorkingTreeChanges(dir));
+    await assert.rejects(git.forceSwitchBranch(dir, "main"));
     await assert.rejects(git.getRemotes(dir));
     await assert.rejects(git.isFileTracked(dir, "file.txt"));
     await assert.rejects(git.commitFile(dir, "file.txt", "message"));

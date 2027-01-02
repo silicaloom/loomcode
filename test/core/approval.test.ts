@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  APPROVAL_BUNDLE_PATHS,
   APPROVAL_FILE,
   APPROVAL_TARGETS,
   createApprovalRecord,
   deriveApprovalState,
   hashApprovalTarget,
+  isApprovalBundlePath,
   parseApprovalRecord,
   serializeApprovalRecord,
+  validatePendingApprovalPaths,
   type ApprovalContents,
   type ApprovalRecord,
   type ApprovalTarget,
@@ -46,6 +49,61 @@ describe("core/approval", () => {
       ["docs/requirements.md", "docs/architecture.md", "loomcode.config.json"],
     );
     assert.equal((APPROVAL_TARGETS as readonly string[]).includes("docs/backlog.md"), false);
+  });
+
+  it("defines the planning/init allowlist and validates pending approval branch paths", () => {
+    assert.deepEqual(
+      [...APPROVAL_BUNDLE_PATHS],
+      [
+        "docs/requirements.md",
+        "docs/architecture.md",
+        "docs/backlog.md",
+        "loomcode.config.json",
+        ".gitignore",
+        ".claude/settings.json",
+      ],
+    );
+    for (const path of APPROVAL_BUNDLE_PATHS) {
+      assert.equal(isApprovalBundlePath(path), true, path);
+    }
+    for (const path of [
+      APPROVAL_FILE,
+      "notes.txt",
+      "nested/docs/requirements.md",
+      ".claude/settings.local.json",
+      "docs/requirements.md ",
+      "docs/REQUIREMENTS.md",
+    ]) {
+      assert.equal(isApprovalBundlePath(path), false, path);
+    }
+
+    assert.deepEqual(validatePendingApprovalPaths([]), { ok: false, reason: "empty" });
+    assert.deepEqual(validatePendingApprovalPaths([APPROVAL_FILE]), { ok: true });
+    assert.deepEqual(validatePendingApprovalPaths(["docs/backlog.md"]), { ok: true });
+    assert.deepEqual(
+      validatePendingApprovalPaths([
+        APPROVAL_FILE,
+        "docs/requirements.md",
+        "loomcode.config.json",
+        ".gitignore",
+        ".claude/settings.json",
+      ]),
+      { ok: true },
+    );
+    assert.deepEqual(
+      validatePendingApprovalPaths([
+        "docs/backlog.md",
+        "evil.txt",
+        "nested/secret.txt",
+        "evil.txt",
+        `${APPROVAL_FILE} `,
+      ]),
+      {
+        ok: false,
+        reason: "outside",
+        paths: [`${APPROVAL_FILE} `, "evil.txt", "nested/secret.txt"],
+      },
+    );
   });
 
   it("hashes content with lowercase SHA-256 hex", () => {

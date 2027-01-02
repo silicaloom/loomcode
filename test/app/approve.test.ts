@@ -11,7 +11,7 @@ import {
 } from "../../src/core/approval.ts";
 import { createDefaultConfig, serializeConfig } from "../../src/core/config.ts";
 import { sha256NormalizedHex } from "../../src/core/hash.ts";
-import type { GitRemote } from "../../src/ports/git.ts";
+import type { GitRemote, WorkingTreeChange } from "../../src/ports/git.ts";
 import { InMemoryFs, InMemoryGit, InMemoryGitHub } from "../helpers/memory-deps.ts";
 
 const ROOT = "/repo";
@@ -33,6 +33,7 @@ interface SetupOptions {
   trackedFiles?: string[];
   refs?: Record<string, string>;
   changedPaths?: Record<string, string[]>;
+  workingTreeChanges?: WorkingTreeChange[];
 }
 
 function setup(options: SetupOptions = {}) {
@@ -61,6 +62,9 @@ function setup(options: SetupOptions = {}) {
     currentBranch: options.currentBranch === undefined ? "release/v0.1.0" : options.currentBranch,
     branchNames,
     workingTreeClean: options.workingTreeClean ?? true,
+    ...(options.workingTreeChanges === undefined
+      ? {}
+      : { workingTreeChanges: options.workingTreeChanges }),
     trackedFiles: options.trackedFiles ?? [...APPROVAL_TARGETS],
     refs: { ...refs, ...(options.refs ?? {}) },
     ...(options.changedPaths === undefined ? {} : { changedPaths: options.changedPaths }),
@@ -182,7 +186,10 @@ describe("app/approve", () => {
         { branchNames: ["main"], currentBranch: "main", contents: {} },
         /active base branch|release/i,
       ],
-      [{ workingTreeClean: false }, /uncommitted|clean/i],
+      [
+        { workingTreeChanges: [{ path: "notes.txt", kind: "modified" }] },
+        /outside the planning\/init allowlist.*notes\.txt/i,
+      ],
     ];
     for (const [options, pattern] of cases) {
       let adjusted = options;
@@ -243,7 +250,7 @@ describe("app/approve", () => {
     if (!check.ok) assert.match(check.message, /not a git repository/i);
   });
 
-  it("rejects target files whose working-tree content differs from HEAD", async () => {
+  it("rejects target files whose working-tree content differs from HEAD without a visible local change", async () => {
     const { fs, git, github, deps } = setup();
     fs.seedFile(`${ROOT}/docs/requirements.md`, "# Requirements edited\n");
     git.dirtyFiles.add("docs/requirements.md");
@@ -706,6 +713,13 @@ describe("app/approve", () => {
     assert.equal(git.calls.pushBranch.length, 2);
     assert.equal(github.calls.createPullRequest.length, 1);
     assert.equal(github.calls.mergePullRequest.length, 2);
+    assert.equal(github.calls.updatePullRequest.length, 1);
+    assert.deepEqual(github.calls.updatePullRequest[0]?.input, {
+      repository: "acme/demo",
+      number: 1,
+      title: "chore: record LoomCode approval",
+      body: "Records content-hash approval of `docs/requirements.md`, `docs/architecture.md`, and `loomcode.config.json` in `loomcode.approvals.json`.\n",
+    });
     assert.deepEqual(
       github.calls.mergePullRequest.map((call) => call.input.expectedHeadOid),
       ["commit-1", "commit-1"],
@@ -972,7 +986,10 @@ describe("app/approve", () => {
     const remoteResult = await approveProject(remoteOnly.deps, ROOT);
     assert.equal(remoteResult.ok, false);
     if (remoteResult.ok) return;
-    assert.match(remoteResult.message, /changes outside loomcode\.approvals\.json \(evil\.txt\)/);
+    assert.match(
+      remoteResult.message,
+      /changes outside the approval allowlist \(evil\.txt\)/,
+    );
     assert.equal(remoteOnly.git.calls.createAndSwitchBranch.length, 0);
     assert.equal(remoteOnly.git.calls.commitFile.length, 0);
     assert.equal(remoteOnly.git.calls.pushBranch.length, 0);
@@ -987,7 +1004,7 @@ describe("app/approve", () => {
     if (localResult.ok) return;
     assert.match(
       localResult.message,
-      /local branch 'loomcode\/approval'.*changes outside loomcode\.approvals\.json.*nested\/secret\.txt/,
+      /local branch 'loomcode\/approval'.*changes outside the approval allowlist.*nested\/secret\.txt/,
     );
     assert.equal(localOnly.git.calls.switchBranch.length, 0);
     assert.equal(localOnly.git.calls.pushBranch.length, 0);
@@ -999,7 +1016,10 @@ describe("app/approve", () => {
     const noRecordResult = await approveProject(noRecord.deps, ROOT);
     assert.equal(noRecordResult.ok, false);
     if (noRecordResult.ok) return;
-    assert.match(noRecordResult.message, /does not change loomcode\.approvals\.json/);
+    assert.match(
+      noRecordResult.message,
+      /does not change any allowlisted path or loomcode\.approvals\.json/,
+    );
   });
 
   it("rejects a pending branch whose approval record is not a regular file", async () => {
@@ -1342,6 +1362,355 @@ describe("app/approve", () => {
     assert.equal(git.calls.commitFile.length, 0);
   });
 
+  it("bundles dirty and untracked allowlisted changes with the approval record in one commit", async () => {
+    const { fs, git, github, deps } = setup({
+      contents: { "docs/requirements.md": "# Requirements edited\n" },
+      workingTreeChanges: [
+        { path: "docs/requirements.md", kind: "modified" },
+        { path: "docs/backlog.md", kind: "untracked" },
+        { path: ".claude/settings.json", kind: "untracked" },
+      ],
+    });
+    fs.seedFile(`${ROOT}/docs/backlog.md`, "# Backlog\n");
+    fs.seedFile(`${ROOT}/.claude/settings.json`, '{"permissions":{}}\n');
+    git.dirtyFiles.add("docs/requirements.md");
+    git.trackedFiles.add("docs/backlog.md");
+
+    const result = await approveProject(deps, ROOT);
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    assert.equal(result.committed, true);
+    assert.equal(result.merged, true);
+    assert.equal(result.baseBranch, "release/v0.1.0");
+    assert.equal(result.prUrl, "https://github.com/acme/demo/pull/1");
+    assert.equal(fs.file(`${ROOT}/${APPROVAL_FILE}`), expectedRecordText({
+      "docs/requirements.md": "# Requirements edited\n",
+    }));
+
+    assert.equal(git.calls.commitFile.length, 0);
+    assert.deepEqual(git.calls.commitPaths, [
+      {
+        cwd: ROOT,
+        paths: [
+          ".claude/settings.json",
+          "docs/backlog.md",
+          "docs/requirements.md",
+          APPROVAL_FILE,
+        ],
+        message: "chore: record LoomCode approval",
+      },
+    ]);
+    assert.deepEqual(git.calls.createAndSwitchBranch, [
+      { cwd: ROOT, branch: APPROVAL_BRANCH, startRef: "refs/heads/release/v0.1.0" },
+    ]);
+    assert.equal(github.calls.mergePullRequest.length, 1);
+    assert.equal(git.calls.pushBranch.length, 1);
+    assert.equal(git.refs.has(`refs/heads/${APPROVAL_BRANCH}`), false);
+    assert.equal(git.refs.has(`refs/remotes/origin/${APPROVAL_BRANCH}`), false);
+  });
+
+  it("bundles untracked allowlisted approval targets and hashes their working-tree content", async () => {
+    const { fs, git, deps } = setup({
+      trackedFiles: APPROVAL_TARGETS.filter((target) => target !== "docs/requirements.md"),
+      contents: { "docs/requirements.md": "# New requirements\n" },
+      workingTreeChanges: [{ path: "docs/requirements.md", kind: "untracked" }],
+    });
+
+    const result = await approveProject(deps, ROOT);
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    assert.equal(fs.file(`${ROOT}/${APPROVAL_FILE}`), expectedRecordText({
+      "docs/requirements.md": "# New requirements\n",
+    }));
+    assert.deepEqual(git.calls.commitPaths[0]?.paths, [
+      "docs/requirements.md",
+      APPROVAL_FILE,
+    ]);
+  });
+
+  it("bundles allowlisted changes even when the record already matches", async () => {
+    const { fs, git, github, deps } = setup({
+      trackedFiles: [...APPROVAL_TARGETS, APPROVAL_FILE],
+      workingTreeChanges: [{ path: ".gitignore", kind: "untracked" }],
+    });
+    fs.seedFile(`${ROOT}/${APPROVAL_FILE}`, expectedRecordText());
+    fs.seedFile(`${ROOT}/.gitignore`, ".loomcode/\n");
+
+    const result = await approveProject(deps, ROOT);
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    assert.equal(result.committed, true);
+    assert.equal(result.merged, true);
+    assert.equal(git.calls.commitFile.length, 0);
+    assert.deepEqual(git.calls.commitPaths[0]?.paths, [".gitignore", APPROVAL_FILE]);
+    assert.equal(github.calls.createPullRequest.length, 1);
+    assert.equal(github.calls.mergePullRequest.length, 1);
+  });
+
+  it("bundles deletion of an allowlisted non-target file", async () => {
+    const { fs, git, deps } = setup({
+      trackedFiles: [...APPROVAL_TARGETS, "docs/backlog.md"],
+      workingTreeChanges: [{ path: "docs/backlog.md", kind: "deleted" }],
+    });
+
+    const result = await approveProject(deps, ROOT);
+    assert.equal(result.ok, true);
+    assert.deepEqual(git.calls.commitPaths[0]?.paths, ["docs/backlog.md", APPROVAL_FILE]);
+    assert.equal(fs.file(`${ROOT}/docs/backlog.md`), undefined);
+  });
+
+  it("fails closed before branch creation or writes for outside, conflicted, or symlinked changes", async () => {
+    const cases: Array<{
+      options: SetupOptions;
+      seed?: (fs: InMemoryFs) => void;
+      pattern: RegExp;
+    }> = [
+      {
+        options: { workingTreeChanges: [{ path: "notes.txt", kind: "untracked" }] },
+        pattern: /outside the planning\/init allowlist.*notes\.txt/i,
+      },
+      {
+        options: {
+          workingTreeChanges: [
+            { path: "docs/backlog.md", kind: "modified" },
+            { path: "docs/other.md", kind: "modified" },
+          ],
+        },
+        pattern: /outside the planning\/init allowlist.*docs\/other\.md/i,
+      },
+      {
+        options: { workingTreeChanges: [{ path: "docs/backlog.md", kind: "conflicted" }] },
+        pattern: /unresolved conflicts.*docs\/backlog\.md/i,
+      },
+      {
+        options: { workingTreeChanges: [{ path: ".gitignore", kind: "untracked" }] },
+        seed: (fs) => fs.seedSymlink(`${ROOT}/.gitignore`, "/outside/ignore"),
+        pattern: /\.gitignore.*must be a regular file.*symlink/i,
+      },
+    ];
+    for (const testCase of cases) {
+      const { fs, git, deps } = setup(testCase.options);
+      testCase.seed?.(fs);
+      const result = await approveProject(deps, ROOT);
+      assert.equal(result.ok, false);
+      if (result.ok) continue;
+      assert.match(result.message, testCase.pattern);
+      assert.equal(git.calls.createAndSwitchBranch.length, 0);
+      assert.equal(git.calls.commitFile.length, 0);
+      assert.equal(git.calls.commitPaths.length, 0);
+      assert.equal(git.calls.pushBranch.length, 0);
+      assert.equal(fs.writeLog.length, 0);
+      assert.equal(fs.file(`${ROOT}/${APPROVAL_FILE}`), undefined);
+    }
+  });
+
+  it("fails closed on bundled invalid config and ignored untracked targets before branch creation", async () => {
+    const invalid = setup({
+      configText: "{ not json",
+      workingTreeChanges: [{ path: "loomcode.config.json", kind: "modified" }],
+    });
+    invalid.git.dirtyFiles.add("loomcode.config.json");
+    const invalidResult = await approveProject(invalid.deps, ROOT);
+    assert.equal(invalidResult.ok, false);
+    if (invalidResult.ok) return;
+    assert.match(invalidResult.message, /invalid.*loomcode\.config\.json/i);
+    assert.equal(invalid.git.calls.createAndSwitchBranch.length, 0);
+    assert.equal(invalid.fs.writeLog.length, 0);
+
+    const ignored = setup({
+      trackedFiles: APPROVAL_TARGETS.filter((target) => target !== "docs/requirements.md"),
+    });
+    const ignoredResult = await approveProject(ignored.deps, ROOT);
+    assert.equal(ignoredResult.ok, false);
+    if (ignoredResult.ok) return;
+    assert.match(ignoredResult.message, /docs\/requirements\.md.*not tracked/i);
+    assert.equal(ignored.git.calls.createAndSwitchBranch.length, 0);
+  });
+
+  it("rolls back bundled changes before push and deletes the new approval branch", async () => {
+    const { fs, git, deps } = setup({
+      contents: { "docs/requirements.md": "# Requirements edited\n" },
+      workingTreeChanges: [
+        { path: "docs/requirements.md", kind: "modified" },
+        { path: ".gitignore", kind: "untracked" },
+      ],
+    });
+    fs.seedFile(`${ROOT}/.gitignore`, ".loomcode/\n");
+    git.dirtyFiles.add("docs/requirements.md");
+    git.pushError = "rejected by test";
+
+    const result = await approveProject(deps, ROOT);
+    assert.equal(result.ok, false);
+    if (result.ok) return;
+    assert.match(result.message, /push|rejected/i);
+    assert.equal(git.calls.commitPaths.length, 1);
+    assert.deepEqual(git.calls.forceSwitchBranch, [
+      { cwd: ROOT, branch: "release/v0.1.0" },
+    ]);
+    assert.equal(git.currentBranch, "release/v0.1.0");
+    assert.equal(git.refs.has(`refs/heads/${APPROVAL_BRANCH}`), false);
+    assert.equal(git.calls.deleteLocalBranch.length, 1);
+    assert.equal(git.calls.deleteLocalBranch[0]?.branch, APPROVAL_BRANCH);
+    assert.equal(fs.file(`${ROOT}/docs/requirements.md`), "# Requirements edited\n");
+    assert.equal(fs.file(`${ROOT}/.gitignore`), ".loomcode/\n");
+  });
+
+  it("rolls back bundled changes when branch preparation or commit fails", async () => {
+    const commitFailure = setup({
+      contents: { "docs/requirements.md": "# Requirements edited\n" },
+      workingTreeChanges: [{ path: "docs/requirements.md", kind: "modified" }],
+    });
+    commitFailure.git.dirtyFiles.add("docs/requirements.md");
+    commitFailure.git.commitError = "commit failed";
+    const commitResult = await approveProject(commitFailure.deps, ROOT);
+    assert.equal(commitResult.ok, false);
+    if (commitResult.ok) return;
+    assert.match(commitResult.message, /Failed to commit.*commit failed/);
+    assert.equal(commitFailure.git.currentBranch, "release/v0.1.0");
+    assert.equal(commitFailure.git.refs.has(`refs/heads/${APPROVAL_BRANCH}`), false);
+    assert.equal(
+      commitFailure.fs.file(`${ROOT}/docs/requirements.md`),
+      "# Requirements edited\n",
+    );
+
+    const switchFailure = setup({
+      contents: { "docs/requirements.md": "# Requirements edited\n" },
+      workingTreeChanges: [{ path: "docs/requirements.md", kind: "modified" }],
+    });
+    switchFailure.git.dirtyFiles.add("docs/requirements.md");
+    switchFailure.git.createAndSwitchError = "switch failed";
+    const switchResult = await approveProject(switchFailure.deps, ROOT);
+    assert.equal(switchResult.ok, false);
+    if (switchResult.ok) return;
+    assert.match(switchResult.message, /Failed to prepare approval branch.*switch failed/);
+    assert.equal(switchFailure.git.refs.has(`refs/heads/${APPROVAL_BRANCH}`), false);
+    assert.equal(
+      switchFailure.fs.file(`${ROOT}/docs/requirements.md`),
+      "# Requirements edited\n",
+    );
+  });
+
+  it("rejects bundling local changes alongside a pending approval branch", async () => {
+    for (const pendingRef of [
+      `refs/heads/${APPROVAL_BRANCH}`,
+      `refs/remotes/origin/${APPROVAL_BRANCH}`,
+    ]) {
+      const { fs, git, deps } = setup({
+        workingTreeChanges: [{ path: ".gitignore", kind: "untracked" }],
+        refs: { [pendingRef]: "pending-sha" },
+      });
+      fs.seedFile(`${ROOT}/.gitignore`, ".loomcode/\n");
+      const result = await approveProject(deps, ROOT);
+      assert.equal(result.ok, false);
+      if (result.ok) continue;
+      assert.match(result.message, /pending approval branch.*local changes|local changes.*pending/i);
+      assert.equal(git.calls.createAndSwitchBranch.length, 0);
+      assert.equal(git.calls.switchBranch.length, 0);
+      assert.equal(git.calls.commitFile.length, 0);
+      assert.equal(git.calls.commitPaths.length, 0);
+      assert.equal(git.calls.pushBranch.length, 0);
+      assert.equal(fs.writeLog.length, 0);
+    }
+  });
+
+  it("keeps the pushed bundled branch after a post-push failure and reuses it on retry", async () => {
+    const { fs, git, github, deps } = setup({
+      contents: { "docs/requirements.md": "# Requirements edited\n" },
+      workingTreeChanges: [{ path: "docs/requirements.md", kind: "modified" }],
+      changedPaths: {
+        "base-sha...commit-1": [APPROVAL_FILE, "docs/requirements.md"],
+      },
+    });
+    git.dirtyFiles.add("docs/requirements.md");
+    github.mergeError = "review required";
+
+    const first = await approveProject(deps, ROOT);
+    assert.equal(first.ok, false);
+    if (first.ok) return;
+    assert.match(first.message, /pull request .* was not merged: review required/);
+    assert.equal(git.calls.commitPaths.length, 1);
+    assert.equal(git.calls.forceSwitchBranch.length, 0);
+    assert.equal(git.calls.deleteLocalBranch.length, 0);
+    assert.equal(git.refs.has(`refs/heads/${APPROVAL_BRANCH}`), true);
+    assert.equal(git.refs.has(`refs/remotes/origin/${APPROVAL_BRANCH}`), true);
+    assert.equal(github.calls.createPullRequest.length, 1);
+
+    github.mergeError = null;
+    const retried = await approveProject(deps, ROOT);
+    assert.equal(retried.ok, true);
+    if (!retried.ok) return;
+    assert.equal(retried.committed, false);
+    assert.equal(retried.merged, true);
+    assert.equal(git.calls.commitPaths.length, 1);
+    assert.equal(git.calls.commitFile.length, 0);
+    assert.equal(git.calls.pushBranch.length, 2);
+    assert.equal(github.calls.updatePullRequest.length, 1);
+    assert.equal(github.calls.mergePullRequest.length, 2);
+    assert.equal(git.refs.has(`refs/heads/${APPROVAL_BRANCH}`), false);
+    assert.equal(git.refs.has(`refs/remotes/origin/${APPROVAL_BRANCH}`), false);
+    assert.equal(fs.file(`${ROOT}/${APPROVAL_FILE}`), expectedRecordText({
+      "docs/requirements.md": "# Requirements edited\n",
+    }));
+  });
+
+  it("fails closed when new local allowlisted edits appear alongside a pending approval branch", async () => {
+    const { fs, git, github, deps } = setup({
+      contents: { "docs/requirements.md": "# Requirements edited\n" },
+      workingTreeChanges: [{ path: "docs/requirements.md", kind: "modified" }],
+    });
+    git.dirtyFiles.add("docs/requirements.md");
+    github.mergeError = "review required";
+    const first = await approveProject(deps, ROOT);
+    assert.equal(first.ok, false);
+
+    git.workingTreeChanges.push({ path: ".gitignore", kind: "untracked" });
+    fs.seedFile(`${ROOT}/.gitignore`, ".loomcode/\n");
+    const retried = await approveProject(deps, ROOT);
+    assert.equal(retried.ok, false);
+    if (retried.ok) return;
+    assert.match(retried.message, /pending approval branch.*local changes|local changes.*pending/i);
+    assert.equal(git.calls.commitPaths.length, 1);
+    assert.equal(git.calls.pushBranch.length, 1);
+    assert.equal(github.calls.mergePullRequest.length, 1);
+  });
+
+  it("permits pending approval branches whose diff is a non-empty allowlisted subset", async () => {
+    const { git, deps } = setup({
+      refs: { "refs/remotes/origin/loomcode/approval": "pending-sha" },
+      changedPaths: {
+        "base-sha...pending-sha": [APPROVAL_FILE, "docs/backlog.md", ".claude/settings.json"],
+      },
+    });
+    const result = await approveProject(deps, ROOT);
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    assert.equal(result.merged, true);
+    assert.equal(git.calls.commitFile.length, 1);
+    assert.equal(git.calls.createAndSwitchBranch[0]?.startRef, "refs/remotes/origin/loomcode/approval");
+  });
+
+  it("reports pull request update failures after pushing", async () => {
+    const { git, github, deps } = setup();
+    github.openPullRequests.push({
+      number: 1,
+      url: "https://github.com/acme/demo/pull/1",
+      repository: "acme/demo",
+      head: APPROVAL_BRANCH,
+      base: "release/v0.1.0",
+      title: "old title",
+      body: "old body",
+    });
+    github.updateError = "edit denied";
+    const result = await approveProject(deps, ROOT);
+    assert.equal(result.ok, false);
+    if (result.ok) return;
+    assert.match(result.message, /pushed but updating pull request failed: edit denied/);
+    assert.equal(git.calls.pushBranch.length, 1);
+    assert.equal(github.calls.mergePullRequest.length, 0);
+    assert.equal(git.refs.has(`refs/heads/${APPROVAL_BRANCH}`), true);
+    assert.equal(git.refs.has(`refs/remotes/origin/${APPROVAL_BRANCH}`), true);
+  });
+
   it("fails closed without rejecting when git or fs throws in checkApproval or approveProject", async () => {
     const checkRootFail = setup();
     checkRootFail.git.rootError = "root boom";
@@ -1376,7 +1745,7 @@ describe("app/approve", () => {
     assert.match(approveBranchResult.ok ? "" : approveBranchResult.message, /branch boom/);
 
     const approveStatusFail = setup();
-    approveStatusFail.git.workingTreeCleanError = "status boom";
+    approveStatusFail.git.workingTreeChangesError = "status boom";
     const approveStatusResult = await approveProject(approveStatusFail.deps, ROOT);
     assert.equal(approveStatusResult.ok, false);
     assert.match(approveStatusResult.ok ? "" : approveStatusResult.message, /status boom/);

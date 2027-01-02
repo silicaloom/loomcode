@@ -3,7 +3,8 @@
 This note records the non-obvious module-level decisions for content-hash
 approval, the story-start approval gate, and the simple AI write guard.
 Story 13 removed `docs/backlog.md` from the approval hash lock so backlog
-refinements do not invalidate approval or require re-approval.
+refinements do not invalidate approval or require re-approval. Story 16 adds
+one-step approval bundling of allowlisted local planning/config/init changes.
 
 ## Approval record (`core/approval`)
 
@@ -35,6 +36,72 @@ refinements do not invalidate approval or require re-approval.
   listed. `docs/backlog.md` changes or removal do not affect derived state.
   Planning documents are never edited to carry a status field.
 
+## One-step approval bundling (Story 16)
+
+- `core/approval` exports the exact planning/init allowlist
+  (`APPROVAL_BUNDLE_PATHS`: `docs/requirements.md`, `docs/architecture.md`,
+  `docs/backlog.md`, `loomcode.config.json`, `.gitignore`, and
+  `.claude/settings.json`), `isApprovalBundlePath`, and
+  `validatePendingApprovalPaths`. The allowlist is an exact path match (no
+  nested paths, case variants, or whitespace variants). Pending approval
+  branches are valid when their changed-path set is non-empty and every path
+  is in the allowlist or is `loomcode.approvals.json`; a subset does not have
+  to include `loomcode.approvals.json`, but any extra path (including an
+  empty diff) fails closed with the sorted outside paths.
+- `resolveApprovalBase` replaces the clean-only precondition with a working
+  tree inspection through `GitPort.getWorkingTreeChanges` (`git status
+  --porcelain=v1 -z --untracked-files=all --no-renames` parsed by NUL so
+  whitespace paths and deletions are exact). Conflicts, and any changed or
+  non-ignored untracked path outside the allowlist, fail closed before the
+  base sync, branch creation, or any file write. Ignored files outside the
+  allowlist (`.loomcode/`, `.claude/settings.local.json`, dependencies) do not
+  appear in status and therefore do not block. A clean working tree keeps the
+  existing behavior; a non-empty allowlisted change set switches to bundle
+  mode.
+- Bundle mode snapshots every allowlisted working-tree change before
+  switching branches: regular file content or a deleted/missing marker,
+  rejected when the entry is a symlink, directory, or other non-regular type
+  (symlinked directory components are rejected by the existing file readers).
+  Untracked non-ignored allowlisted targets are allowed and hashed from their
+  working-tree bytes; ignored untracked allowlisted files never appear in
+  status and still fail closed as not tracked. A tracked target that differs
+  from `HEAD` but is not listed in working-tree changes (for example hidden by
+  `assume-unchanged`/`skip-worktree`) still fails closed. Deletions of
+  non-target allowlisted files are bundled; a deleted required target fails as
+  missing. Invalid `loomcode.config.json` still fails before branch creation.
+- In bundle mode `loomcode/approval` is created from the base head, which
+  carries the dirty and untracked drafts onto the new branch, the record is
+  written, and a single `commitPaths` commit stages and commits the sorted
+  union of the local allowlisted changed paths and
+  `loomcode.approvals.json` (`git add -A -- <paths>` then `git commit --
+  <paths>`; a commit failure unstages only those paths and leaves the
+  worktree intact). The existing early already-approved return is skipped
+  whenever allowlisted local changes exist, even if the record bytes already
+  match. A pending local or remote unmerged `loomcode/approval` branch alongside
+  any local allowlisted change fails closed before switching branches, so a
+  retry cannot mix new drafts with a pending approval commit.
+- Bundle rollback for any failure before push completes force-switches back to
+  the active base branch (`GitPort.forceSwitchBranch`, `git switch --force`),
+  restores every snapshotted draft (writing regular files after ensuring the
+  parent directory exists and removing draft deletions), and deletes the newly
+  created local `loomcode/approval` branch. Staging state is intentionally not
+  restored; only the developer's uncommitted/untracked file contents and
+  deletions are preserved. Clean-tree mode keeps its existing behavior,
+  including retaining the local approval commit after a push failure because
+  there are no draft edits to restore. Once push succeeds, failures during PR
+  update or merge leave the pushed branch and open PR intact with the base
+  branch clean for an idempotent retry.
+- An existing open approval PR is updated through
+  `GitHubPort.updatePullRequest` with the same deterministic title and body
+  before merging with `--merge --match-head-commit`. When a pending branch is
+  reused without local edits, the approval record is recomputed from the
+  checked-out pending branch content before the commit stage, so retrying a
+  bundled approval PR keeps the draft content and its matching 3-key record
+  instead of hashing the older base-branch files.
+- `inspectPendingApprovalBranch` uses `validatePendingApprovalPaths` before
+  reusing or merging a pending local or remote branch, refusing extra paths
+  and empty diffs.
+
 ## `app/approve` and CLI surfaces
 
 - `approveProject` resolves the repository root, then selects the unique GitHub
@@ -64,38 +131,45 @@ refinements do not invalidate approval or require re-approval.
   branches, keeping approve and story selection identical); multiple release
   branches fail closed as ambiguous. Approval must run on the
   active base branch (detached HEAD and other branches are rejected) with a
-  clean working tree, and the active base branch is synced from the selected
-  remote before any approval work (fail closed when the local base branch is
-  ahead or diverged), so approved hashes always correspond to committed
-  content visible to clones. This also keeps approval compatible with
-  PR-only branch protection rules that reject direct pushes to `main` and
-  `release/*`.
-- All three targets must be regular files, must not traverse a symlinked
-  directory component, must already be tracked by Git, and their working-tree
-  bytes must match `HEAD` (checked with `isFileCommittedClean`, so
-  `assume-unchanged` or `skip-worktree` entries cannot smuggle uncommitted
-  bytes into the hashes; ignored or untracked targets fail closed so approval is
-  visible to clones); `loomcode.config.json` must pass `parseConfig` before
-  anything is written.
+  clean working tree (existing behavior) or local uncommitted/untracked changes
+  strictly within the planning/init allowlist, and the active base branch is
+  synced from the selected remote before any approval work (fail closed when
+  the local base branch is ahead or diverged), so approved hashes always
+  correspond to committed content visible to clones. This also keeps approval
+  compatible with PR-only branch protection rules that reject direct pushes to
+  `main` and `release/*`.
+- The three approval targets must be regular files, must not traverse a
+  symlinked directory component, and must be hashed from working-tree bytes;
+  `loomcode.config.json` must pass `parseConfig` before anything is written. In
+  clean-tree mode targets must already be tracked by Git and match `HEAD`
+  (checked with `isFileCommittedClean`, so `assume-unchanged` or
+  `skip-worktree` entries cannot smuggle uncommitted bytes into the hashes;
+  ignored or untracked targets fail closed so approval is visible to clones).
+  In bundle mode dirty or non-ignored untracked allowlisted targets are hashed
+  from the working tree bytes that are committed with the record; a target
+  that is not committed clean and is absent from working-tree changes still
+  fails closed.
   The existing `loomcode.approvals.json` must be absent or a regular file.
   Symlinks and non-regular entries at the record or target path are rejected
   without following or overwriting them.
 - Approval is submitted through a pull request on the dedicated branch
-  `loomcode/approval`: the record is written and committed alone as
+  `loomcode/approval`: the record (alone in clean-tree mode, or together with
+  allowlisted local drafts in bundle mode) is written and committed as
   `chore: record LoomCode approval` on that branch, the CLI returns to the
   active base branch, pushes `loomcode/approval` to the selected remote, finds
-  an existing open pull request for `loomcode/approval -> <base branch>` or
-  creates one (`chore: record LoomCode approval`), and merges it with an
-  explicit merge commit matched to the exact approval branch head SHA
-  (`gh pr merge --merge --match-head-commit`), all scoped to the selected
-  repository with `--repo`. Before reusing or merging any pending local or
-  remote `loomcode/approval` branch, approve inspects
+  an existing open pull request for `loomcode/approval -> <base branch>` and
+  updates it (`updatePullRequest`) or creates one (`chore: record LoomCode
+  approval`), and merges it with an explicit merge commit matched to the exact
+  approval branch head SHA (`gh pr merge --merge --match-head-commit`), all
+  scoped to the selected repository with `--repo`. Before reusing or merging
+  any pending local or remote `loomcode/approval` branch, approve inspects
   `git diff --name-only --no-renames --ignore-submodules=none -z <base head>...<branch head> --`
   (NUL-delimited, without trimming or line splitting, so whitespace-bearing
   paths and submodule changes are preserved) and refuses to proceed unless the
-  branch's only change relative to the base is `loomcode.approvals.json`; extra
-  or missing changed paths and diff errors fail closed, so unexpected history
-  on a stale branch cannot be merged into the protected base branch. After the
+  branch's changed path set is a non-empty subset of the planning/init
+  allowlist plus `loomcode.approvals.json`; extra paths, an empty diff, and
+  diff errors fail closed, so unexpected history on a stale branch cannot be
+  merged into the protected base branch. After the
   merge it fetches and syncs the local base branch from the remote, verifies
   that `loomcode.approvals.json` is a regular file whose normalized bytes equal
   the desired record and is committed clean on the base branch, then re-reads
@@ -128,23 +202,25 @@ refinements do not invalidate approval or require re-approval.
   run is kept so push and pull-request retries can resume.
 - Idempotent retry: if the existing tracked record already equals the desired
   record (ignoring CRLF vs LF line endings), no unmerged pending approval
-  branch remains, and the record is committed clean on the base branch, no
-  write, commit, push, or pull request happens and the command reports the
-  record as already on the base branch. An existing untracked record (including
-  an ignored one) fails closed before any write or push; non-ignored untracked
-  files already fail the clean-tree gate. If pushing fails after a commit, the
-  local approval branch commit remains (the base worktree stays clean) and a
-  retry only pushes and continues with the pull request. If pull-request
-  lookup, creation, or merging fails after the push, the branch and any open
+  branch remains, no local allowlisted changes exist, and the record is
+  committed clean on the base branch, no write, commit, push, or pull request
+  happens and the command reports the record as already on the base branch. An
+  existing untracked record (including an ignored one) fails closed before any
+  write or push; non-ignored untracked files are only accepted when inside the
+  allowlist. If pushing fails after a clean-mode commit, the local approval
+  branch commit remains (the base worktree stays clean) and a retry only pushes
+  and continues with the pull request; bundle mode rolls back to the base branch
+  with drafts intact and deletes the new branch. If pull-request lookup,
+  creation, update, or merging fails after the push, the branch and any open
   pull request remain for a retry; the merge error names the pull request so
   the developer can merge it manually (for example when branch protection
   requires review) and re-run approval, after which the merged local branch is
   cleaned up and the already-landed record returns idempotently. If the merge
   succeeds but fetching or syncing the base fails, a retry reconciles the base
-  branch. If the commit fails, the previous record bytes are restored (or the
-  new file is removed) before failing, and `adapters/git-cli` unstages the path
-  so the clean-tree precondition holds for the retry; a branch created by this
-  run is deleted and an existing pending branch is kept.
+  branch. If the commit fails in clean mode, the previous record bytes are
+  restored (or the new file is removed) before failing, and `adapters/git-cli`
+  unstages the path so the clean-tree precondition holds for the retry; a
+  branch created by this run is deleted and an existing pending branch is kept.
 - Replacing a legacy four-key record is intentionally allowed: `approveProject`
   compares the existing record's normalized bytes with the canonical three-key
   serialization rather than parsing it, so `/loomcode:approve` overwrites the
@@ -177,10 +253,12 @@ refinements do not invalidate approval or require re-approval.
   (`docs/requirements.md`, `docs/architecture.md`, `loomcode.config.json`),
   note that `docs/backlog.md` is not approval-locked, show the active
   base branch (determined from the current branch and selected remote's
-  `release/vX.Y.Z` refs, otherwise `main`), and wait for explicit developer
-  confirmation before running the CLI. It runs the CLI as a normal Bash
-  command (not via inline `!` injection) so the `ask` permission rule prompts
-  the developer.
+  `release/vX.Y.Z` refs, otherwise `main`), list any pending allowlisted local
+  edits (`docs/requirements.md`, `docs/architecture.md`, `docs/backlog.md`,
+  `loomcode.config.json`, `.gitignore`, `.claude/settings.json`), and wait for
+  explicit developer confirmation before running the CLI. It runs the CLI as a
+  normal Bash command (not via inline `!` injection) so the `ask` permission
+  rule prompts the developer.
 - `README.md` documents the `permissions.ask` rules scaffolded by
   `/loomcode:init` into tracked `.claude/settings.json`:
   `Bash(node *src/cli.ts*approve*)`, `Bash(node *src/cli.ts*release*)`,
@@ -250,23 +328,27 @@ refinements do not invalidate approval or require re-approval.
   It fails closed on non-zero exits or malformed output and does not use
   `process` itself.
 - `ports/git` gains current-branch, remote, fetch/prune, branch-name,
-  clean-tree, tracked-file, committed-clean-file, single-path commit,
-  changed-path queries, branch-switch/creation/deletion, ref/ancestor queries,
-  remote sync, and branch-push operations; `adapters/git-cli` implements them
-  with `git symbolic-ref`, `git config --includes --get-regexp` after a
+  clean-tree, working-tree-change, tracked-file, committed-clean-file,
+  single-path and multi-path commit, changed-path queries,
+  branch-switch/force-switch/creation/deletion, ref/ancestor queries, remote
+  sync, and branch-push operations; `adapters/git-cli` implements them with
+  `git symbolic-ref`, `git config --includes --get-regexp` after a
   `rev-parse --git-dir` check (returning all configured fetch and push URLs
   per remote across config scopes), `git fetch --prune <remote>
 +refs/heads/*:refs/remotes/<remote>/* --tags`, `for-each-ref` scoped to the
   selected remote, `status --porcelain --untracked-files=all`,
-  `ls-files --error-unmatch`, `ls-files` + `rev-parse HEAD:<path>` +
-  `hash-object --path=<path>` for `isFileCommittedClean`, `git diff
---name-only --no-renames --ignore-submodules=none -z <from>...<to> --` for
-  `getChangedPaths`, `add` +
-  `commit -- <path>`, and `push <remote> <branch>`. `ports/fs` gains
-  `entryKind` (via `lstat`, so symlinks are reported without being followed)
-  and atomic writes via a unique temporary file and rename, so writing never
-  follows a final-component symlink; the temporary file is removed if either
-  the write or rename fails, and `remove` supports commit rollback.
+  `status --porcelain=v1 -z --untracked-files=all --no-renames` for
+  `getWorkingTreeChanges`, `ls-files --error-unmatch`, `ls-files` +
+  `rev-parse HEAD:<path>` + `hash-object --path=<path>` for
+  `isFileCommittedClean`, `git diff --name-only --no-renames
+--ignore-submodules=none -z <from>...<to> --` for `getChangedPaths`,
+  `add -A -- <paths>` + `commit -- <paths>` for `commitPaths` (with commitFile
+  delegating to it), `switch --force <branch>` for `forceSwitchBranch`, and
+  `push <remote> <branch>`. `ports/fs` gains `entryKind` (via `lstat`, so
+  symlinks are reported without being followed) and atomic writes via a unique
+  temporary file and rename, so writing never follows a final-component
+  symlink; the temporary file is removed if either the write or rename fails,
+  and `remove` supports commit rollback.
 - Unit tests use in-memory fakes (`InMemoryGit` and `InMemoryGitHub`) for
   deterministic branch/PR failure and retry cases; CLI e2e tests configure a
   GitHub remote URL rewritten with `url.<local-bare>.insteadOf` so push
@@ -275,18 +357,22 @@ refinements do not invalidate approval or require re-approval.
   Git directory and merges PRs into the local bare origin with a merge commit.
   They verify approval branch commit/push/merge, fresh-clone visibility, release
   branches, remote fetch/prune resolution, named remotes, re-approval,
-  dirty-tree rejection, target working-tree mismatch rejection, symlink
-  rejection, legacy four-key rejection and clean replacement, untracked-target and untracked-record rejection, extra non-GitHub
-  push URLs, push-failure retry, manual-merge rerun, rejecting pending branches
-  with unexpected whitespace paths and non-regular record entries, re-approval
-  fast-forwarding a lingering merged remote branch, merging a pending PR after
-  the base branch advances, persistent remote branch deletion failure
-  idempotency, post-merge stale-target rejection, and ahead/diverged base
-  rejection; adapter tests verify `gh` command arguments, output parsing,
-  repository URL matching, cross-repository filtering, duplicate rejection,
-  exact NUL-delimited `getChangedPaths` including whitespace paths and
-  submodule changes under diff config, repository slug parsing, and failure
-  handling. Hook tests
+  dirty-tree rejection for outside-allowlist paths, target working-tree
+  mismatch rejection, symlink rejection, legacy four-key rejection and clean
+  replacement, untracked-target and untracked-record rejection, extra
+  non-GitHub push URLs, push-failure retry, bundle rollback restoring
+  dirty/untracked/deleted drafts, pending allowlisted subset validation,
+  manual-merge rerun, rejecting pending branches with unexpected whitespace
+  paths and non-regular record entries, re-approval fast-forwarding a lingering
+  merged remote branch, merging a pending PR after the base branch advances,
+  persistent remote branch deletion failure idempotency, post-merge
+  stale-target rejection, and ahead/diverged base rejection; adapter tests
+  verify `gh` command arguments, output parsing, repository URL matching,
+  cross-repository filtering, duplicate rejection, exact NUL-delimited
+  `getChangedPaths` including whitespace paths and submodule changes under
+  diff config, NUL-delimited `getWorkingTreeChanges` kinds including conflicts,
+  multi-path `commitPaths`, `forceSwitchBranch`, repository slug parsing, and
+  failure handling. Hook tests
   invoke the entrypoint as a subprocess
   with stdin JSON plus pure guard tests covering case variants, multiple path
   fields, cwd-relative paths, Windows forms, nested repositories, Git lookup

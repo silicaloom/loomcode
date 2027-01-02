@@ -8,7 +8,13 @@ import type {
   UpdatePullRequestInput,
 } from "../../src/ports/github.ts";
 import type { ClockPort } from "../../src/ports/clock.ts";
-import type { GitCommit, GitPort, GitRemote, GitTag } from "../../src/ports/git.ts";
+import type {
+  GitCommit,
+  GitPort,
+  GitRemote,
+  GitTag,
+  WorkingTreeChange,
+} from "../../src/ports/git.ts";
 import type { ProcessPort, ProcessResult } from "../../src/ports/process.ts";
 
 function stripTrailingSlash(path: string): string {
@@ -115,6 +121,7 @@ export interface InMemoryGitOptions {
   historyCommits?: GitCommit[];
   reachableShas?: string[];
   changedPaths?: Record<string, string[]>;
+  workingTreeChanges?: WorkingTreeChange[];
 }
 
 export interface InMemoryGitCalls {
@@ -124,9 +131,11 @@ export interface InMemoryGitCalls {
   getBranchNames: Array<{ cwd: string; remote: string | null }>;
   fetchRemote: Array<{ cwd: string; remote: string }>;
   isWorkingTreeClean: string[];
+  getWorkingTreeChanges: string[];
   isFileTracked: Array<{ cwd: string; path: string }>;
   isFileCommittedClean: Array<{ cwd: string; path: string }>;
   commitFile: Array<{ cwd: string; path: string; message: string }>;
+  commitPaths: Array<{ cwd: string; paths: string[]; message: string }>;
   pushBranch: Array<{ cwd: string; remote: string; branch: string }>;
   deleteRemoteBranch: Array<{ cwd: string; remote: string; branch: string }>;
   getRemoteTags: Array<{ cwd: string; remote: string }>;
@@ -140,6 +149,7 @@ export interface InMemoryGitCalls {
   createLocalBranch: Array<{ cwd: string; branch: string; startRef: string }>;
   createAndSwitchBranch: Array<{ cwd: string; branch: string; startRef: string }>;
   switchBranch: Array<{ cwd: string; branch: string }>;
+  forceSwitchBranch: Array<{ cwd: string; branch: string }>;
   deleteLocalBranch: Array<{ cwd: string; branch: string }>;
   syncBranchFromRemote: Array<{ cwd: string; remote: string; branch: string }>;
 }
@@ -150,6 +160,7 @@ export class InMemoryGit implements GitPort {
   readonly remotes: GitRemote[];
   readonly trackedFiles: Set<string>;
   readonly dirtyFiles = new Set<string>();
+  readonly workingTreeChanges: WorkingTreeChange[];
   readonly tags: GitTag[];
   readonly refs = new Map<string, string>();
   readonly historyCommits: GitCommit[];
@@ -160,6 +171,9 @@ export class InMemoryGit implements GitPort {
   currentBranch: string | null;
   branchNames: string[];
   workingTreeClean: boolean;
+  workingTreeChangesError: string | null = null;
+  commitPathsError: string | null = null;
+  forceSwitchError: string | null = null;
   rootError: string | null = null;
   remotesError: string | null = null;
   currentBranchError: string | null = null;
@@ -192,9 +206,11 @@ export class InMemoryGit implements GitPort {
     getBranchNames: [],
     fetchRemote: [],
     isWorkingTreeClean: [],
+    getWorkingTreeChanges: [],
     isFileTracked: [],
     isFileCommittedClean: [],
     commitFile: [],
+    commitPaths: [],
     pushBranch: [],
     deleteRemoteBranch: [],
     getRemoteTags: [],
@@ -208,6 +224,7 @@ export class InMemoryGit implements GitPort {
     createLocalBranch: [],
     createAndSwitchBranch: [],
     switchBranch: [],
+    forceSwitchBranch: [],
     deleteLocalBranch: [],
     syncBranchFromRemote: [],
   };
@@ -226,6 +243,7 @@ export class InMemoryGit implements GitPort {
     this.currentBranch = options.currentBranch === undefined ? "main" : options.currentBranch;
     this.branchNames = options.branchNames ?? ["main"];
     this.workingTreeClean = options.workingTreeClean ?? true;
+    this.workingTreeChanges = (options.workingTreeChanges ?? []).map((change) => ({ ...change }));
     this.tags = (options.tags ?? []).map((tag) => ({ ...tag }));
     this.historyCommits = (options.historyCommits ?? []).map((commit) => ({
       sha: commit.sha,
@@ -288,6 +306,14 @@ export class InMemoryGit implements GitPort {
     return this.workingTreeClean;
   }
 
+  async getWorkingTreeChanges(cwd: string): Promise<WorkingTreeChange[]> {
+    this.calls.getWorkingTreeChanges.push(cwd);
+    if (this.workingTreeChangesError !== null) {
+      throw new Error(this.workingTreeChangesError);
+    }
+    return this.workingTreeChanges.map((change) => ({ ...change }));
+  }
+
   async isFileTracked(cwd: string, relativePath: string): Promise<boolean> {
     this.calls.isFileTracked.push({ cwd, path: relativePath });
     if (this.trackedError !== null) {
@@ -304,16 +330,38 @@ export class InMemoryGit implements GitPort {
     return this.trackedFiles.has(relativePath) && !this.dirtyFiles.has(relativePath);
   }
 
+  private recordCommit(paths: string[]): void {
+    for (const path of paths) {
+      this.trackedFiles.add(path);
+      this.dirtyFiles.delete(path);
+      const index = this.workingTreeChanges.findIndex((change) => change.path === path);
+      if (index !== -1) {
+        this.workingTreeChanges.splice(index, 1);
+      }
+    }
+    if (this.currentBranch !== null) {
+      this.commitCount += 1;
+      this.refs.set(`refs/heads/${this.currentBranch}`, `commit-${this.commitCount}`);
+    }
+  }
+
   async commitFile(cwd: string, relativePath: string, message: string): Promise<void> {
     this.calls.commitFile.push({ cwd, path: relativePath, message });
     if (this.commitError !== null) {
       throw new Error(this.commitError);
     }
-    this.trackedFiles.add(relativePath);
-    if (this.currentBranch !== null) {
-      this.commitCount += 1;
-      this.refs.set(`refs/heads/${this.currentBranch}`, `commit-${this.commitCount}`);
+    this.recordCommit([relativePath]);
+  }
+
+  async commitPaths(cwd: string, relativePaths: string[], message: string): Promise<void> {
+    this.calls.commitPaths.push({ cwd, paths: [...relativePaths], message });
+    if (this.commitError !== null) {
+      throw new Error(this.commitError);
     }
+    if (this.commitPathsError !== null) {
+      throw new Error(this.commitPathsError);
+    }
+    this.recordCommit(relativePaths);
   }
 
   async pushBranch(cwd: string, remote: string, branch: string): Promise<void> {
@@ -453,6 +501,17 @@ export class InMemoryGit implements GitPort {
     this.calls.switchBranch.push({ cwd, branch });
     if (this.switchError !== null) {
       throw new Error(this.switchError);
+    }
+    if (!this.refs.has(`refs/heads/${branch}`)) {
+      throw new Error(`branch ${branch} does not exist`);
+    }
+    this.currentBranch = branch;
+  }
+
+  async forceSwitchBranch(cwd: string, branch: string): Promise<void> {
+    this.calls.forceSwitchBranch.push({ cwd, branch });
+    if (this.forceSwitchError !== null) {
+      throw new Error(this.forceSwitchError);
     }
     if (!this.refs.has(`refs/heads/${branch}`)) {
       throw new Error(`branch ${branch} does not exist`);
